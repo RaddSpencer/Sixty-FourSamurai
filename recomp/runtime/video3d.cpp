@@ -176,6 +176,25 @@ inline s32 round_coordinate(float value) {
     return s32(ipart) + ((value - ipart > 0.5f) ? 1 : 0);
 }
 
+// Diagnostics (env SAMS_3DSTATS): polygons and texels drawn, printed every 250 frames.
+struct Stats3d { uint64_t flat, textured, texel_set, texel_clear, by_page[16], tex4; };
+Stats3d g_stats3d{};
+const bool g_stats3d_on = getenv("SAMS_3DSTATS") != nullptr;
+void stats3d_frame() {
+    static uint32_t last = 0;
+    const uint32_t f = hw_frame_number();
+    if (!g_stats3d_on || f == last) return;
+    last = f;
+    if (f % 250) return;
+    Stats3d& s = g_stats3d;
+    fprintf(stderr, "[3dstats] to frame %u: polys flat %llu textured %llu (4bpp %llu); texels set %llu clear %llu; pages",
+            f, (unsigned long long)s.flat, (unsigned long long)s.textured, (unsigned long long)s.tex4,
+            (unsigned long long)s.texel_set, (unsigned long long)s.texel_clear);
+    for (int i = 0; i < 16; i++) if (s.by_page[i]) fprintf(stderr, " %d:%llu", i, (unsigned long long)s.by_page[i]);
+    fprintf(stderr, "\n");
+    s = {};
+}
+
 void render_texture_scanline(s32 scanline, s32 startx, s32 stopx, const float* start, const float* dpdx, const RenderData& rd) {
     if (scanline > 511 || scanline < 0) return;
     float z = start[0], w = start[1], light = start[2], s = start[5], t = start[6];
@@ -203,6 +222,7 @@ void render_texture_scanline(s32 scanline, s32 startx, s32 stopx, const float* s
                 paletteEntry = textureOffset[si * 512 + (ti >> 1)];
                 paletteEntry = (ti & 1) ? ((paletteEntry >> 4) & 0x0f) : (paletteEntry & 0x0f);
             } else paletteEntry = textureOffset[si * 1024 + ti];
+            if (g_stats3d_on) (paletteEntry ? g_stats3d.texel_set : g_stats3d.texel_clear)++;
             if (paletteEntry != 0) {
                 const u8 lightval = (u8)(rCorrect / 16.0f);
                 u16 color = ((rd.palOffset + paletteEntry) & 0x7ff) | (lightval << 12);
@@ -304,6 +324,11 @@ void record_hd(const polygon* p) {
 }
 
 void drawShaded(polygon* p) {
+    if (g_stats3d_on) {
+        stats3d_frame();
+        if (p->flatShade) g_stats3d.flat++;
+        else { g_stats3d.textured++; g_stats3d.by_page[p->texIndex & 15]++; g_stats3d.tex4 += p->tex4bpp; }
+    }
     record_hd(p);
     RenderData rd{p->tex4bpp, p->texIndex, p->texPageSmall, p->palOffset, p->colorIndex, p->blend,
                   p->texscrollx, p->texscrolly, p->tex_mask_x, p->tex_mask_y};

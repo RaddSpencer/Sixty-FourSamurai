@@ -915,7 +915,39 @@ extern "C" void video_init(const char* rom_dir) {
 
 // Diagnostics (env BURIKI_SPRITES=frame,frame,...): dump the sprite list and sprite registers
 // on those frames, to find which sprites make up a picture.
+// Diagnostics (env SAMS_PALDUMP=dir:frame,frame,...): write palette RAM (0x20200000, 16 KB) as
+// big-endian words to dir/pal_NNNNN.bin on those frames, the same layout as MAME's (work/mame*/snap.lua).
+void dump_palette() {
+    static std::string dir;
+    static std::vector<uint32_t> frames = [] {
+        std::vector<uint32_t> v;
+        if (const char* e = getenv("SAMS_PALDUMP")) {
+            std::string s = e;
+            const size_t colon = s.rfind(':');
+            dir = s.substr(0, colon);
+            for (size_t p = colon + 1; p < s.size();) {
+                size_t c = s.find(',', p); if (c == std::string::npos) c = s.size();
+                v.push_back((uint32_t)atoi(s.substr(p, c - p).c_str())); p = c + 1;
+            }
+        }
+        return v;
+    }();
+    const uint32_t f = hw_frame_number();
+    if (std::find(frames.begin(), frames.end(), f) == frames.end()) return;
+    char name[32];
+    snprintf(name, sizeof name, "/pal_%05u.bin", f);
+    if (FILE* out = fopen((dir + name).c_str(), "wb")) {
+        for (int i = 0; i < 0x1000; i++) {
+            const u32 w = m_paletteram[i];
+            const u8 be[4] = {(u8)(w >> 24), (u8)(w >> 16), (u8)(w >> 8), (u8)w};
+            fwrite(be, 1, 4, out);
+        }
+        fclose(out);
+    }
+}
+
 void dump_sprites() {
+    dump_palette();
     static std::vector<uint32_t> frames = [] {
         std::vector<uint32_t> v;
         if (const char* e = getenv("BURIKI_SPRITES")) {
@@ -928,6 +960,14 @@ void dump_sprites() {
     const uint32_t f = hw_frame_number();
     if (std::find(frames.begin(), frames.end(), f) == frames.end()) return;
     fprintf(stderr, "[spr %u] regs %08X %08X %08X tc4C %08X\n", f, m_spriteregs[0], m_spriteregs[1], m_spriteregs[2], m_tcram[0x4c / 4]);
+    // where in the 128 KB sprite area anything is written: non-zero words per 4 KB block
+    fprintf(stderr, "[spr %u] non-zero words per 4 KB of sprite RAM:", f);
+    for (int b = 0; b < 0x20000 / 0x1000; b++) {
+        int n = 0;
+        for (int i = 0; i < 0x1000 / 4; i++) n += m_spriteram[b * 0x400 + i] != 0;
+        fprintf(stderr, " %d", n);
+    }
+    fprintf(stderr, "\n");
     // palette bank 4 (0x400-0x4FF), as raw palette RAM words
     fprintf(stderr, "[pal %u]", f);
     for (int i = 0x400; i < 0x500; i++) fprintf(stderr, " %08X", m_paletteram[i]);

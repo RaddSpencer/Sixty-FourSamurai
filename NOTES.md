@@ -120,12 +120,63 @@ the same RAM fingerprint (1,500 frames: B520BFCB9CED8275). Headless speed 220-40
   now rewrites jumps listed in `tools/data/indirect_jumps_<game>.txt` into a switch with labels at the
   targets. It was the only "indirect tail call" N64Recomp reported.
 
+## Colours, compared with MAME (2026-11-13): attract mode now matches MAME
+
+**Symptom:** the 3D was flat grey, the HNG64 logo grey, the title screen empty, no stage backgrounds.
+**Cause:** the vblank status word (tcram 0x48) read 1 in vblank; MAME's VBLANK port drives all 32
+bits (0xFFFFFFFF). SS64's palette upload checks the low half for 0xFFFF and stopped forever.
+
+How it was found (palette RAM was empty, so the 3D palette was only its lighting ramp: grey):
+- The palettes are stored as-is in the program ROM (around cart +F7C000). The game keeps 256 palette
+  records at 0x80013190 (0x5C bytes each: flags at +0, cart pointer at +0x14, colours at +0x1C),
+  dirty bits at 0x80013150, a staging area at 0x8001BDB8 (1 KB per bank).
+- `func_800C6070` processes pending records (via `func_800C6160`) only when the request flag at
+  0x8001CDC0 is set and the "upload in progress" value at 0x8001CDC2 is 0.
+- `func_800C52C4`, the upload, copies pending 1 KB banks to palette RAM (0xC0200000) and, before each,
+  checks the halfword at tcram + 0x4A (= [gp+0xEB8] + 0x4A) for 0xFFFF; otherwise it saves its place
+  in 0x8001CDC2 and returns. It never got past bank 4, so nothing else was processed after it.
+
+Also added on the way, following MAME: the **raster interrupt** (irq level 1). Writes to 0x1F70100C fill
+two position slots in turn; level 1 fires on line slot[0] + 8 when that is before line 224 (power-on
+0xFFFFFFFF gives line 7, so it fires every frame, as in MAME). ReBuriki didn't generate it. It is not
+what fixed the colours, but SS64 installs a handler for it (0x800C041C) and MAME delivers it.
+
+Result: logo, "presented by", title, the demo fights with textured fighters and backgrounds, and the
+"how to play" screens all match MAME 0.289's snapshots (the tutorial's intermittent greyscale is the
+game's own, as on hardware). Deterministic: 1,500 frames, RAM fingerprint B65099E28FE37800.
+The title says "Samurai Spirits" because headless runs use the Japanese BIOS.
+
+### Comparing with MAME
+- MAME 0.289 is in `third_party/mame0289` (official build, SHA-256 checked). 0.280 and 0.289 show the
+  same attract mode. Runs are kept out of the player's own MAME setup with `-noreadconfig` and every
+  directory pointed into `work/mame289`:
+
+      set SNAP_LAST=3000 & set SNAP_EVERY=50 & set SNAP_PAL=700 & set SNAP_RAM=700 & set SNAP_OUT=C:\dev\sams64\work\mame289
+      third_party\mame0289\mame.exe sams64 -noreadconfig -rompath C:\dev\hng64 -homepath work\mame289
+        -cfg_directory work\mame289\cfg -nvram_directory work\mame289\nvram -snapshot_directory work\mame289\snap
+        -state_directory work\mame289\sta -diff_directory work\mame289\diff -input_directory work\mame289\inp
+        -comment_directory work\mame289\comments -video none -sound none -nothrottle -skip_gameinfo
+        -autoboot_script work\mame289\snap.lua
+
+  `snap.lua` (in `work/`, not committed) saves snapshots, palette RAM and main RAM on chosen frames.
+- MAME's boot is about 50 frames ahead of the recomp's (it runs the BIOS self-tests the recomp skips):
+  match screens by content.
+- `tools/contact_png.py` puts PNG/BMP frames side by side without extra Python packages.
+
+### Diagnostics added (environment variables, all off by default)
+| Variable | What it does |
+| --- | --- |
+| `SAMS_PALDUMP=dir:f1,f2` | Palette RAM to `dir/pal_NNNNN.bin` (big-endian, same layout as the MAME script) |
+| `SAMS_3DSTATS=1` | Flat / textured polygons, texels set / clear, texture pages (every 250 frames) |
+| `SAMS_TRACE_PALCART=1` | After frame 300: cart reads per 64 KB block and function, non-zero palette writes per function |
+| `SAMS_COUNT_FUNCS=func_X,func_Y` | How often those functions were entered |
+| `BURIKI_SPRITES=f1,...` | (ReBuriki's) now also prints non-zero words per 4 KB of sprite RAM |
+
 ## Next
 
-1. Compare with MAME: the fighters are drawn flat grey (no textures?) and the attract demo shows no
-   background yet; check what MAME shows at the same frames.
-2. Try coin, start and a fight with `--input-script`.
-3. Sound (the V53 starts at frame 164; check a WAV).
+1. Try coin, start and a fight with `--input-script`.
+2. Sound (the V53 starts at frame 164; check a WAV against MAME's).
+3. A window run (D3D11 renderer, menus) and the HD renderer on SS64's scenes.
 4. Warriors Rage through the same steps.
 
 ## Ideas for the end product

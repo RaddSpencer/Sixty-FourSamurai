@@ -23,7 +23,22 @@
 #include <thread>
 #include <vector>
 
+namespace { std::map<std::string, uint64_t>& counted_funcs() { static std::map<std::string, uint64_t> m; return m; } }
 extern "C" {
+bool g_count_funcs = [] {
+    const char* e = getenv("SAMS_COUNT_FUNCS");
+    if (!e) return false;
+    std::string s = e;
+    for (size_t p = 0; p < s.size();) {
+        size_t c = s.find(',', p); if (c == std::string::npos) c = s.size();
+        counted_funcs()[s.substr(p, c - p)] = 0; p = c + 1;
+    }
+    return true;
+}();
+void hw_count_func(const char* name) {
+    auto it = counted_funcs().find(name);
+    if (it != counted_funcs().end()) it->second++;
+}
 uint8_t* g_ram = nullptr;
 uint64_t g_ticks = 0;
 uint64_t g_next_event = 1;
@@ -70,6 +85,24 @@ uint32_t g_mcu_en = 0;
 bool g_in_vblank = false;
 uint32_t g_frame = 0;
 uint64_t g_next_vblank = 0, g_vblank_end = 0, g_fifo_irq_at = UINT64_MAX;
+
+// Raster interrupt (irq level 1, MAME hng64_irq / raster_irq_pos_w). Writes to 0x1F70100C fill two
+// position slots in turn; level 1 is raised on line slot[0] + 8 (unsigned, so the power-on value
+// 0xFFFFFFFF gives line 7) when that is before vblank (line 224). Buriki only acknowledges it;
+// Samurai Shodown 64 does its palette uploads from it (NOTES.md, "Colours").
+// Line L of the coming frame is at the next vblank minus (224 - L) lines of 264.
+uint32_t g_raster_pos[2] = {0xFFFFFFFFu, 0xFFFFFFFFu};
+uint32_t g_raster_half = 0;
+uint64_t g_raster_at = UINT64_MAX;
+constexpr uint32_t LINES_PER_FRAME = 264, VBLANK_LINE = 224;
+void schedule_raster() {
+    const uint32_t line = g_raster_pos[0] + 8;
+    g_raster_at = UINT64_MAX;
+    if (line >= VBLANK_LINE) return;
+    const uint64_t back = (uint64_t)(VBLANK_LINE - line) * g_cfg.ticks_per_frame / LINES_PER_FRAME;
+    if (g_next_vblank > back && g_next_vblank - back > g_ticks) g_raster_at = g_next_vblank - back;
+    if (g_raster_at < g_next_event) g_next_event = g_raster_at;
+}
 uint64_t g_next_mcu = 0;
 double g_perf_video = 0, g_perf_sound = 0, g_perf_io = 0;   // seconds spent, for [perf] lines
 struct PerfTimer {
@@ -84,6 +117,8 @@ uint64_t g_irq_count[32] = {};
 // ---- access logging --------------------------------------------------------------------
 struct IoStat { uint64_t reads = 0, writes = 0; uint32_t last_write = 0; const char* first_func = ""; };
 std::map<uint32_t, IoStat> g_io;
+std::map<std::string, uint64_t> g_trace_counts;   // SAMS_TRACE_PALCART (printed by hw_report)
+std::string hex64k(uint32_t off) { char b[16]; snprintf(b, sizeof b, "%06X", off & ~0xFFFFu); return b; }
 int g_io_printed = 0;
 
 const char* cur_func() {
@@ -213,7 +248,9 @@ bool read_hook(uint32_t pa, uint32_t& v) {
     case 0x1F701084: v = 2; return true;                   // MCU -> MIPS latch
     case 0x1F701104: v = g_irq_level; return true;         // current irq level
     case 0x1F701254: v = 0; return true;                   // DMA status: idle
-    case 0x20208048: v = g_in_vblank ? 1 : 0; return true; // tcram: vblank status
+    // tcram: vblank status. MAME's VBLANK port drives all 32 bits (0xFFFFFFFF in vblank). Buriki only
+    // tests one bit; Samurai Shodown 64's palette upload waits for the low half to read 0xFFFF.
+    case 0x20208048: v = g_in_vblank ? 0xFFFFFFFFu : 0; return true;
     case 0x20300218: v = 0; return true;                   // 3D display list status: ready
     case 0x68000000: case 0x68000004: case 0x68000008: case 0x6800000C:
         v = sound_main_read(pa); return true;              // main <-> sound CPU latches
@@ -251,11 +288,18 @@ void sprite_clear(uint32_t pa, uint32_t mask, bool odd) {
     }
 }
 
+uint32_t phys_read32(uint32_t pa);
+
 void write_hook(uint32_t pa, uint32_t v, uint32_t mask) {
     if (pa - 0x2000D800u < 0xC00) { sprite_clear(pa, mask, false); return; }
     if (pa - 0x2000E400u < 0xC00) { sprite_clear(pa, mask, true); return; }
     switch (pa) {
     case 0x1F70111C: g_irq_pending &= ~(v & mask); update_irq_level(); break;   // irq ack
+    case 0x1F70100C:   // raster interrupt line (see schedule_raster)
+        g_raster_pos[g_raster_half] = phys_read32(0x1F70100C);   // (the register after this write)
+        g_raster_half ^= 1;
+        schedule_raster();
+        break;
     case 0x1F701204: g_dma_src = v; break;
     case 0x1F701214: g_dma_dst = v; break;
     case 0x1F701224: g_dma_len = v; do_dma(); break;
@@ -323,6 +367,11 @@ uint32_t access_read(uint32_t va, int size) {
                : size == 2 ? (w >> (16 * (1 - ((pa >> 1) & 1)))) & 0xFFFF
                            : (w >> (8 * (3 - (pa & 3)))) & 0xFF;
     if (pa >= HW_RAM_SIZE) log_io(va, pa, false, v, size);
+    // Diagnostics (env SAMS_TRACE_PALCART): after start-up (frame 300), count cart reads per 64 KB block
+    // and function; hw_report prints the counts.
+    static const bool trace = getenv("SAMS_TRACE_PALCART") != nullptr;
+    if (trace && g_frame >= 300 && pa - 0x04000000u < 0x02000000u)
+        g_trace_counts[std::string("cart read  +") + hex64k(pa - 0x04000000u) + " in " + cur_func()]++;
     return v;
 }
 
@@ -331,6 +380,9 @@ void access_write(uint32_t va, uint32_t v, int size) {
     if (!translate(va, pa)) hw_fatal("write %08X to unmapped address %08X (no TLB entry) in %s", v, va, cur_func());
     if (pa - 0x1F808000u < 0x800) io_board_run();
     if (pa >= HW_RAM_SIZE) log_io(va, pa, true, v, size);
+    static const bool trace = getenv("SAMS_TRACE_PALCART") != nullptr;   // non-zero palette writes after start-up
+    if (trace && g_frame >= 300 && pa - 0x20200000u < 0x4000u && v)
+        g_trace_counts[std::string("palette write (non-zero) in ") + cur_func()]++;
     if (g_unlock_silber && pa == SILBER_FLAGS_PA && size == 2) {
         // store bit 13 only if it was earned (see above)
         const uint32_t stored = phys_read32(SILBER_FLAGS_PA) >> 16;
@@ -457,6 +509,7 @@ extern "C++" void hw_state(StateIO& io, void* recomp_ctx) {
     io.pod(g_mcu_en);
     io.pod(g_in_vblank); io.pod(g_frame);
     io.pod(g_next_vblank); io.pod(g_vblank_end); io.pod(g_fifo_irq_at); io.pod(g_next_mcu);
+    io.pod(g_raster_pos); io.pod(g_raster_half); io.pod(g_raster_at);
     io.pod(g_in_irq);
 }
 
@@ -498,6 +551,8 @@ void hw_report(void) {
             g_frame, (unsigned long long)g_ticks);
     for (int i = 0; i < 32; i++)
         if (g_irq_count[i]) fprintf(stderr, "  irq level %2d delivered %llu times\n", i, (unsigned long long)g_irq_count[i]);
+    for (auto& [k, n] : g_trace_counts) fprintf(stderr, "  [trace] %-60s %llu\n", k.c_str(), (unsigned long long)n);
+    for (auto& [k, n] : counted_funcs()) fprintf(stderr, "  [count] %s entered %llu times\n", k.c_str(), (unsigned long long)n);
     fprintf(stderr, "  %-10s %-12s %10s %10s  %-10s %s\n", "phys", "region", "reads", "writes", "last write", "first seen in");
     for (auto& [pa, s] : g_io) {
         Region* r;
@@ -690,6 +745,7 @@ void hw_init(const HwConfig* cfg) {
 
     g_next_vblank = cfg->ticks_per_frame;
     g_next_event = g_next_vblank;
+    schedule_raster();
 }
 
 void hw_boot(recomp_context* ctx) {
@@ -718,6 +774,7 @@ void hw_events(uint8_t* rdram, recomp_context* ctx) {
     // Vblank start/end.
     if (g_ticks >= g_next_vblank) {
         g_next_vblank += g_cfg.ticks_per_frame;
+        schedule_raster();               // the raster interrupt's line in the coming frame
         g_vblank_end = g_ticks + g_cfg.ticks_per_frame / 12;
         g_in_vblank = true;
         g_frame++;
@@ -784,6 +841,7 @@ void hw_events(uint8_t* rdram, recomp_context* ctx) {
         g_next_mcu = g_ticks + MCU_SLICE_TICKS;
     }
     if (g_ticks >= g_fifo_irq_at) { g_fifo_irq_at = UINT64_MAX; raise_irq(1u << 3); }
+    if (g_ticks >= g_raster_at) { g_raster_at = UINT64_MAX; raise_irq(1u << 1); }
 
     // Deliver an interrupt if one is pending and the CPU accepts it:
     // Status.IE (bit 0), IM2 (bit 10, the HNG64's interrupt line), not already in an exception.
@@ -807,6 +865,7 @@ void hw_events(uint8_t* rdram, recomp_context* ctx) {
     if (g_next_mcu < next) next = g_next_mcu;
     if (g_in_vblank && g_vblank_end < next) next = g_vblank_end;
     if (g_fifo_irq_at < next) next = g_fifo_irq_at;
+    if (g_raster_at < next) next = g_raster_at;
     if (g_irq_pending && g_ticks + 64 < next) next = g_ticks + 64;   // re-check masked irqs
     g_next_event = next;
 }

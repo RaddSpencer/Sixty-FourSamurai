@@ -101,8 +101,19 @@ uint32_t hw_cop0_count(void);
 }
 #endif
 
+// Diagnostics (env SAMS_COUNT_FUNCS=func_XXXXXXXX,...): count entries into those functions; hw_report prints them.
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern bool g_count_funcs;
+void hw_count_func(const char* name);
+#ifdef __cplusplus
+}
+#endif
+
 static inline void hw_on_function_entry(uint8_t* rdram, recomp_context* ctx, const char* name) {
     g_func_ring[g_func_ring_pos++ & (HW_FUNC_RING - 1)] = name;
+    if (g_count_funcs) hw_count_func(name);
     if (++g_ticks >= g_next_event) hw_events(rdram, ctx);
 }
 
