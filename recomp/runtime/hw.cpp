@@ -674,6 +674,13 @@ static void hw_debug_frame() {
             fwrite(be.data(), 1, be.size(), f);
             fclose(f);
         }
+        // and the save memory (nvram, 16 KB at 0x1F800000), big-endian, as nv_NNNNN.bin
+        snprintf(name, sizeof name, "/nv_%05u.bin", g_frame);
+        if (FILE* f = fopen((dump_dir + name).c_str(), "wb")) {
+            const uint32_t* nv = hw_phys_words(0x1F800000);
+            for (uint32_t i = 0; i < 0x4000; i++) fputc((int)((nv[i / 4] >> (8 * (3 - (i & 3)))) & 0xFF), f);
+            fclose(f);
+        }
     }
 }
 

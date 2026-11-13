@@ -81,6 +81,12 @@ int ui_menu_page_index(const char* name);
 bool fe_game_buriki(void);
 // The running game's title in capitals, for the menu's heading.
 const char* fe_game_heading(void);
+// The running game's operator settings (game.h GameSetting): how many, what each is, and its value in the
+// save memory (-1 while the game hasn't set its save memory up yet). Setting one writes the save memory.
+int  fe_setting_count(void);
+void fe_setting_info(int i, const char** label, const char** help, int* count, const char* const** names, bool* game_page);
+int  fe_setting_get(int i);
+void fe_setting_set(int i, int v);
 int  ui_menu_visible(void);      // drawn (including the closing animation)
 int  ui_menu_wants_pause(void);  // the game should stay paused
 void ui_key(int key, int device);

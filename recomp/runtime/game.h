@@ -12,6 +12,18 @@ extern "C" {
 // One ROM file of a MAME region: the file name and its MAME load offset.
 struct GameRom { const char* file; uint32_t offset; };
 
+// One of the arcade operator's settings (the game's Test menu), shown in the pause menu. It is one byte of
+// the save memory (nvram), which the game reads directly when it needs it, so writing the byte is all it
+// takes (the game picks it up at its next screen or fight). Value v is shown as names[v].
+struct GameSetting {
+    const char* label;
+    const char* help;
+    uint16_t nv;            // offset in the save memory (0x1F800000 + nv)
+    uint8_t count;          // values 0 .. count - 1
+    const char* names[5];
+    bool game_page;         // on the Game page (else the Rules page)
+};
+
 struct GameInfo {
     const char* name;            // MAME set name, e.g. "sams64"
     const char* title;           // window title and messages
@@ -37,6 +49,9 @@ struct GameInfo {
     // Widescreen: a RAM byte that is non-zero while a stage scene (fight, intro, demo) is on screen, or 0
     // for none. (Buriki One instead looks for its perspective floor tilemap, video.cpp.)
     uint32_t stage_flag_ram;
+    // The operator settings the pause menu offers (none for Buriki One: it has its own table in hw.cpp).
+    const GameSetting* settings;
+    int nsettings;
 };
 
 extern const struct GameInfo g_game;

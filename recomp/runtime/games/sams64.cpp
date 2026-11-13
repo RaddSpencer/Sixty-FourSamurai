@@ -14,6 +14,27 @@ extern "C" recomp_func_t* get_function(int32_t vram);
 
 extern "C" {
 
+// The operator settings (Test menu > GAME OPTION, and COIN/CREDIT SETTING), found by changing each in the
+// Test menu and comparing the save memory (NOTES.md, "Operator settings"). The game reads them from the save
+// memory itself. Left out: LANGUAGE (+2063 / +2067, set by the region's BIOS) and the coin rates.
+static const GameSetting k_settings[] = {
+    {"Free play", "On: Start alone begins a game, no coin needed. Off: insert a coin first, as in the arcade.",
+     0x2047, 2, {"Off", "On"}, true},
+    {"Difficulty", "How well the computer fights. Applies from the next fight.",
+     0x2053, 4, {"Easy", "Normal", "Hard", "Hardest"}, false},
+    {"Continue", "Whether you can carry on after losing.", 0x205B, 2, {"Off", "On"}, false},
+    {"Rounds to win, 1 player", "The arcade's MATCH COUNT (CPU): how many rounds win a fight against the computer.",
+     0x204B, 5, {"1", "2", "3", "4", "5"}, false},
+    {"Rounds to win, versus", "The arcade's MATCH COUNT (VS): how many rounds win a two-player fight.",
+     0x204F, 5, {"1", "2", "3", "4", "5"}, false},
+    {"Violence", "The arcade's VIOLENCE level (blood and finishing effects).",
+     0x2057, 3, {"Level 1", "Level 2", "Level 3"}, false},
+    {"VS mode", "The arcade's COIN/CREDIT SETTING > VS MODE.", 0x203B, 2, {"Off", "On"}, false},
+    {"1 coin VS", "The arcade's 1 COIN VS: what a two-player game costs.", 0x203F, 2, {"Off", "On"}, false},
+    {"Credit display", "Whether the credit count is shown on screen.", 0x205F, 2, {"Off", "On"}, false},
+    {"Sound in the attract demo", "Whether the demo plays sound while nobody is playing.", 0x206B, 2, {"Off", "On"}, false},
+};
+
 // Region layouts from MAME's ROM_START( sams64 ).
 const GameInfo g_game = {
     "sams64", "Samurai Shodown 64", "sams64",
@@ -35,6 +56,7 @@ const GameInfo g_game = {
     // Stage scenes: 0 on the title, select, continue and warning screens; 3 in a player's fight, 2 in the
     // demo and tutorial, 5 at a round's end (and 0 for 6 frames between rounds). NOTES.md, "Widescreen".
     0x8000DF28,
+    k_settings, (int)(sizeof k_settings / sizeof k_settings[0]),
 };
 
 // The interrupt part of the exception handler at 0x80000800 (Cause.IP2 set, ExcCode 0):

@@ -13,6 +13,30 @@
 #include "../netplay.h"
 
 bool fe_game_buriki(void) { return g_game.buriki_extras; }
+int fe_setting_count(void) { return g_game.settings ? g_game.nsettings : 0; }
+void fe_setting_info(int i, const char** label, const char** help, int* count, const char* const** names, bool* game_page) {
+    const GameSetting& s = g_game.settings[i];
+    *label = s.label; *help = s.help; *count = s.count; *names = s.names; *game_page = s.game_page;
+}
+static uint8_t* setting_byte(int i) {
+    const uint32_t nv = g_game.settings[i].nv;
+    uint32_t* w = hw_phys_words(0x1F800000u + (nv & ~3u));
+    return w ? (uint8_t*)w + ((nv & 3) ^ 3) : nullptr;   // the save memory is host-native 32-bit words
+}
+int fe_setting_get(int i) {
+    if (i < 0 || i >= fe_setting_count()) return -1;
+    const uint8_t* b = setting_byte(i);
+    return b && *b < g_game.settings[i].count ? *b : -1;
+}
+void fe_setting_set(int i, int v) {
+    if (i < 0 || i >= fe_setting_count() || netplay_active()) return;
+    if (uint8_t* b = setting_byte(i)) {
+        if (v < 0 || v >= g_game.settings[i].count) return;
+        *b = (uint8_t)v;
+        fprintf(stderr, "[options] %s = %s\n", g_game.settings[i].label, g_game.settings[i].names[v]);
+    }
+}
+
 const char* fe_game_heading(void) {
     static char heading[64];
     if (!heading[0]) {

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 // ---------------------------------------------------------------- palette
 #define COL_GOLD        0xE8B64CFFu
@@ -353,15 +354,37 @@ static const Section k_sections_buriki[] = {
     {"ONLINE", k_online, NCH(k_online)},
     {"SYSTEM", k_system, NCH(k_system)},
 };
-static const Section k_sections_std[] = {
-    {"DISPLAY", k_display, NCH(k_display)},
-    {"AUDIO", k_audio, NCH(k_audio)},
-    {"CONTROLS", k_controls_std, NCH(k_controls_std)},
-    {"GAME", k_game_std, NCH(k_game_std)},
-    {"SYSTEM", k_system, NCH(k_system)},
-};
-static const Section* sections(void) { return fe_game_buriki() ? k_sections_buriki : k_sections_std; }
-static int nsect(void) { return fe_game_buriki() ? NCH(k_sections_buriki) : NCH(k_sections_std); }
+// Other games' operator settings (game.h GameSetting, through fe_setting_*): one choice row each, on the Game
+// page or a Rules page. The rows need plain function pointers, so each setting index gets its own.
+#define MAX_GAME_SETTINGS 16
+template <int N> static int get_gs(void) { const int v = fe_setting_get(N); return v < 0 ? 0 : v; }
+template <int N> static void set_gs(int v) { fe_setting_set(N, v); }
+template <int N> static int en_gs(void) { return fe_setting_get(N) >= 0 && offline(); }
+#define GS(N) {get_gs<N>, set_gs<N>, en_gs<N>}
+static const struct { int (*get)(void); void (*set)(int); int (*en)(void); } k_gs[MAX_GAME_SETTINGS] = {
+    GS(0), GS(1), GS(2), GS(3), GS(4), GS(5), GS(6), GS(7), GS(8), GS(9), GS(10), GS(11), GS(12), GS(13), GS(14), GS(15)};
+#undef GS
+
+static std::vector<Section> build_std_sections() {
+    static std::vector<Item> game_items, rules_items;
+    for (int i = 0; i < fe_setting_count() && i < MAX_GAME_SETTINGS; i++) {
+        const char* label; const char* help; int count; const char* const* names; bool game_page;
+        fe_setting_info(i, &label, &help, &count, &names, &game_page);
+        Item it = {IT_CHOICE, label, help, k_gs[i].get, k_gs[i].set, names, count, 0, 0, 0, nullptr, 0, k_gs[i].en,
+                   nullptr, nullptr, nullptr};
+        (game_page ? game_items : rules_items).push_back(it);
+    }
+    for (const Item& it : k_game_std) game_items.push_back(it);
+    std::vector<Section> s = {{"DISPLAY", k_display, NCH(k_display)}, {"AUDIO", k_audio, NCH(k_audio)},
+                              {"CONTROLS", k_controls_std, NCH(k_controls_std)},
+                              {"GAME", game_items.data(), (int)game_items.size()}};
+    if (!rules_items.empty()) s.push_back({"RULES", rules_items.data(), (int)rules_items.size()});
+    s.push_back({"SYSTEM", k_system, NCH(k_system)});
+    return s;
+}
+static const std::vector<Section>& std_sections(void) { static const std::vector<Section> s = build_std_sections(); return s; }
+static const Section* sections(void) { return fe_game_buriki() ? k_sections_buriki : std_sections().data(); }
+static int nsect(void) { return fe_game_buriki() ? NCH(k_sections_buriki) : (int)std_sections().size(); }
 #define NSECT 7                 // the most pages any game has (array sizes); nsect() is the running game's count
 #define MAXROWS 24
 #define VISROWS 11              // rows that fit on the panel; a longer page scrolls to keep the chosen row in view

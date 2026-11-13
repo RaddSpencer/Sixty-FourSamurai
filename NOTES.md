@@ -342,13 +342,43 @@ screen played the 05 tone, the stage the 02 tone, looping, and the RAM fingerpri
 game's own sound. Online play would need the songs identical on both PCs (Online is hidden for SS64).
 `SAMS_MUSIC_DIR` points at another folder (tests).
 
+## Operator settings in the pause menu (2026-11-13): done
+
+The game's own soft-dip settings (Test menu > GAME OPTION and COIN/CREDIT SETTING) are in the pause menu:
+Free play on the Game page, the rest on a Rules page. Found by driving the Test menu with the input
+script (`test`; Up/Down choose a row, **A cycles its value**; Right does nothing) and dumping the save
+memory after each press (`BURIKI_RAMDUMP` now also writes `nv_NNNNN.bin`, the 16 KB save memory):
+
+| Setting | Save memory | Values (0, 1, ...) |
+| --- | --- | --- |
+| Free play | +2047 | Off, On |
+| Difficulty | +2053 | Easy, Normal, Hard, Hardest |
+| Continue | +205B | Off, On |
+| Credit display | +205F | Off, On |
+| Match count (CPU) | +204B | 1-5 rounds |
+| Match count (VS) | +204F | 1-5 rounds |
+| 1 coin VS | +203F | Off, On |
+| VS mode | +203B | Off, On |
+| Violence | +2057 | Level 1-3 |
+| Demo sound | +206B | Off, On |
+| (Language) | +2063 and +2067 | Japanese / English: left out (the region's BIOS sets it) |
+
+- **The game reads them straight from the save memory** (unlike Buriki One, which copies them to RAM at
+  power on): no RAM byte followed them while the Test menu changed them, and switching "Credit display"
+  off in the save memory alone (`BURIKI_POKE=...:1F80205F=00`) removed the credit count from the next
+  screens. So the pause menu writes the save memory only; a change applies from the game's next screen
+  or fight.
+- Code: `GameSetting` table per game (`game.h`; SS64's in `games/sams64.cpp`), `fe_setting_*` in
+  `fe_menu_host.cpp`, and the standard menu builds its Game / Rules rows from it (`menu.cpp`).
+- Checked: the pages show the same values as the Test menu, and changing Difficulty in the pause menu
+  showed HARD in the Test menu afterwards (`--test-keys`).
+
 ## Next
 
 1. Find SS64's per-model cull test and widen only it in widescreen (see above).
 2. Arranged soundtrack: try real files in a window; a list of every song number.
-3. SS64's operator settings in save memory, for Free play and difficulty on the Game page.
-4. Real SS64 artwork for the menu picture; dumping 2D images and dialogue text (user request).
-5. Warriors Rage through the same steps (including the culling fix above).
+3. Real SS64 artwork for the menu picture; dumping 2D images and dialogue text (user request).
+4. Warriors Rage through the same steps (including the culling fix above).
 
 ## Ideas for the end product
 
