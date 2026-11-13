@@ -1,0 +1,5 @@
+# Function entry points the automatic discovery misses. One hex address per line.
+# 8011D130: main, called by the loader through the pointer at 0x802FB220.
+8011D130
+# 80100000: the exception trampoline at 0x80000800 jumps here.
+80100000

@@ -1,0 +1,30 @@
+# N64Recomp config for Samurai Shodown 64. Two code sections (see tools/sections.py, tools/games.py):
+#   .text  main game code (cart 0x5360+), copied to RAM 0x800C0000 by the game's loader
+#   .bios  BIOS service routines, recompiled at 0x9FC08100+
+[input]
+symbols_file_path = "sams64.syms.toml"
+rom_file_path = "../work/recomp_rom.bin"
+output_func_path = "generated"
+functions_per_output_file = 100
+recomp_include = "#include \"recomp.h\"\n#include \"kernel.h\""
+# Emits TRACE_ENTRY() at the start of every function. The runtime uses it as the safe point
+# to advance time and deliver interrupts (see runtime/trace.h).
+trace_mode = true
+# The BIOS sets Status.FR (Status = 0x34000000), so the FPU has 32 independent 64-bit registers.
+uses_mips3_float_mode = true
+
+[patches]
+# Low-level CPU control functions (see kernel_funcs.txt). Rewritten by hand in the runtime.
+ignored = [
+    "func_800C9F90",  # write a TLB entry (same job as Buriki's func_800C5C90)
+    "func_800CA018",  # cache mode (Config)
+    "func_800CA03C",  # cache mode (Config)
+    "func_800CA09C",  # cache line flush (cache instructions only)
+    "func_800CA0E0",  # cache line flush (cache instructions only)
+    "func_800CA124",  # cache mode (Config)
+    "func_80000800",  # exception handler (low block): saves state, calls the dispatcher at 0x800C0840, eret
+    "func_9FC08100",  # BIOS: write a TLB entry
+    "func_9FC09300",  # BIOS: cache mode + 4 TLB entries + framebuffer control bytes
+    "func_9FC09B04",  # BIOS: set cache mode (Config)
+    "func_9FC09B24",  # BIOS: flush caches + set cache mode
+]

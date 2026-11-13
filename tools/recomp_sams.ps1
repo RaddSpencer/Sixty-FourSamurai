@@ -1,0 +1,71 @@
+# Translates a Samurai Shodown 64 game to C and compiles the result (no runtime or link yet).
+#   powershell -ExecutionPolicy Bypass -File tools\recomp_sams.ps1 [-Game sams64|sams64_2] [-Ghidra] [-Roms C:\dev\hng64]
+#   -Ghidra   rerun Ghidra's function discovery (writes tools\data\functions_<game>*.txt)
+# Needs third_party\ (llvm-mingw, N64Recomp, and for -Ghidra: Ghidra + JDK). See NOTES.md.
+param([string]$Game = 'sams64', [switch]$Ghidra, [string]$Roms = 'C:\dev\hng64', [string]$Opt = 'O1')
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$tp = "$root\third_party"
+$py = 'C:\Users\deuce\AppData\Local\Programs\Python\Python313\python.exe'
+if (-not (Test-Path $py)) { $py = 'python' }
+$env:SAMS_GAME = $Game
+$env:PATH = "$tp\llvm-mingw-20261104-ucrt-x86_64\bin;$env:PATH"   # clang++, and the DLLs N64Recomp needs
+
+& $py -I "$root\tools\build_image_sams.py" "$Roms\$Game.zip" "$root\work"
+if ($LASTEXITCODE) { throw "image build failed" }
+if (-not (Test-Path "$root\work\bios_9fc00000.bin")) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $z = [IO.Compression.ZipFile]::OpenRead("$Roms\hng64.zip")
+    try { [IO.Compression.ZipFileExtensions]::ExtractToFile(($z.Entries | Where-Object Name -eq 'brom1.bin'), "$root\work\bios_9fc00000.bin") } finally { $z.Dispose() }
+}
+
+if ($Ghidra) {
+    $env:JAVA_HOME = "$tp\jdk-25.0.5+8"   # the launcher needs it to start; launch.properties picks the JDK after that
+    $run = {
+        param($image, $base, $out, $seeds)
+        $a = @("$root\work\ghidra", $Game, '-overwrite', '-import', $image, '-loader', 'BinaryLoader',
+               '-loader-baseAddr', $base, '-processor', 'MIPS:BE:64:64-32addr',
+               '-scriptPath', "$root\tools\ghidra_scripts", '-postScript', 'SeedAndExport.java', $out)
+        if ($seeds) { $a += $seeds }
+        New-Item -ItemType Directory -Force "$root\work\ghidra" | Out-Null
+        & "$tp\ghidra_12.2_PUBLIC\support\analyzeHeadless.bat" @a 2>&1 | Select-String 'EXPORTED|ERROR' | ForEach-Object { "  ghidra: $($_.Line.Trim())" }
+    }
+    $layout = & $py -I -c "import sys; sys.path.insert(0, r'$root\tools'); from games import G; print('%08x' % G['code'][0]); [print('%08x' % e[3]) for e in G.get('extra_code', [])]"
+    $lo = $layout[0]
+    & $run "$root\work\${Game}_code_$lo.bin" "0x$lo" "$root\tools\data\functions_$Game.txt" "$root\tools\data\extra_functions_$Game.txt"
+    foreach ($v in $layout[1..($layout.Count)]) {
+        if ($v) { & $run "$root\work\${Game}_code_$v.bin" "0x$v" "$root\tools\data\functions_${Game}_$v.txt" "$root\tools\data\seeds_${Game}_$v.txt" }
+    }
+    Remove-Item Env:JAVA_HOME
+}
+
+Push-Location "$root\recomp"
+try {
+    & $py "$root\tools\make_symbols.py" "$Game.syms.toml"
+    & $py "$root\tools\find_kernel_funcs.py" "$Game.syms.toml" "kernel_funcs_$Game.txt"
+    if ($LASTEXITCODE) { throw "kernel function check failed" }
+    & $py -I "$root\tools\make_recomp_header.py" "$tp\N64Recomp\include\recomp.h" runtime\recomp_mem_section.txt runtime\recomp.h
+    if ($LASTEXITCODE) { throw "recomp.h generation failed" }
+    & $py -I "$root\tools\make_kernel_decls.py" "$Game.toml" runtime\kernel_game.h
+    if (Test-Path generated) { Remove-Item -Recurse -Force generated }
+    New-Item -ItemType Directory generated | Out-Null
+    cmd /c "`"$tp\N64Recomp\build\N64Recomp.exe`" $Game.toml > recomp_log.txt 2>&1"
+    if ($LASTEXITCODE) { Get-Content recomp_log.txt -Tail 20; throw "N64Recomp failed, see recomp\recomp_log.txt" }
+    Get-Content recomp_log.txt | Select-String '\[Warn\]|Error' | ForEach-Object { "  recomp: $($_.Line)" }
+    & $py -I "$root\tools\fix_generated.py" generated
+
+    New-Item -ItemType Directory -Force build_obj | Out-Null
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $jobs = Get-ChildItem generated -Filter funcs_*.c | ForEach-Object {
+        Start-Job -ScriptBlock {
+            param($p, $o, $rt, $gen, $opt, $path)
+            $env:PATH = $path
+            $r = & clang++ -x c++ -std=c++20 "-$opt" -w -I $rt -I $gen -c $p -o $o 2>&1 | ForEach-Object { "$_" }
+            [pscustomobject]@{ File = (Split-Path $p -Leaf); Exit = $LASTEXITCODE; Err = (($r | Select-Object -First 12) -join "`n") }
+        } -ArgumentList $_.FullName, "$root\recomp\build_obj\gen_$($_.BaseName).o", "$root\recomp\runtime", "$root\recomp\generated", $Opt, $env:PATH
+    }
+    $res = $jobs | Wait-Job | Receive-Job; $jobs | Remove-Job
+    $bad = $res | Where-Object Exit -ne 0
+    if ($bad) { $bad | Format-List File, Err; throw "$($bad.Count) file(s) failed to compile" }
+    "compiled $($res.Count) generated files in $([int]$sw.Elapsed.TotalSeconds)s"
+} finally { Pop-Location }

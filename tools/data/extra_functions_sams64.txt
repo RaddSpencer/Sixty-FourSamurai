@@ -1,0 +1,3 @@
+# Function entry points the automatic discovery misses. One hex address per line.
+# 800CEF50: main, called by the loader (jal at 0x80001220).
+800CEF50

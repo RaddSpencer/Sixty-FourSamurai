@@ -1,0 +1,7 @@
+# Entry points in SS64's low code block (RAM 0x80000800, cart 0x500).
+# 80000800: exception handler (the vectors at 0x0/0x80/0x180 jump here through k0).
+80000800
+# Called from the main code:
+80000B6C
+80000BD4
+80000C3C
