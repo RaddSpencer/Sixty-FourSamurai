@@ -45,8 +45,11 @@ open(os.path.join(work, '%s_ram_%08x.bin' % (GAME, RAM)), 'wb').write(ram)
 lo, hi = G['code']
 out = os.path.join(work, '%s_code_%08x.bin' % (GAME, lo))
 open(out, 'wb').write(ram[lo - RAM:])
+# Ghidra gets the code range alone: given the data too, it takes data for code and splits real
+# functions in the wrong places (seen 2026-11-13: branches out of func_80140204 and func_80141F8C).
+open(os.path.join(work, '%s_ghidra_%08x.bin' % (GAME, lo)), 'wb').write(ram[lo - RAM:hi - RAM])
 print('%s: program %d MB, code %08X-%08X, section to %08X -> %s' % (GAME, len(prg) >> 20, lo, hi, ram_end, out))
-for name, src, size, vram in G.get('extra_code', []):
+for name, src, size, vram, *_only in G.get('extra_code', []):
     out = os.path.join(work, '%s_code_%08x.bin' % (GAME, vram))
     open(out, 'wb').write(prg[src:src + size])
     print('%s: extra code %s %08X-%08X -> %s' % (GAME, name, vram, vram + size, out))

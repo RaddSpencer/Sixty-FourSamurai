@@ -71,13 +71,62 @@ through k0), clears BSS and calls main. No compression. The layouts are in `tool
   rejects; `make_recomp_header.py` adds overloads for `DMULT` and `DDIV`.
 - clang++ compiles all 23 generated files with no errors (2,214 functions).
 
+## Runtime boot, Samurai Shodown 64 (2026-11-13): boots to attract mode
+
+Build and run (ROMs unpacked into `roms/sams64` and `roms/hng64`, git-ignored):
+
+    powershell -ExecutionPolicy Bypass -File tools\recomp_sams.ps1 -Game sams64
+    recomp\sams64.exe --headless --no-sound --frames 3000 --dump-dir frames --dump-every 250
+
+(llvm-mingw's `bin` must be on PATH for the exe too: it uses libc++/libunwind DLLs.)
+
+**Result:** boots through the I/O board's "initializing sequence" screens, the HNG64 logo and the region
+warning into the attract demo, where the 3D fighters fight. 3,000 frames with no errors; two runs give
+the same RAM fingerprint (1,500 frames: B520BFCB9CED8275). Headless speed 220-400 fps.
+
+### How the runtime is made per game
+- `runtime/game.h`: a `GameInfo` (ROM file names and MAME load offsets for program, tiles, sprites,
+  textures, polygon data, samples) and `game_irq_dispatch`. One `runtime/games/<game>.cpp` is built:
+  `sams64.cpp`; `buriki.cpp` keeps ReBuriki's for reference. `hw.cpp`, `video.cpp`, `video3d.cpp` and
+  `sound.cpp` load the ROMs from that table instead of Buriki's hard-coded names.
+- Boot: `hw_boot` still does the BIOS's header DMA (for SS64: the 4 KB loader to RAM 0x1000), and
+  `main.cpp` starts the function at the cart header's entry point (+0x5C). **The loader is recompiled**
+  (section `.loader`, only its 3 functions; the rest of its 4 KB is data and another copy of the
+  exception code, one word of which decodes as an invalid `dsrav $zero`), so it does its own copies,
+  BSS clear and RAM test, then calls main.
+- Interrupts: SS64 has no separate dispatcher. The exception handler at 0x80000800 reads the level at
+  0x1F701104 (and keeps it at 0x80000478), counts nesting in bytes at 0x80000460 + level, acknowledges
+  with two writes to 0x1F70111C, sets Status (EXL off, IE on) and calls the handler in the table at
+  0x80000400 + level * 4. `games/sams64.cpp` does exactly that. (0x800C0840, which the handler jumps to for
+  other exceptions, is the game's crash screen.)
+- Buriki One's RAM-based extras (fight state, Silber, the operator settings on the pause menu) are off
+  for SS64 (`GameInfo::buriki_extras`). Netplay and save states still have Buriki's frame point and
+  haven't been tried.
+- The kernel functions: TLB write (`func_800C9F90`, from a struct at a0), five cache no-ops, and the
+  exception handler (fatal if ever entered directly). The BIOS ones stay in `kernel.cpp`.
+
+### Fixed on the way
+- **Texture ROM names.** MAME lists the same four texture chips four times (.1-.4, .5-.8, .9-.12,
+  .13-.16, identical CRCs); the zip only has .13-.16, so SS64 loads those names.
+- **Ghidra must see the code alone.** Run on the code-plus-data image (the section N64Recomp needs), it
+  splits functions differently and N64Recomp then reports branches out of functions. `build_image_sams.py`
+  writes `<game>_ghidra_<vram>.bin` (code range only) for Ghidra.
+- **0x800C0000** is an empty function (`jr ra`) only reached through the handler table at 0x80000460, so
+  Ghidra missed it: seeded in `tools/data/extra_functions_sams64.txt`. A scan of `lui`/`addiu` address
+  pairs found no other code address that isn't a function start.
+- **An indirect jump N64Recomp doesn't recognise.** `func_801129F4` loops over a 13-entry table
+  (`lw v0,0(s3); jr v0`, s3 stepping 4 bytes through 0x802A43F0); N64Recomp made it a call, which fails
+  because the targets (0x80112A80, 0x80112AA0, 0x80112AAC) are inside the function. `fix_generated.py`
+  now rewrites jumps listed in `tools/data/indirect_jumps_<game>.txt` into a switch with labels at the
+  targets. It was the only "indirect tail call" N64Recomp reported.
+
 ## Next
 
-1. Runtime boot for SS64: load `work/sams64_ram_80000000.bin`, clear BSS, set sp/gp/Status like the
-   loader and BIOS, call `func_800CEF50`. Replace Buriki's addresses in the runtime (`kernel.cpp`, the
-   interrupt dispatcher call in `hw.cpp`, `main.cpp`, netplay/savestate frame point, ROM file names).
-2. Write the 11 kernel functions (most map onto Buriki's: TLB write, cache no-ops).
-3. Link, boot headless, compare against MAME.
+1. Compare with MAME: the fighters are drawn flat grey (no textures?) and the attract demo shows no
+   background yet; check what MAME shows at the same frames.
+2. Try coin, start and a fight with `--input-script`.
+3. Sound (the V53 starts at frame 164; check a WAV).
+4. Warriors Rage through the same steps.
 
 ## Ideas for the end product
 

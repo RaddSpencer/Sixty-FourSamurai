@@ -46,12 +46,15 @@
 #include <io.h>
 #endif
 #include "hw.h"
+#include "game.h"
 #include "savestate.h"
 #include "netplay.h"
 #include "video.h"
 #include "input.h"
 #include "funcs.h"
 #include "frontend/frontend.h"
+
+extern "C" recomp_func_t* get_function(int32_t vram);
 
 static recomp_context g_ctx;
 
@@ -68,9 +71,9 @@ static std::string exe_dir() {
 
 static void fatal_box(const char* message) {
     if (!g_no_console) return;
-    std::string text = std::string("Buriki One has to stop:\n\n") + message +
+    std::string text = std::string(g_game.title) + " has to stop:\n\n" + message +
                        (g_log_to_file ? "\n\nThe details are in buriki.log, in the game's folder." : "");
-    MessageBoxA(nullptr, text.c_str(), "Buriki One", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+    MessageBoxA(nullptr, text.c_str(), g_game.title, MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
 }
 
 static LONG WINAPI on_crash(EXCEPTION_POINTERS* e) {
@@ -288,6 +291,11 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
     start_profiler();
 #endif
-    func_80008000(g_ram, &g_ctx);
+    // Jump to the entry point in the cart header (+0x5C), as the BIOS does: Buriki One's game code,
+    // or the Samurai Shodown games' loader at 0x80001000.
+    const uint32_t entry = hw_cart_read32(0x5C);
+    recomp_func_t* start = get_function((int32_t)entry);
+    if (!start) hw_fatal("no recompiled function at the cart's entry point %08X", entry);
+    start(g_ram, &g_ctx);
     hw_fatal("game entry point returned");
 }

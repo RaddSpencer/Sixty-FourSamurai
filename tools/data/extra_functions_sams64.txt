@@ -1,3 +1,6 @@
 # Function entry points the automatic discovery misses. One hex address per line.
 # 800CEF50: main, called by the loader (jal at 0x80001220).
 800CEF50
+# 800C0000: empty function (jr ra). Never called directly; func_800C0008 fills the handler table at
+#           0x80000460 with it as the default, and the game calls it through that table.
+800C0000

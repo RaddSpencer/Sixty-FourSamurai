@@ -1,0 +1,2 @@
+# Entry points in the loader (RAM 0x80001000, cart 0x200). The BIOS jumps to 80001000.
+80001000

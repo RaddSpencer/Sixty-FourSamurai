@@ -6,6 +6,7 @@
 // (BSD-3-Clause, Ville Linde, Aaron Giles). Names follow MAME for side-by-side comparison.
 // MAME renders each display list as soon as it's uploaded (dl_upload_w); so do we.
 #include "hw.h"
+#include "game.h"
 #include "video.h"
 #include "hd3d.h"
 #include "savestate.h"
@@ -632,7 +633,7 @@ bool command3d(const u16* packet) {
 } // namespace
 
 extern "C" void video3d_init(const char* rom_dir) {
-    std::string d = std::string(rom_dir) + "/buriki/";
+    std::string d = std::string(rom_dir) + "/" + g_game.rom_folder + "/";
     auto read = [](const std::string& path) {
         FILE* f = fopen(path.c_str(), "rb");
         if (!f) hw_fatal("can't open %s", path.c_str());
@@ -641,16 +642,19 @@ extern "C" void video3d_init(const char* rom_dir) {
         fclose(f);
         return v;
     };
-    m_texturerom.resize(0x1000000);
-    const char* tx[4] = {"007tx01a.1", "007tx02a.2", "007tx03a.3", "007tx04a.4"};
-    for (int i = 0; i < 4; i++) { auto v = read(d + tx[i]); memcpy(&m_texturerom[i * 0x400000], v.data(), v.size()); }
+    // The game's ROMs (game.h).
+    m_texturerom.assign(0x1000000, 0);
+    for (const GameRom& r : g_game.textures)
+        if (r.file) { auto v = read(d + r.file); memcpy(&m_texturerom[r.offset], v.data(), v.size()); }
 
-    // ROM_REGION16_LE + ROM_GROUPWORD | ROM_SKIP(4): one 16-bit word from each chip in turn.
-    const char* vt[3] = {"007vt01a.17", "007vt02a.18", "007vt03a.19"};
-    m_vertsrom.assign(0x0c00000 / 2, 0);
-    for (int c = 0; c < 3; c++) {
-        auto v = read(d + vt[c]);
-        for (size_t w = 0; w < v.size() / 2; w++) m_vertsrom[w * 3 + c] = (u16)(v[w * 2] | v[w * 2 + 1] << 8);
+    // ROM_REGION16_LE + ROM_GROUPWORD | ROM_SKIP(4): one 16-bit word from each chip of a group of
+    // three in turn. A chip's load offset is its group's start plus 0, 2 or 4.
+    m_vertsrom.assign(g_game.verts_size / 2, 0);
+    for (const GameRom& r : g_game.verts) {
+        if (!r.file) continue;
+        auto v = read(d + r.file);
+        const size_t c = (r.offset % 6) / 2, base = (r.offset - r.offset % 6) / 2;
+        for (size_t w = 0; w < v.size() / 2; w++) m_vertsrom[base + w * 3 + c] = (u16)(v[w * 2] | v[w * 2 + 1] << 8);
     }
 
     // MAME machine_start: texture wrap table defaults to 8 (256 texels).

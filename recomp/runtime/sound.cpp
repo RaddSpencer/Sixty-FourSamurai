@@ -9,6 +9,7 @@
 // of cycles, and the sound chip's 44.1 kHz output is derived from the V53's own cycle count,
 // so chip register writes happen at the right sample.
 #include "hw.h"
+#include "game.h"
 #include "l7a1045.h"
 #include "audio_out.h"
 #include "audiocpu/v53a.h"
@@ -152,12 +153,13 @@ void set_running(bool on) {
 extern "C" void sound_init(const char* rom_dir, uint32_t ticks_per_frame, int play, const char* wav_path) {
     g_ticks_per_frame = ticks_per_frame;
     g_soundram = (uint8_t*)hw_phys_words(0x60200000);
-    std::vector<uint8_t> rom(0x1000000);
-    const char* sd[4] = {"007sd01a.77", "007sd02a.78", "007sd03a.79", "007sd04a.80"};
-    for (int i = 0; i < 4; i++) {
-        std::string path = std::string(rom_dir) + "/buriki/" + sd[i];
+    // The game's sample ROMs (game.h); a region slot with no chip (e.g. SS64 has three) stays zero.
+    std::vector<uint8_t> rom(0x1000000, 0);
+    for (const GameRom& r : g_game.sound) {
+        if (!r.file) continue;
+        std::string path = std::string(rom_dir) + "/" + g_game.rom_folder + "/" + r.file;
         FILE* f = fopen(path.c_str(), "rb");
-        if (!f || fread(&rom[i * 0x400000], 1, 0x400000, f) != 0x400000) {
+        if (!f || fread(&rom[r.offset], 1, 0x400000, f) != 0x400000) {
             if (f) fclose(f);
             fprintf(stderr, "[sound] can't read %s: sound disabled\n", path.c_str());
             return;

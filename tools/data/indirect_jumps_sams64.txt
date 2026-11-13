@@ -1,0 +1,5 @@
+# Indirect jumps N64Recomp does not see as jump tables (tools/fix_generated.py).
+# <jr address> <table address> <targets...>
+# func_801129F4 loops over 13 entries: s3 walks the table at 0x802A43F0 (4 bytes a step),
+# "lw v0,0(s3); jr v0". All entries land in the same function, at these three places.
+80112A78 802A43F0 80112A80 80112AA0 80112AAC

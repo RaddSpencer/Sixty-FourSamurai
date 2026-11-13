@@ -32,7 +32,7 @@ if ($Ghidra) {
     }
     $layout = & $py -I -c "import sys; sys.path.insert(0, r'$root\tools'); from games import G; print('%08x' % G['code'][0]); [print('%08x' % e[3]) for e in G.get('extra_code', [])]"
     $lo = $layout[0]
-    & $run "$root\work\${Game}_code_$lo.bin" "0x$lo" "$root\tools\data\functions_$Game.txt" "$root\tools\data\extra_functions_$Game.txt"
+    & $run "$root\work\${Game}_ghidra_$lo.bin" "0x$lo" "$root\tools\data\functions_$Game.txt" "$root\tools\data\extra_functions_$Game.txt"
     foreach ($v in $layout[1..($layout.Count)]) {
         if ($v) { & $run "$root\work\${Game}_code_$v.bin" "0x$v" "$root\tools\data\functions_${Game}_$v.txt" "$root\tools\data\seeds_${Game}_$v.txt" }
     }
@@ -52,7 +52,8 @@ try {
     cmd /c "`"$tp\N64Recomp\build\N64Recomp.exe`" $Game.toml > recomp_log.txt 2>&1"
     if ($LASTEXITCODE) { Get-Content recomp_log.txt -Tail 20; throw "N64Recomp failed, see recomp\recomp_log.txt" }
     Get-Content recomp_log.txt | Select-String '\[Warn\]|Error' | ForEach-Object { "  recomp: $($_.Line)" }
-    & $py -I "$root\tools\fix_generated.py" generated
+    & $py -I "$root\tools\fix_generated.py" generated "$root\tools\data\indirect_jumps_$Game.txt"
+    if ($LASTEXITCODE) { throw "fix_generated failed" }
 
     New-Item -ItemType Directory -Force build_obj | Out-Null
     $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -68,4 +69,31 @@ try {
     $bad = $res | Where-Object Exit -ne 0
     if ($bad) { $bad | Format-List File, Err; throw "$($bad.Count) file(s) failed to compile" }
     "compiled $($res.Count) generated files in $([int]$sw.Elapsed.TotalSeconds)s"
+
+    # Runtime: every top-level file, the board's CPU cores and front end, and this game's file only.
+    & $py -I "$root\tools\make_func_table.py" "$Game.syms.toml" runtime\func_table.cpp
+    $rt = "$root\recomp\runtime"
+    $files = @(Get-ChildItem $rt -Filter *.cpp)
+    foreach ($sub in 'iomcu', 'audiocpu', 'frontend') { $files += @(Get-ChildItem "$rt\$sub" -Filter *.cpp) }
+    $files += Get-Item "$rt\games\$Game.cpp"
+    $objOf = { param($f) "$root\recomp\build_obj\rt_" + (($f.FullName.Substring($rt.Length + 1)) -replace '[\\/]', '_' -replace '\.[^.]+$', '.o') }
+    $sw.Restart()
+    $jobs = $files | ForEach-Object {
+        Start-Job -ScriptBlock {
+            param($p, $o, $rt, $gen, $path)
+            $env:PATH = $path
+            $r = & clang++ -x c++ -std=c++20 -O2 -w -I $rt -I $gen -c $p -o $o 2>&1 | ForEach-Object { "$_" }
+            [pscustomobject]@{ File = (Split-Path $p -Leaf); Exit = $LASTEXITCODE; Err = (($r | Select-Object -First 12) -join "`n") }
+        } -ArgumentList $_.FullName, (& $objOf $_), $rt, "$root\recomp\generated", $env:PATH
+    }
+    $res = $jobs | Wait-Job | Receive-Job; $jobs | Remove-Job
+    $bad = $res | Where-Object Exit -ne 0
+    if ($bad) { $bad | Format-List File, Err; throw "$($bad.Count) runtime file(s) failed to compile" }
+    "compiled $($res.Count) runtime files in $([int]$sw.Elapsed.TotalSeconds)s"
+
+    $objs = @(Get-ChildItem build_obj -Filter gen_*.o | ForEach-Object FullName) + @($files | ForEach-Object { & $objOf $_ })
+    # d3d11/dxgi: presentation; ole32: menu art (WIC). The shader compiler (d3dcompiler_47.dll) is loaded at run time.
+    & clang++ $objs -o "$Game.exe" -luser32 -lgdi32 -lwinmm -ld3d11 -ldxgi -lole32 -lws2_32 -lshell32 2>&1 | Select-Object -First 30
+    if ($LASTEXITCODE) { throw "link failed" }
+    "built recomp\$Game.exe"
 } finally { Pop-Location }

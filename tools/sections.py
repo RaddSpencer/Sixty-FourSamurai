@@ -31,10 +31,10 @@ SECTIONS = [
          lo=CODE_LO, hi=CODE_HI),
 ] + [
     # Other code blocks the loader copies (games.py extra_code), e.g. SS64's block at 0x80000800.
-    dict(name=name, image=w('%s_code_%08x.bin' % (GAME, vram)), vram=vram,
-         funcs=p('tools', 'data', 'functions_%s_%08x.txt' % (GAME, vram)), extra=None,
-         lo=vram, hi=vram + size)
-    for name, _src, size, vram in G.get('extra_code', [])
+    dict(name=e[0], image=w('%s_code_%08x.bin' % (GAME, e[3])), vram=e[3],
+         funcs=p('tools', 'data', 'functions_%s_%08x.txt' % (GAME, e[3])), extra=None,
+         lo=e[3], hi=e[3] + e[2], only=e[4] if len(e) > 4 else None)
+    for e in G.get('extra_code', [])
 ] + [
     # BIOS service routines: BIOS 0x8000-0xBFFF. The BIOS copies them to RAM 0x80004000 at
     # boot and the game calls that copy through function pointers. Recompiled at their

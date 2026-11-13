@@ -8,6 +8,7 @@
 // The 3D layer is composited here too (see draw_3d_layer); its renderer lives in video3d.cpp.
 #include "video.h"
 #include "hw.h"
+#include "game.h"
 #include "frontend/frontend.h"
 #include "frontend/hd_hook.h"
 #include "video_layers.h"
@@ -878,22 +879,16 @@ bool video_build_sprite_picture(const SpritePiece* pieces, int count, const uint
 }
 
 extern "C" void video_init(const char* rom_dir) {
-    std::string d = std::string(rom_dir) + "/buriki/";
-    g_scrtile.assign(0x4000000, 0);
-    load_interleaved(g_scrtile, d + "007sc01a.97", 0x0000000, 2);
-    load_interleaved(g_scrtile, d + "007sc02a.99", 0x0000001, 2);
-    load_interleaved(g_scrtile, d + "007sc05a.98", 0x1000000, 2);
-    load_interleaved(g_scrtile, d + "007sc06a.100", 0x1000001, 2);
-    load_interleaved(g_scrtile, d + "007sc03a.101", 0x2000000, 2);
-    load_interleaved(g_scrtile, d + "007sc04a.103", 0x2000001, 2);
-    load_interleaved(g_scrtile, d + "007sc07a.102", 0x3000000, 2);
-    load_interleaved(g_scrtile, d + "007sc08a.104", 0x3000001, 2);
+    // The game's tile and sprite ROMs (game.h): MAME ROM_LOAD16_BYTE / ROM_LOAD32_BYTE.
+    std::string d = std::string(rom_dir) + "/" + g_game.rom_folder + "/";
+    g_scrtile.assign(g_game.scrtile_size, 0);
+    for (const GameRom& r : g_game.scrtile)
+        if (r.file) load_interleaved(g_scrtile, d + r.file, r.offset, 2);
     hng64_reorder(g_scrtile);
 
-    g_sprtile.assign(0x4000000, 0);
-    const char* sp[8] = {"007sp01a.105", "007sp02a.109", "007sp03a.113", "007sp04a.117",
-                         "007sp05a.106", "007sp06a.110", "007sp07a.114", "007sp08a.118"};
-    for (int i = 0; i < 8; i++) load_interleaved(g_sprtile, d + sp[i], (i < 4 ? 0 : 0x2000000) + (i & 3), 4);
+    g_sprtile.assign(g_game.sprtile_size, 0);
+    for (const GameRom& r : g_game.sprtile)
+        if (r.file) load_interleaved(g_sprtile, d + r.file, r.offset, 4);
 
     auto mk = [](const std::vector<u8>& r, const Layout& l, u32 gran, u32 colors) {
         return Gfx{r.data(), &l, (u32)((uint64_t)r.size() * 8 / l.charinc), gran, colors};

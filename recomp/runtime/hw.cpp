@@ -1,6 +1,7 @@
 // Hyper Neo Geo 64 hardware layer: memory map, registers, DMA, interrupts, timing.
 // Reference: MAME src/mame/snk/hng64.cpp (main_map, sysregs, irqc, dmac, dualport, rtc).
 #include "hw.h"
+#include "game.h"
 #include "input.h"
 #include "video.h"
 #include "menu_art.h"
@@ -369,11 +370,13 @@ bool hw_get_unlock_silber(void) { return g_unlock_silber; }
 // with BURIKI_WATCH; NOTES.md, "Controls"): 0 no fight, 4 a challenger choosing, 1 setting up, 2 the walk-in
 // and READY, 3 fighting, 7 a break in the fight (98 frames, then 3 again), 5 over.
 bool hw_fight_in_progress(void) {
+    if (!g_game.buriki_extras || !g_ram) return false;   // (not found in other games yet)
     const uint8_t v = g_ram[0x000F3A51 ^ 3];
     const int a = v >> 4, b = v & 15;
     return a == 3 || a == 7 || b == 3 || b == 7;
 }
 void hw_set_unlock_silber(bool on) {
+    if (!g_game.buriki_extras) return;                   // Buriki One only
     g_unlock_silber = on;
     if (!g_ram) return;
     // the game's cached copy of the flags, if it has loaded them already
@@ -415,7 +418,7 @@ uint8_t* nvram_byte(uint32_t off) { return (uint8_t*)hw_phys_words(0x1F800000 + 
 // Ready = the saved difficulty is a real value and the game's RAM copy agrees with it (so the
 // game has set up or loaded its settings, and isn't in the middle of initialising them).
 bool hw_game_options_ready(void) {
-    if (!g_ram) return false;
+    if (!g_ram || !g_game.buriki_extras) return false;   // the table above is Buriki One's
     const GameOption& d = k_game_options[GOPT_DIFFICULTY];
     const uint8_t v = *nvram_byte(d.nv);
     return v >= d.lo && v <= d.hi && g_ram[d.ram ^ 3] == v;
@@ -644,18 +647,16 @@ void hw_init(const HwConfig* cfg) {
     g_ram = add_region(0x00000000, HW_RAM_SIZE, false, "main ram");
 
     // Cartridge program ROM, 32 MB at physical 0x04000000. Each pair of chips is
-    // interleaved 16 bits at a time (MAME: ROM_LOAD32_WORD_SWAP, even chip in the high half).
+    // interleaved 16 bits at a time (MAME: ROM_LOAD32_WORD_SWAP; load offset 0 = the upper half of
+    // each word, 2 = the lower half). The files and offsets are the game's (game.h).
     uint8_t* cart = add_region(0x04000000, 0x02000000, true, "cart rom");
-    const char* pairs[3][2] = {{"007pr01b.81", "007pr02b.82"}, {"007pr03a.83", "007pr04a.84"}, {"007pr05a.85", "007pr06a.86"}};
-    for (int p = 0; p < 3; p++) {
-        auto lo = read_file(dir + "/buriki/" + pairs[p][0]);
-        auto hi = read_file(dir + "/buriki/" + pairs[p][1]);
-        uint32_t* out = (uint32_t*)(cart + p * 0x800000);
-        for (size_t i = 0; i < lo.size() / 2; i++) {
-            uint32_t h = (uint32_t)hi[i * 2 + 1] << 8 | hi[i * 2];
-            uint32_t l = (uint32_t)lo[i * 2 + 1] << 8 | lo[i * 2];
-            out[i] = h << 16 | l;
-        }
+    for (const GameRom& r : g_game.prg) {
+        if (!r.file) break;
+        auto d = read_file(dir + "/" + g_game.rom_folder + "/" + r.file);
+        uint32_t* out = (uint32_t*)(cart + (r.offset & ~3u));   // two chips share each 32-bit word
+        const int shift = (r.offset & 2) ? 0 : 16;
+        for (size_t i = 0; i < d.size() / 2; i++)
+            out[i] |= ((uint32_t)d[i * 2 + 1] << 8 | d[i * 2]) << shift;
     }
 
     // BIOS: big-endian, 512 KB at 0x1FC00000.
@@ -790,14 +791,13 @@ void hw_events(uint8_t* rdram, recomp_context* ctx) {
     if (g_irq_pending && can_take) {
         uint32_t level = g_irq_level;
         g_irq_count[level & 31]++;
-        // Same as the exception vector at 0x80000180: it pushes 0x48 bytes, then 0x18 more
-        // before calling the dispatcher 0x800C2B20. Everything is restored afterwards.
+        // What the game's exception handler does for an interrupt (games/<game>.cpp). Everything is
+        // restored afterwards.
         recomp_context saved = *ctx;
         uint32_t saved_status = g_cop0_status;
         g_in_irq = true;
         g_cop0_status |= 0x2u;           // EXL
-        ctx->r29 = saved.r29 - 0x48 - 0x18;
-        func_800C2B20(rdram, ctx);
+        game_irq_dispatch(rdram, ctx);
         *ctx = saved;
         g_cop0_status = saved_status;
         g_in_irq = false;

@@ -1,0 +1,47 @@
+// What differs between the Hyper Neo Geo 64 games this runtime can run. Exactly one file from
+// runtime/games/ is built (the build script picks it from the game being built); it defines g_game
+// and the game hooks below. Everything else in the runtime is the same board.
+#pragma once
+#include <stdint.h>
+#include "recomp.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// One ROM file of a MAME region: the file name and its MAME load offset.
+struct GameRom { const char* file; uint32_t offset; };
+
+struct GameInfo {
+    const char* name;            // MAME set name, e.g. "sams64"
+    const char* title;           // window title and messages
+    const char* rom_folder;      // the game's ROMs: <rom dir>/<rom_folder>/
+    // Program: MAME ROM_LOAD32_WORD_SWAP into the 32 MB cart region (offset 0 = upper half of each word).
+    GameRom prg[8];
+    // Tiles: ROM_LOAD16_BYTE into a region of scrtile_size bytes.
+    uint32_t scrtile_size;
+    GameRom scrtile[8];
+    // Sprites: ROM_LOAD32_BYTE into a region of sprtile_size bytes.
+    uint32_t sprtile_size;
+    GameRom sprtile[8];
+    // 3D textures, region "textures0": plain ROM_LOADs, 16 MB.
+    GameRom textures[4];
+    // Polygon data: ROMX_LOAD with ROM_GROUPWORD | ROM_SKIP(4), groups of three chips, verts_size bytes.
+    uint32_t verts_size;
+    GameRom verts[6];
+    // Sound samples (L7A1045): plain ROM_LOADs, 16 MB region (missing chips read as zero).
+    GameRom sound[4];
+    // Buriki One's extras found in its RAM (fight state, Silber, the operator settings in the pause menu).
+    // Off for other games until the same things are found in them.
+    bool buriki_extras;
+};
+
+extern const struct GameInfo g_game;
+
+// Deliver the pending interrupt (hw.cpp has already checked the CPU accepts it and saved the CPU
+// state; it restores it afterwards). Each game's exception handler does this its own way.
+void game_irq_dispatch(uint8_t* rdram, recomp_context* ctx);
+
+#ifdef __cplusplus
+}
+#endif

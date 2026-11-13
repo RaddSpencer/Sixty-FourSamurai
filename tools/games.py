@@ -8,6 +8,13 @@ Select the game with the SAMS_GAME environment variable (default sams64).
 """
 import os
 
+# The loader itself (cart 0x200, 4 KB; the BIOS copies it to RAM 0x1000 from the header and jumps to
+# 0x80001000). Recompiled like the rest, so the runtime boots by running it. Only the loader's own
+# functions are taken (the 5th field): the rest of those 4 KB is data and a second copy of the
+# exception code, which Ghidra also turns into "functions" (one is a data word read as code).
+def loader(only):
+    return ('.loader', 0x00200, 0x01000, 0x80001000, only)
+
 GAMES = {
     'sams64': dict(
         title='Samurai Shodown 64',
@@ -24,8 +31,9 @@ GAMES = {
         code=(0x800C0000, 0x80160000),             # recompiled range (last `jr ra` is 0x8015EAF0)
         # More code outside that range: the block at 0x80000800 holds the exception handler and
         # small routines the game calls (0x80000B6C and 0x80000BD4, 22 calls each; 0x80000C3C).
-        # (name, cart offset, size, vram)
-        extra_code=[('.low', 0x00500, 0x00500, 0x80000800)],
+        # (name, cart offset, size, vram[, only these function entries])
+        extra_code=[('.low', 0x00500, 0x00500, 0x80000800),
+                    loader({0x80001000, 0x80001238, 0x80001240})],   # main, an empty call, the RAM test
     ),
     'sams64_2': dict(
         title='Samurai Shodown 64: Warriors Rage',
@@ -38,6 +46,7 @@ GAMES = {
         sp=0x80007FD0, gp=0x802F7FD8,
         main=0x8011D130,                           # read through the pointer at 0x802FB220
         code=(0x80100000, 0x801A0000),             # last `jr ra` is 0x8019ECE4
+        extra_code=[loader({0x80001000, 0x80001224, 0x8000122C, 0x80001248})],   # main, two calls, the RAM test
     ),
 }
 
