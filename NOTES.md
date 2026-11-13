@@ -184,9 +184,28 @@ Adding `;2600=p1right;2780=;2800=p1left;2900=` walks player 1 right into the opp
 so directions work too. Each step holds exactly the listed controls from that frame on (`input.cpp`).
 Not yet checked: player 2, the other buttons' moves, the Test menu.
 
+## Sound, compared with MAME (2026-11-13): works, matches in timing, level and pitch
+
+ReBuriki's sound board (V53A sound CPU running the game's own driver, L7A1045 at 44.1 kHz, front
+stereo pair only) works for SS64 unchanged: 115 notes started in 3,000 frames of attract mode.
+
+Compared with MAME 0.289 run with `-bios japan` (the recomp's headless BIOS; MAME's default is
+"export", whose boot skips the region warning and so runs about 7 s ahead) and `-wavwrite`:
+- **Timing:** the loudness over time correlates 0.963 once shifted by 2 s (MAME's BIOS self-test).
+- **Level:** the same (about 1,550 RMS per channel in the same music). MAME's WAV has 4 channels;
+  the last two are silent in this game.
+- **Pitch:** the spectral peaks line up (161/158, 194/199, 382/381, 404/404, 818/814 Hz).
+- **Difference:** MAME has ~7% of its energy above 10 kHz, the recomp ~0.1%. Most likely how each
+  steps / interpolates the low-rate samples and resamples the output, not something the game does.
+  Which is nearer the board needs a hardware recording.
+- Known gap (from ReBuriki): the chip's echo effect isn't emulated (nor in MAME).
+
+`tools/wav_compare.py a.wav b.wav` does this comparison (any channel count and rate; envelope
+alignment, per-second level and zero-crossing rate). Recordings go in `work/`.
+
 ## Next
 
-1. Sound (the V53 starts at frame 164; check a WAV against MAME's).
+1. Headless sound is checked; listen to it in a window run.
 3. A window run (D3D11 renderer, menus) and the HD renderer on SS64's scenes.
 4. Warriors Rage through the same steps.
 
