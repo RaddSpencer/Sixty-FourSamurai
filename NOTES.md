@@ -311,13 +311,41 @@ What sets the game's view:
 view). **Apply the same to Warriors Rage** when it gets here (same engine family: check for the same
 `func_800C1014`-style view setter and the same test).
 
+## Arranged soundtrack (2026-11-13): works
+
+Put music files in a `music` folder next to the game, named by song number in two hex digits:
+`05.mp3`, `0A.flac`, ... (any format Windows' Media Foundation decodes: MP3, WAV, FLAC, AAC / M4A,
+WMA). Songs with a file play the file, looping; songs without play the game's own. Audio page:
+"Arranged soundtrack" (on by default; does nothing without files) and "Arranged music volume" (60).
+
+**How the game asks for music.** Every request to the sound board is a 32-bit write to 0x68000000 (the
+request in the upper half, always 0x00C0 in the lower) and a 1 to 0x68000008 (the V53's IRQ5).
+`BURIKI_LOGCMD=1` lists them. By type (the high byte):
+- `01 NN`: **play song NN**. Dropping these (`SAMS_DROP_SNDCMD=01`, a test option) loses the music bed
+  but keeps the effects and voices (580 notes started in a game -> 54), and the game's RAM stays the
+  same: the game doesn't depend on its music.
+- `00 8x`: fade the music out (after the coin, at scene changes). `00 00` (twice in a fight) is not a
+  stop: the music carries on.
+- `20`-`25`: effects and voices; `30`-`33` (`80` / `5B` pairs at scene starts): set-up of some kind.
+- Songs seen so far: `05` character select, `02` the autumn stage, `18` `19` `22` after losing
+  (continue, game over) and in attract mode. The log names each song once
+  (`[music] song NN: no file ...`), which is how to find the rest.
+
+**How it plays** (`runtime/music.cpp`, hooked in `sound.cpp`): when a file stands in for song NN, the
+request the sound CPU gets becomes `00 81`, so the board fades out what it was playing and keeps its
+effects. The file is decoded once, on its own thread (16-bit stereo; anything not 44.1 kHz stereo is
+converted), kept in memory, and mixed into each frame's sound before it's output, so it pauses with
+the game and is in `--wav` recordings. The game's `00 8x` fades the file over 1.5 s.
+Checked headless with two test tones (22.05 kHz mono WAVs, so the conversion path ran): the select
+screen played the 05 tone, the stage the 02 tone, looping, and the RAM fingerprint matched a normal run.
+**Not checked yet:** real MP3 / FLAC files, how the fades sound, a window run, the level against the
+game's own sound. Online play would need the songs identical on both PCs (Online is hidden for SS64).
+`SAMS_MUSIC_DIR` points at another folder (tests).
+
 ## Next
 
 1. Find SS64's per-model cull test and widen only it in widescreen (see above).
-2. Arranged soundtrack (user request): music files in a folder (MP3 or similar) played instead of the
-   game's own music. Needs: the sound driver's "play song N" command from the main CPU (mailbox at
-   0x68000000), a file per song number, muting the board's music without losing its voices and
-   effects, and decoding (Windows Media Foundation, no extra libraries).
+2. Arranged soundtrack: try real files in a window; a list of every song number.
 3. SS64's operator settings in save memory, for Free play and difficulty on the Game page.
 4. Real SS64 artwork for the menu picture; dumping 2D images and dialogue text (user request).
 5. Warriors Rage through the same steps (including the culling fix above).

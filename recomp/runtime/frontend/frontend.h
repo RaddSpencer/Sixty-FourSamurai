@@ -3,6 +3,7 @@
 // Headless runs use only fe_init, fe_read_host and (when asked for) the save memory.
 #pragma once
 #include <stdint.h>
+#include <string>
 
 struct FeOptions {
     bool headless = false;
@@ -72,3 +73,7 @@ void fe_note_log_file(bool on);
 
 // Volume for audio_out (0-100, mute folded in).
 int fe_volume(void);
+// Arranged soundtrack (music.cpp): on / off, its level (0-100), and the folder with the files.
+bool fe_arranged(void);
+int fe_arranged_volume(void);
+std::string fe_music_dir(void);

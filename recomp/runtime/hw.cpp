@@ -380,6 +380,11 @@ void access_write(uint32_t va, uint32_t v, int size) {
     if (!translate(va, pa)) hw_fatal("write %08X to unmapped address %08X (no TLB entry) in %s", v, va, cur_func());
     if (pa - 0x1F808000u < 0x800) io_board_run();
     if (pa >= HW_RAM_SIZE) log_io(va, pa, true, v, size);
+    // Diagnostics (env SAMS_TRACE_SNDRAM=f0-f1): main-CPU writes into the sound board's RAM on those frames.
+    static int snd_f0 = -1, snd_f1 = -1;
+    if (snd_f0 == -1) { const char* e = getenv("SAMS_TRACE_SNDRAM"); snd_f0 = -2; if (e) sscanf(e, "%d-%d", &snd_f0, &snd_f1); }
+    if (snd_f0 >= 0 && pa - 0x60000000u < 0x400000u && (int)g_frame >= snd_f0 && (int)g_frame <= snd_f1)
+        fprintf(stderr, "[sndram] frame %u: W%d %08X = %0*X in %s\n", g_frame, size * 8, pa, size * 2, v, cur_func());
     static const bool trace = getenv("SAMS_TRACE_PALCART") != nullptr;   // non-zero palette writes after start-up
     if (trace && g_frame >= 300 && pa - 0x20200000u < 0x4000u && v)
         g_trace_counts[std::string("palette write (non-zero) in ") + cur_func()]++;

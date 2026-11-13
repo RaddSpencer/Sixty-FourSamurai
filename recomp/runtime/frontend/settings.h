@@ -25,6 +25,8 @@ struct Settings {
     int show_fps;
     int volume;           // 0-100
     int mute;
+    int arranged;         // 1 = play the player's own music files (music/NN.*) instead of the game's songs
+    int arranged_volume;  // 0-100: those files' level against the game's sound
     int unlock_silber;    // 1 = the hidden twelfth fighter is selectable from the start (hw_set_unlock_silber)
     int region;           // REGION_*: which BIOS the board boots with (the game's language); applies after restart
     int online_delay;     // online play: frames between pressing a button and the game seeing it (the host's is used)

@@ -12,12 +12,15 @@
 #include "game.h"
 #include "l7a1045.h"
 #include "audio_out.h"
+#include "music.h"
 #include "audiocpu/v53a.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
+#include <vector>
 #include "savestate.h"
 #include "netplay.h"
 #include <chrono>
@@ -260,7 +263,10 @@ extern "C" void sound_frame(void) {
         fprintf(stderr, "[snd %u] status: V53 %04X:%04X, key-ons %llu, DMA words %llu, dsp dma %d, latches main %04X %04X sound %04X %04X\n",
                 hw_frame_number(), g_cpu.cs(), g_cpu.ip(), (unsigned long long)g_keyons, (unsigned long long)g_dma_words,
                 (int)g_dsp.dma_running(), main_latch[0], main_latch[1], sound_latch[0], sound_latch[1]);
-    if (!g_out.empty()) audio_out_push(g_out.data(), (int)(g_out.size() / 2));
+    if (!g_out.empty()) {
+        music_mix(g_out.data(), (int)(g_out.size() / 2));   // arranged soundtrack, if a file is playing
+        audio_out_push(g_out.data(), (int)(g_out.size() / 2));
+    }
     g_out.clear();
     if (g_prof.on && hw_frame_number() % 600 == 0) {
         const double f = 600.0;
@@ -319,6 +325,20 @@ extern "C" void sound_main_write(uint32_t pa, uint32_t v, uint32_t mask) {
         g_replay_latch[0] = main_latch[0]; g_replay_latch[1] = main_latch[1];
     } else if (pa == 0x68000008) {
         if ((mask & 0xffff0000u) && ((v >> 16) & 1)) {
+            // Diagnostics (env SAMS_DROP_SNDCMD=t1,t2,...: hex request types, the request's high byte):
+            // don't pass those requests to the sound CPU. For finding out what each type does.
+            static std::vector<int> drop = [] {
+                std::vector<int> d;
+                if (const char* e = getenv("SAMS_DROP_SNDCMD"))
+                    for (const char* p = e; *p;) { d.push_back((int)strtol(p, nullptr, 16)); const char* c = strchr(p, ','); if (!c) break; p = c + 1; }
+                return d;
+            }();
+            if (std::find(drop.begin(), drop.end(), main_latch[0] >> 8) != drop.end()) return;
+            // Arranged soundtrack (music.h): 01 NN asks for song NN. When a file plays it instead, the board
+            // gets 00 81 (fade its music out) and keeps its voices and effects; 00 8x fades the file too.
+            const uint16_t req = main_latch[0];
+            if ((req >> 8) == 0x01) { if (music_request(req & 0xFF)) main_latch[0] = 0x0081; }
+            else if ((req >> 8) == 0x00 && (req & 0x80)) music_fade();
             if (g_running) g_cpu.set_input_line(v53::V53A::LINE_IRQ5, true);
             if (netplay_active()) netplay_sound_command((uint32_t)main_latch[0] << 16 | main_latch[1]);
         }

@@ -80,6 +80,9 @@ ACCESS(gpu, gpu)
 ACCESS(fps, show_fps)
 ACCESS(volume, volume)
 ACCESS(mute, mute)
+ACCESS(arranged, arranged)
+ACCESS(arranged_volume, arranged_volume)
+static int arranged_on(void) { return g_settings.arranged; }
 static int get_graphics(void) { return g_settings.enhanced ? 0 : 1; }
 static void set_graphics(int v) { g_settings.enhanced = v == 0; H->settings_changed(); }
 static int enhanced_on(void) { return g_settings.enhanced; }
@@ -236,6 +239,8 @@ static const Item k_display[] = {
 static const Item k_audio[] = {
     SLIDER("Volume", "Music, voices and effects (the arcade board mixes them together).", get_volume, set_volume, 0, 100, 5),
     TOGGLE("Mute", "Silence all sound.", get_mute, set_mute),
+    TOGGLE("Arranged soundtrack", "Plays your own music files instead of the game's songs: put them in the music folder next to the game, named by song number (05.mp3, 0A.flac, ...). Songs without a file play as normal. Applies from the next song.", get_arranged, set_arranged),
+    {IT_SLIDER, "Arranged music volume", "The level of your music files against the game's voices and effects.", get_arranged_volume, set_arranged_volume, nullptr, 0, 0, 100, 5, nullptr, 0, arranged_on, nullptr, nullptr, nullptr},
 };
 static const Item k_controls[] = {
     INFO("Controllers", "Xbox controllers: the first one connected is player 1, the second is player 2.", info_controllers),
