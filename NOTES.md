@@ -172,10 +172,21 @@ The title says "Samurai Spirits" because headless runs use the Japanese BIOS.
 | `SAMS_COUNT_FUNCS=func_X,func_Y` | How often those functions were entered |
 | `BURIKI_SPRITES=f1,...` | (ReBuriki's) now also prints non-zero words per 4 KB of sprite RAM |
 
+## Controls (2026-11-13): coin, start and a fight work
+
+ReBuriki's I/O board (the real TMP87PH40AN firmware on its TLCS-870 core) and input mapping work for
+SS64 unchanged. This script, headless, goes from the title through character select and the mode
+screen into a fight against the computer (round won, round 2 starts by frame 3,600):
+
+    --input-script "1300=coin1;1306=;1400=p1start;1406=;1700=p1b1;1706=;1900=p1b1;1906=;2100=p1b1;2106=;2300=p1b1;2306="
+
+Adding `;2600=p1right;2780=;2800=p1left;2900=` walks player 1 right into the opponent and back again,
+so directions work too. Each step holds exactly the listed controls from that frame on (`input.cpp`).
+Not yet checked: player 2, the other buttons' moves, the Test menu.
+
 ## Next
 
-1. Try coin, start and a fight with `--input-script`.
-2. Sound (the V53 starts at frame 164; check a WAV against MAME's).
+1. Sound (the V53 starts at frame 164; check a WAV against MAME's).
 3. A window run (D3D11 renderer, menus) and the HD renderer on SS64's scenes.
 4. Warriors Rage through the same steps.
 
