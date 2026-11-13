@@ -9,6 +9,7 @@
 #include "settings.h"
 #include "ui.h"
 #include "../hw.h"
+#include "../game.h"
 #include "../netplay.h"
 #include "../audio_out.h"
 #include <mmsystem.h>
@@ -241,7 +242,7 @@ void fe_window_open(void) {
     video_window_size(ws, &ww0, &wh0);
     RECT r = {0, 0, ww0, wh0};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    g_wnd = CreateWindowA("BurikiRecomp", "Buriki One", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+    g_wnd = CreateWindowA("BurikiRecomp", g_game.title, WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                           r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
     QueryPerformanceFrequency(&g_freq);
     timeBeginPeriod(1);              // 1 ms Sleep granularity (default is ~15.6 ms)
@@ -375,12 +376,10 @@ static void menu_test_tick() {
         snprintf(page, sizeof page, "%s", g_opt.menu_test);
         int dev = UI_DEV_KEYBOARD;
         if (char* c = strchr(page, ':')) { *c = 0; if (!strcmp(c + 1, "pad")) dev = UI_DEV_PAD; }
-        static const char* names[] = {"display", "audio", "controls", "game", "rules", "online", "system"};
-        int idx = -1;
-        for (int i = 0; i < UI_PAGE_COUNT; i++) if (!strcmp(page, names[i])) idx = i;
+        int idx = ui_menu_page_index(page);   // by name: the pages differ per game
         bool capture = !strcmp(page, "capture");
-        if (capture) idx = UI_PAGE_CONTROLS;
-        if (!strcmp(page, "pause")) idx = UI_PAGE_SYSTEM;
+        if (capture) idx = ui_menu_page_index("controls");
+        if (!strcmp(page, "pause")) idx = ui_menu_page_index("system");
         if (idx >= 0) {
             ui_menu_set_page(idx);
             ui_menu_toggle(dev);

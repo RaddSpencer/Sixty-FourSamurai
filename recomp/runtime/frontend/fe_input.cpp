@@ -8,6 +8,7 @@
 #include "fe_internal.h"
 #include "frontend.h"
 #include "../hw.h"
+#include "../game.h"
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -214,15 +215,22 @@ static const PadLayout k_presets[3] = {
       S(SRC_LT), S(SRC_RT), 0, 0, S(SRC_START), S(SRC_BACK), S(SRC_A), S(SRC_B),
       S(SRC_LB) | S(SRC_RB)}, {ROLE_MOVES, ROLE_ATTACKS}},
 };
+// Games other than Buriki One use the arcade's controls as they are: the stick and four buttons (A B C D) go
+// straight to the board. One ready-made layout, Standard: the D-pad and left stick are the stick, and A B X Y
+// are the arcade's A B C D (the Neo Geo order). The scheme is then 0 = Standard or SCHEME_CUSTOM.
+static const PadLayout k_std = {{DPAD, S(SRC_A), S(SRC_B), S(SRC_X), S(SRC_Y), S(SRC_START), S(SRC_BACK), 0, 0, 0},
+                                {ROLE_ATTACKS, ROLE_OFF}};
 #undef DPAD
+static bool std_controls() { return !g_game.buriki_extras; }
+static const PadLayout& preset(int scheme) { return std_controls() ? k_std : k_presets[scheme]; }
 
 static const PadLayout& layout(int pl) {
-    return g_b.scheme[pl] == SCHEME_CUSTOM ? g_b.custom[pl] : k_presets[g_b.scheme[pl]];
+    return g_b.scheme[pl] == SCHEME_CUSTOM ? g_b.custom[pl] : preset(g_b.scheme[pl]);
 }
 // The layout to change: the player's own, starting from the scheme they were on.
 static PadLayout& editable(int pl) {
     if (g_b.scheme[pl] != SCHEME_CUSTOM) {
-        g_b.custom[pl] = k_presets[g_b.scheme[pl]];
+        g_b.custom[pl] = preset(g_b.scheme[pl]);
         g_b.scheme[pl] = SCHEME_CUSTOM;
     }
     return g_b.custom[pl];
@@ -235,7 +243,7 @@ static void defaults(Bindings* b) {
     static const int p2[FB_COUNT] = {'R', 'F', 'D', 'G', 'A', 'S', 'Q', 'W', '2', '6', 'A', 'S', 0};
     memcpy(b->key[0], p1, sizeof p1);
     memcpy(b->key[1], p2, sizeof p2);
-    for (int pl = 0; pl < 2; pl++) { b->scheme[pl] = SCHEME_MODERN; b->custom[pl] = k_presets[SCHEME_MODERN]; }
+    for (int pl = 0; pl < 2; pl++) { b->scheme[pl] = SCHEME_MODERN; b->custom[pl] = preset(SCHEME_MODERN); }
     b->deadzone = 0.35f;
 }
 
@@ -276,7 +284,7 @@ static void load(Bindings* b, const char* path) {
         if (sscanf(key, "p%d_%31s", &pl, rest) != 2 || pl < 1 || pl > 2) continue;
         pl--;
         if (!strcmp(rest, "scheme")) {
-            const int s = name_index(val, k_scheme_names, SCHEME_COUNT);
+            const int s = !strcmp(val, "standard") ? SCHEME_MODERN : name_index(val, k_scheme_names, SCHEME_COUNT);
             if (s >= 0) { b->scheme[pl] = s; seen_scheme[pl] = true; }
             continue;
         }
@@ -320,7 +328,7 @@ static void load(Bindings* b, const char* path) {
         // Select and Other did not exist once: their keys follow the L and R keys, so the keyboard works as it did.
         if (!seen_key[pl][FB_SELECT]) b->key[pl][FB_SELECT] = b->key[pl][FB_B1];
         if (!seen_key[pl][FB_OTHER]) b->key[pl][FB_OTHER] = b->key[pl][FB_B2];
-        if (seen_scheme[pl]) continue;
+        if (seen_scheme[pl] || std_controls()) continue;   // (only Buriki One had those earlier versions)
         bool any = false;
         for (bool s : seen_pad[pl]) any |= s;
         if (!any) continue;                                  // nothing about the controller: the default scheme
@@ -361,7 +369,17 @@ static int pad_list(uint32_t mask, int* out) {
 static void save(const Bindings* b, const char* path) {
     FILE* f = fopen(path, "w");
     if (!f) return;
-    fprintf(f, "# Buriki One controls (also editable in the in-game menu: Controls).\n"
+    if (std_controls()) fprintf(f,
+               "# %s controls (also editable in the in-game menu: Controls).\n"
+               "# Keys: A-Z 0-9 up down left right space enter shift ctrl alt num0-num9 f1 ... or vkXX (hex), or none\n"
+               "# Controller buttons: A B X Y LB RB LT RT START BACK LS RS DUP DDOWN DLEFT DRIGHT NONE;\n"
+               "#   several can share one control: p1_b1_pad = A RB. A key or button can be on several controls.\n"
+               "# up down left right: the arcade stick. b1 b2 b3 b4: the arcade's buttons A B C D.\n"
+               "#   (select, other and guard are not used by this game.)\n"
+               "# scheme: standard or custom. The _pad and _stick lines are the custom layout.\n"
+               "# left_stick / right_stick: attacks (= works as the arcade stick) or off.\n"
+               "# Fixed: Esc / Tab menu, F2 Test, 9 Service, F11 or Alt+Enter full screen.\n\n", g_game.title);
+    else fprintf(f, "# Buriki One controls (also editable in the in-game menu: Controls).\n"
                "# Keys: A-Z 0-9 up down left right space enter shift ctrl alt num0-num9 f1 ... or vkXX (hex), or none\n"
                "# Controller buttons: A B X Y LB RB LT RT START BACK LS RS DUP DDOWN DLEFT DRIGHT NONE;\n"
                "#   several can share one control: p1_b1_pad = LT LB. A key or button can be on several controls.\n"
@@ -371,7 +389,8 @@ static void save(const Bindings* b, const char* path) {
                "# left_stick / right_stick, in a fight: moves (steps left and right), attacks, or off.\n"
                "# Fixed: Esc / Tab menu, F2 Test, 9 Service, F11 or Alt+Enter full screen.\n\n");
     for (int pl = 0; pl < 2; pl++) {
-        fprintf(f, "p%d_scheme = %s\n", pl + 1, k_scheme_names[b->scheme[pl] % SCHEME_COUNT]);
+        fprintf(f, "p%d_scheme = %s\n", pl + 1, std_controls() ? (b->scheme[pl] == SCHEME_CUSTOM ? "custom" : "standard")
+                                                        : k_scheme_names[b->scheme[pl] % SCHEME_COUNT]);
         for (int t = 0; t < FB_COUNT; t++) {
             fprintf(f, "p%d_%s_key = %s\n", pl + 1, k_fb_names[t], key_name(b->key[pl][t], false));
             int list[SRC_COUNT];
@@ -432,8 +451,13 @@ void bind_set_stick(int index, int v) {
     editable(index / 2 & 1).stick[index & 1] = v < 0 || v > 2 ? ROLE_ATTACKS : v;
     bind_save();
 }
-int bind_scheme(int player) { return g_b.scheme[player & 1]; }
+// (Standard games: the menu shows 0 Standard, 1 Custom.)
+int bind_scheme(int player) {
+    const int sc = g_b.scheme[player & 1];
+    return std_controls() ? (sc == SCHEME_CUSTOM ? 1 : 0) : sc;
+}
 void bind_set_scheme(int player, int v) {
+    if (std_controls()) v = v == 1 ? SCHEME_CUSTOM : SCHEME_MODERN;
     g_b.scheme[player & 1] = v < 0 || v >= SCHEME_COUNT ? SCHEME_MODERN : v;
     bind_save();
 }
@@ -535,7 +559,12 @@ void fe_read_host(bool p[2][10], bool* service, bool* test) {
             if (pl == 0) test_hold(raw[0], &sx[0], &sx[1]);
             pad_bits(layout(pl), pad ? held_sources(pad) : 0, sx, sy, fight, raw[pl]);
         }
-        // The game's L and R buttons: in a fight they are the two step controls (Guard holds both), and on
+        // Standard games: every control goes straight to the arcade's.
+        if (std_controls()) {
+            for (int pl = 0; pl < 2; pl++)
+                for (int i = 0; i < FB_ARCADE; i++) p[pl][i] = raw[pl][i];
+        } else
+        // Buriki One's L and R buttons: in a fight they are the two step controls (Guard holds both), and on
         // every other screen they are Select and Other. (So a trigger doesn't pick a fighter, and A doesn't step.)
         for (int pl = 0; pl < 2; pl++) {
             for (int i = 0; i < FB_ARCADE; i++) p[pl][i] = raw[pl][i];

@@ -227,10 +227,44 @@ viewport treatment; a full-size window, shifted or not, uses the packet's edges 
 MAME does, and nothing is clipped. Picture only: the attract-mode RAM fingerprint is unchanged
 (3,000 frames: AEA96BFD898AFBC4).
 
+## Pause menu and controls for SS64 (2026-11-13)
+
+Games other than Buriki One (`GameInfo::buriki_extras` false; the front end asks `fe_game_buriki()`) get:
+- **Pages:** Display, Audio, Controls, Game, System (`menu.cpp`: `k_sections_std`). Rules (Buriki's
+  operator settings) is gone; Online is left out until netplay is checked on SS64 (netplay.cpp still
+  finds a frame by Buriki's stack pointer). Pages are looked up by name (`ui_menu_page_index`), also
+  for `--menu-test`.
+- **Game page:** Language / region, restart to apply, save memory. (Free play, difficulty and the rest
+  are in the arcade's own operator menu, System page or F2, until SS64's save-memory layout is found.)
+- **Controls:** the arcade's stick and four buttons go straight to the board (`fe_input.cpp`,
+  `std_controls()`). ReBuriki's split of L/R into "step" in fights and "select" elsewhere relied on
+  Buriki's fight flag, which other games don't have: with it, SS64's button 4 was not on the pad at
+  all. One ready-made scheme, Standard (D-pad / left stick = stick; pad A B X Y = arcade A B C D, the
+  Neo Geo order; keyboard Z X C V), plus Custom. `controls.ini` says `standard` / `custom`.
+- The heading shows the game's title, and the window title too. The menu's portrait picture is off:
+  its recipes are Buriki's sprites, which drew noise from SS64's ROMs. (A player's own picture file
+  still works.) Real SS64 art is a later job.
+
+## Frame rate (2026-11-13): the game runs at 30
+
+In a fight every other frame is identical, and main RAM changes ~2,200-2,600 words on alternate
+vblanks against ~70 (counters, input) in between: SS64 updates and draws at half the board's
+59.43 Hz. 60 fps would need frames the game never makes: interpolating the 3D between two game
+frames in the HD renderer (adds one game frame of delay, and needs the polygons matched between
+frames), or extrapolating (no delay, more artefacts). The 2D would stay at 30. Not started.
+
+## Display proportions (user requirement)
+
+The 512x448 picture is for a 4:3 monitor and must keep 4:3 proportions (not square pixels) in a window,
+in full screen and with widescreen. `picture_rect()` (`fe_internal.h`) does this for Arcade 4:3, the
+whole-number scale (448-line multiples, width = height * 4/3) and widescreen's 4:3 area; only
+"Stretch to fill" distorts, by choice. Widescreen work must give the extra 3D width the same
+horizontal scale as the 4:3 area.
+
 ## Next
 
-1. Go through the pause menu: hide or adapt Buriki-only pages and options.
-2. Widescreen on SS64's stages.
+1. Widescreen on SS64's stages (keeping the proportions above).
+2. SS64's operator settings in save memory, for Free play and difficulty on the Game page.
 3. A window run (D3D11 renderer, menus) and the HD renderer on SS64's scenes.
 4. Warriors Rage through the same steps.
 

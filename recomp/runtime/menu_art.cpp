@@ -8,6 +8,7 @@
 // which the game loads with the same 256 colours from cart ROM offset 0x3C3440.
 #include "menu_art.h"
 #include "hw.h"
+#include "game.h"
 #include "video.h"
 
 #include <algorithm>
@@ -72,6 +73,9 @@ void save_bmp(const MenuArt& a, const std::string& path) {
 
 void menu_art_build(void) {
     g_art.clear();
+    // The recipes and palette below are Buriki One's sprites; with another game's ROMs they would pick up
+    // unrelated graphics (seen with SS64: noise). Other games get no portraits until they have their own.
+    if (!g_game.buriki_extras) { fprintf(stderr, "[menu art] none for %s yet\n", g_game.title); return; }
     uint32_t pal[256];
     for (int i = 0; i < 256; i++) pal[i] = hw_cart_read32(kPaletteCartOffset + i * 4);
     for (const Recipe& r : kRecipes) {

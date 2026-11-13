@@ -299,8 +299,44 @@ static const Item k_system[] = {
     ACTION("Quit to desktop", "Settings and the arcade's save memory are saved automatically.", act_quit, nullptr),
 };
 
+// ---- the pages for games other than Buriki One (fe_game_buriki() false) ----
+// A plain arcade layout: the stick and four buttons go straight to the board's (no fight / screens split,
+// no guard, no stick jobs). Their Game page has no Buriki operator settings (they are found per game), and
+// online play is left out until it is checked on that game (netplay.cpp finds a frame by Buriki's stack).
+static const char* const k_scheme_std[] = {"Standard", "Custom"};
+static const char* const k_role_std[] = {"Arcade stick", "Off"};
+// fe_input.cpp's stick jobs: 0 steps, 1 attacks (the arcade stick), 2 off
+static int get_lstick_std(void) { return H->get_stick(g_ctl_player * 2) == 2 ? 1 : 0; }
+static void set_lstick_std(int v) { H->set_stick(g_ctl_player * 2, v ? 2 : 1); }
+static int get_rstick_std(void) { return H->get_stick(g_ctl_player * 2 + 1) == 2 ? 1 : 0; }
+static void set_rstick_std(int v) { H->set_stick(g_ctl_player * 2 + 1, v ? 2 : 1); }
+static const Item k_controls_std[] = {
+    INFO("Controllers", "Xbox controllers: the first one connected is player 1, the second is player 2.", info_controllers),
+    CHOICE("Player", "Whose keys and buttons to change. Each row shows the keyboard key, then the controller buttons.", get_player, set_player, k_player, nullptr),
+    CHOICE("Control scheme", "Standard: D-pad or left stick moves, A B X Y are the arcade's A B C D. Change any control and this becomes Custom, which is kept for you.", get_scheme, set_scheme, k_scheme_std, nullptr),
+    BIND("Stick up", "The arcade stick.", 0),
+    BIND("Stick down", "The arcade stick.", 1),
+    BIND("Stick left", "The arcade stick.", 2),
+    BIND("Stick right", "The arcade stick.", 3),
+    BIND("Button A", "The arcade's A button.", 4),
+    BIND("Button B", "The arcade's B button.", 5),
+    BIND("Button C", "The arcade's C button.", 6),
+    BIND("Button D", "The arcade's D button.", 7),
+    BIND("Start", "The cabinet's Start button.", 8),
+    BIND("Insert coin", "Puts a coin in.", 9),
+    CHOICE("Left stick", "Whether the left stick works as the arcade stick.", get_lstick_std, set_lstick_std, k_role_std, nullptr),
+    CHOICE("Right stick", "Whether the right stick works as the arcade stick.", get_rstick_std, set_rstick_std, k_role_std, nullptr),
+    SLIDER("Stick dead zone", "How far a stick must move before it counts.", get_deadzone, set_deadzone, 10, 90, 5),
+    ACTION("Restore defaults", "Both players back to the Standard scheme and the original keys: arrows, Z X C V 1 5 (player 2: R F D G, A S Q W 2 6).", act_reset_binds, nullptr),
+};
+static const Item k_game_std[] = {
+    CHOICE("Language / region", "The board's BIOS sets the game's language. The game reads it at power on, so it applies after a restart.", get_region, set_region, k_region, offline),
+    ACTION("Restart now to apply", "Starts the arcade board again with the new region.", act_restart, region_pending),
+    INFO("Arcade save memory", "Operator settings and high scores are kept between runs. Change the operator settings in the arcade operator menu (System page, or F2).", info_save),
+};
+
 struct Section { const char* name; const Item* items; int n; };
-static const Section k_sections[] = {
+static const Section k_sections_buriki[] = {
     {"DISPLAY", k_display, NCH(k_display)},
     {"AUDIO", k_audio, NCH(k_audio)},
     {"CONTROLS", k_controls, NCH(k_controls)},
@@ -309,7 +345,16 @@ static const Section k_sections[] = {
     {"ONLINE", k_online, NCH(k_online)},
     {"SYSTEM", k_system, NCH(k_system)},
 };
-#define NSECT 7
+static const Section k_sections_std[] = {
+    {"DISPLAY", k_display, NCH(k_display)},
+    {"AUDIO", k_audio, NCH(k_audio)},
+    {"CONTROLS", k_controls_std, NCH(k_controls_std)},
+    {"GAME", k_game_std, NCH(k_game_std)},
+    {"SYSTEM", k_system, NCH(k_system)},
+};
+static const Section* sections(void) { return fe_game_buriki() ? k_sections_buriki : k_sections_std; }
+static int nsect(void) { return fe_game_buriki() ? NCH(k_sections_buriki) : NCH(k_sections_std); }
+#define NSECT 7                 // the most pages any game has (array sizes); nsect() is the running game's count
 #define MAXROWS 24
 #define VISROWS 11              // rows that fit on the panel; a longer page scrolls to keep the chosen row in view
 
@@ -350,7 +395,7 @@ static int item_enabled(const Item* it) {
 }
 
 static void select_valid(int dir) {
-    const Section* s = &k_sections[g_sect];
+    const Section* s = &sections()[g_sect];
     int r = g_row[g_sect];
     for (int k = 0; k < s->n; k++) {
         if (r < 0) r = s->n - 1;
@@ -388,8 +433,17 @@ void ui_menu_toggle(int device) {
     g_edit = nullptr;
     if (g_open) { select_valid(1); uip_art_next(); }
 }
+int ui_menu_page_index(const char* name) {
+    for (int i = 0; i < nsect(); i++) {
+        const char* a = sections()[i].name;
+        const char* b = name;
+        while (*a && *b && (*a | 0x20) == (*b | 0x20)) { a++; b++; }
+        if (!*a && !*b) return i;
+    }
+    return -1;
+}
 void ui_menu_set_page(int page) {
-    if (page >= 0 && page < NSECT) { g_sect = page; select_valid(1); }
+    if (page >= 0 && page < nsect()) { g_sect = page; select_valid(1); }
 }
 static void act_resume(void) { g_open = 0; }
 int ui_menu_visible(void) { return g_open || g_t > 0.001f; }
@@ -422,7 +476,7 @@ void ui_key(int key, int device) {
     if (!g_open) return;
     if (H->capturing() >= 0) return;               // waiting for a key or button press to remap
     if (g_edit) return;                            // typing: the platform sends characters to ui_text_input
-    const Section* s = &k_sections[g_sect];
+    const Section* s = &sections()[g_sect];
     const Item* it = &s->items[g_row[g_sect]];
     if (key != UI_OK) g_quit_armed = 0;
     switch (key) {
@@ -430,8 +484,8 @@ void ui_key(int key, int device) {
     case UI_DOWN: g_row[g_sect]++; select_valid(1); break;
     case UI_LEFT: if (it->type == IT_CHOICE || it->type == IT_SLIDER) change(it, -1); break;
     case UI_RIGHT: if (it->type != IT_ACTION && it->type != IT_BINDING) change(it, 1); break;
-    case UI_PREV_TAB: g_sect = (g_sect + NSECT - 1) % NSECT; select_valid(1); break;
-    case UI_NEXT_TAB: g_sect = (g_sect + 1) % NSECT; select_valid(1); break;
+    case UI_PREV_TAB: g_sect = (g_sect + nsect() - 1) % nsect(); select_valid(1); break;
+    case UI_NEXT_TAB: g_sect = (g_sect + 1) % nsect(); select_valid(1); break;
     case UI_OK:
         if (it->type == IT_ACTION) it->action();
         else if (it->type == IT_BINDING) { g_cap_item = it; H->start_capture(g_ctl_player * 16 + it->binding); }
@@ -442,7 +496,7 @@ void ui_key(int key, int device) {
     case UI_CLOSE: g_open = 0; break;
     }
     // an action may have disabled the row it was on (e.g. "Restart now to apply")
-    if (g_open && !item_enabled(&k_sections[g_sect].items[g_row[g_sect]])) select_valid(1);
+    if (g_open && !item_enabled(&sections()[g_sect].items[g_row[g_sect]])) select_valid(1);
 }
 
 void ui_update(float dt) {
@@ -454,9 +508,9 @@ void ui_update(float dt) {
     g_time += dt;
     if (!g_open) g_edit = nullptr;
     for (auto& t : g_toasts) t.age += dt;
-    for (int s = 0; s < NSECT; s++)
-        for (int r = 0; r < k_sections[s].n; r++) {
-            const Item* it = &k_sections[s].items[r];
+    for (int s = 0; s < nsect(); s++)
+        for (int r = 0; r < sections()[s].n; r++) {
+            const Item* it = &sections()[s].items[r];
             float target = 0;
             if (it->type == IT_TOGGLE) target = (float)it->get();
             else if (it->type == IT_SLIDER) target = (float)(it->get() - it->lo) / (float)(it->hi - it->lo);
@@ -511,7 +565,7 @@ static float hint(float x, float cy, const char* glyph_pad, const char* glyph_ke
 // ---------------------------------------------------------------- the menu
 static void draw_menu(float vw, float vh) {
     float e = ease_out(g_t), a = e;
-    const Section* s = &k_sections[g_sect];
+    const Section* s = &sections()[g_sect];
     const float W = 1140, HMAX = 940, row_h = 48, gap = 4;
     float target_h = 210 + 11.0f * (row_h + gap) + 150;      // one height for every page
     if (target_h > HMAX) target_h = HMAX;
@@ -539,7 +593,7 @@ static void draw_menu(float vw, float vh) {
     uip_rect(px + 40, py, W - 80, 2, 1, fade(0xE8B64C70u, a), fade(0xE8B64C70u, a), 0, 0, 0);
 
     // header
-    uip_text(px + 58, py + 38, UI_FONT_TITLE, fade(COL_TEXT, a), "BURIKI ONE");
+    uip_text(px + 58, py + 38, UI_FONT_TITLE, fade(COL_TEXT, a), fe_game_heading());
     uip_rect(px + 60, py + 100, 70, 4, 2, fade(COL_GOLD, a), fade(COL_GOLD, a), 0, 0, 0);
     {
         const char* p = online() ? "PAUSED FOR BOTH PLAYERS" : "PAUSED";
@@ -553,11 +607,11 @@ static void draw_menu(float vw, float vh) {
     float tab_x[NSECT], tab_w[NSECT];
     float lead = g_device == UI_DEV_PAD ? button_glyph(tx, ty + 18, "LB", a, 0) : key_glyph(tx, ty + 18, "Q", a);
     tx += lead + 26;
-    for (int i = 0; i < NSECT; i++) {
-        tab_w[i] = uip_text_w(UI_FONT_HEAD, k_sections[i].name);
+    for (int i = 0; i < nsect(); i++) {
+        tab_w[i] = uip_text_w(UI_FONT_HEAD, sections()[i].name);
         tab_x[i] = tx;
         uint32_t c = i == g_sect ? COL_TEXT : COL_TEXT_DIM;
-        uip_text(tx, vcenter(ty, 36, UI_FONT_HEAD), UI_FONT_HEAD, fade(c, a), k_sections[i].name);
+        uip_text(tx, vcenter(ty, 36, UI_FONT_HEAD), UI_FONT_HEAD, fade(c, a), sections()[i].name);
         tx += tab_w[i] + 44;
     }
     if (g_device == UI_DEV_PAD) button_glyph(tx - 18, ty + 18, "RB", a, 0);

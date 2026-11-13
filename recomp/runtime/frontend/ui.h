@@ -73,6 +73,14 @@ struct UiHost {
 void ui_init(const UiHost* host);
 void ui_menu_toggle(int device);
 void ui_menu_set_page(int page);
+// The page with this name in the running game's menu ("display", "controls", ...), or -1. The pages differ
+// per game (UI_PAGE_* are Buriki One's order), so look them up by name.
+int ui_menu_page_index(const char* name);
+// True when the running game is Buriki One, whose menu has its own Game, Rules and Controls pages
+// (fe_menu_host.cpp, from game.h).
+bool fe_game_buriki(void);
+// The running game's title in capitals, for the menu's heading.
+const char* fe_game_heading(void);
 int  ui_menu_visible(void);      // drawn (including the closing animation)
 int  ui_menu_wants_pause(void);  // the game should stay paused
 void ui_key(int key, int device);

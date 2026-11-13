@@ -9,7 +9,20 @@
 #include "settings.h"
 #include "ui.h"
 #include "../hw.h"
+#include "../game.h"
 #include "../netplay.h"
+
+bool fe_game_buriki(void) { return g_game.buriki_extras; }
+const char* fe_game_heading(void) {
+    static char heading[64];
+    if (!heading[0]) {
+        size_t i = 0;
+        for (; g_game.title[i] && i + 1 < sizeof heading; i++) heading[i] = (char)toupper((unsigned char)g_game.title[i]);
+        heading[i] = 0;
+    }
+    return heading;
+}
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
