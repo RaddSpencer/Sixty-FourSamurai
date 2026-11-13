@@ -780,6 +780,15 @@ void screen_update(bool split) {
     // black. (On the style-intro screens the arena is there but blacked out, and the opponent
     // waits just off screen: those keep the arcade shape.)
     g_arena = false;
+    if (g_game.stage_flag_ram) {
+        // Games with a stage flag in RAM (game.h). It drops to 0 for a few frames between rounds; stay wide
+        // until it has been 0 for half a second, so the picture doesn't jump to 4:3 and back.
+        static int zero_frames = 1000;
+        const uint8_t* ram = (const uint8_t*)hw_phys_words(0);
+        const bool on = ram[(g_game.stage_flag_ram & 0x00FFFFFFu) ^ 3] != 0;
+        zero_frames = on ? 0 : std::min(zero_frames + 1, 1000);
+        g_arena = zero_frames < 30;
+    } else
     for (int j = 0; j < 4; j++) {
         const u16 r = get_tileregs(j);
         if (!((r >> 6) & 1) || ((r >> 11) & 1) || (m_videoregs[0x00] & 0x00010000)) continue;

@@ -25,6 +25,7 @@ const GameInfo g_game = {
     {{"007vt01a.17", 0x0000000}, {"007vt02a.18", 0x0000002}, {"007vt03a.19", 0x0000004}},
     {{"007sd01a.77", 0x0000000}, {"007sd02a.78", 0x0400000}, {"007sd03a.79", 0x0800000}, {"007sd04a.80", 0x0c00000}},
     true,
+    0,   // (its arena test is the perspective floor tilemap)
 };
 
 // The exception vector at 0x80000180 pushes 0x48 bytes, then 0x18 more before calling the

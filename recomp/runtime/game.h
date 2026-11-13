@@ -34,6 +34,9 @@ struct GameInfo {
     // Buriki One's extras found in its RAM (fight state, Silber, the operator settings in the pause menu).
     // Off for other games until the same things are found in them.
     bool buriki_extras;
+    // Widescreen: a RAM byte that is non-zero while a stage scene (fight, intro, demo) is on screen, or 0
+    // for none. (Buriki One instead looks for its perspective floor tilemap, video.cpp.)
+    uint32_t stage_flag_ram;
 };
 
 extern const struct GameInfo g_game;

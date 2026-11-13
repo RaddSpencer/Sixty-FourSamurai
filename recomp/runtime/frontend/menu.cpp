@@ -72,6 +72,7 @@ ACCESS(monitor, monitor)
 ACCESS(aspect, aspect)
 ACCESS(hud_edges, hud_edges)
 static int widescreen_on(void) { return g_settings.aspect == ASPECT_WIDE; }
+static int is_buriki(void) { return fe_game_buriki(); }
 ACCESS(quality, quality)
 ACCESS(filter, filter)
 ACCESS(pacing, pacing)
@@ -222,7 +223,9 @@ static const Item k_display[] = {
     DCHOICE("Window size", "Size of the window when not in full screen.", get_window_size, set_window_size, count_winsizes, name_winsize, windowed),
     DCHOICE("Monitor", "Which display to use for full screen (and to place the window on).", get_monitor, set_monitor, count_monitors, name_monitor, nullptr),
     CHOICE("Picture shape", "The arcade monitor was 4:3. Widescreen shows more of the arena at the sides in fights (needs Enhanced graphics).", get_aspect, set_aspect, k_aspect, nullptr),
-    CHOICE("Widescreen display", "Where the health bars and the boxes at the top sit in widescreen fights: where the arcade put them, or out at the edges of the screen.", get_hud_edges, set_hud_edges, k_hud, widescreen_on),
+    // (Buriki One only: hidden for other games, whose fight display stays where the arcade put it)
+    {IT_CHOICE, "Widescreen display", "Where the health bars and the boxes at the top sit in widescreen fights: where the arcade put them, or out at the edges of the screen.",
+     get_hud_edges, set_hud_edges, k_hud, NCH(k_hud), 0, 0, 0, nullptr, 0, widescreen_on, nullptr, nullptr, nullptr, nullptr, nullptr, is_buriki},
     CHOICE("Graphics", "Enhanced redraws the 3D on your graphics card at high resolution. F9 switches while playing.", get_graphics, set_graphics, k_graphics, nullptr),
     CHOICE("Quality", "Auto picks the sharpest setting your PC can hold at full speed and steps down if it ever can't.", get_quality, set_quality, k_quality, enhanced_on),
     CHOICE("Screen filter", "Sharp pixels, smooth scaling, or arcade-monitor scanlines.", get_filter, set_filter, k_filter, nullptr),

@@ -9,6 +9,7 @@
 #include "fe_internal.h"
 #include "hd_hook.h"
 #include "settings.h"
+#include "ui.h"
 #include <dxgi1_2.h>
 #include <cstdio>
 #include <cstdlib>
@@ -295,7 +296,8 @@ int fe_setting_quality() { return g_settings.quality; }
 int fe_setting_quality_scale() { return settings_quality_scale(g_settings.quality); }
 int fe_setting_filter() { return g_settings.filter; }
 int fe_setting_aspect() { return g_settings.aspect; }
-bool fe_setting_hud_edges() { return g_settings.hud_edges != 0; }
+// (The side parts it moves out are found from Buriki One's fight display layout: other games keep theirs.)
+bool fe_setting_hud_edges() { return g_settings.hud_edges != 0 && fe_game_buriki(); }
 
 ID3D11Device* d3d_dev(void) { return dev; }
 ID3D11DeviceContext* d3d_ctx(void) { return ctx; }

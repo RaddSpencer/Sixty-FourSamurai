@@ -261,10 +261,35 @@ whole-number scale (448-line multiples, width = height * 4/3) and widescreen's 4
 "Stretch to fill" distorts, by choice. Widescreen work must give the extra 3D width the same
 horizontal scale as the 4:3 area.
 
+## Widescreen (2026-11-13): works on SS64's stages
+
+Display > Picture shape > Widescreen. Stage scenes (fights, the pre-fight intro, the demo fight and the
+tutorial) fill the window, up to 21:9; the title, select, versus, continue and warning screens stay
+4:3 in the middle. The HUD stays where the arcade put it. Checked in a 16:9 window through a whole
+game (select, intro, two rounds, continue): the 2D stage backgrounds and the 3D floor carry on into
+the margins without repeats or seams, and the proportions match the 4:3 area (the HD renderer widens
+the 3D target by output / (4/3) and divides x by the same factor).
+
+- **When:** ReBuriki goes wide when a perspective-floor tilemap is on screen; SS64's floor is 3D, so
+  it never would. SS64 uses a RAM byte instead (`GameInfo::stage_flag_ram`), found by comparing RAM
+  over labelled screens and confirmed frame by frame through a lost game and back to attract mode:
+  **0x8000DF28** is 0 on the title, select, continue, warning and white screens; 3 in a player's
+  fight, 2 in the demo and tutorial, 5 at a round's end. It drops to 0 for 6 frames between rounds,
+  so the picture only goes back to 4:3 after 30 frames at 0 (`video.cpp`).
+  (Rejected on the way: 0x800041C2 stays 1 after the first stage, it means "stage system started";
+  0x800041C9 is 1 in a player's game, 3 in attract mode.)
+- **HUD at the screen edges** ("Widescreen display") is laid out for Buriki's fight display: hidden
+  and off for other games.
+- The full-size shifted 3D window (see "Floor gap") passes the renderer's full-screen-window test.
+
 ## Next
 
-1. Widescreen on SS64's stages (keeping the proportions above).
+1. Arranged soundtrack (user request): music files in a folder (MP3 or similar) played instead of the
+   game's own music. Needs: the sound driver's "play song N" command from the main CPU (mailbox at
+   0x68000000), a file per song number, muting the board's music without losing its voices and
+   effects, and decoding (Windows Media Foundation, no extra libraries).
 2. SS64's operator settings in save memory, for Free play and difficulty on the Game page.
+3. Real SS64 artwork for the menu picture; dumping 2D images and dialogue text (user request).
 3. A window run (D3D11 renderer, menus) and the HD renderer on SS64's scenes.
 4. Warriors Rage through the same steps.
 

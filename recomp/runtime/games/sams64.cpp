@@ -28,6 +28,9 @@ const GameInfo g_game = {
      {"002-vt04a.20", 0x0c00000}, {"002-vt05a.21", 0x0c00002}, {"002-vt06a.22", 0x0c00004}},
     {{"002-sd01a.77", 0x0000000}, {"002-sd02a.78", 0x0400000}, {"002-sd03a.79", 0x0800000}},
     false,
+    // Stage scenes: 0 on the title, select, continue and warning screens; 3 in a player's fight, 2 in the
+    // demo and tutorial, 5 at a round's end (and 0 for 6 frames between rounds). NOTES.md, "Widescreen".
+    0x8000DF28,
 };
 
 // The interrupt part of the exception handler at 0x80000800 (Cause.IP2 set, ExcCode 0):
