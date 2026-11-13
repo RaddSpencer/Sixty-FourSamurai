@@ -401,10 +401,17 @@ void setCameraProjectionMatrix(const u16* packet) {
     // centred in the window; without that the fighters sit 64 px right and 24 px low of the
     // frame compared with hardware footage. For full-screen windows (words 1-2 = 0) this is
     // identical to MAME.
+    //
+    // Only windows SMALLER than the screen get that treatment. Samurai Shodown 64's fights use a
+    // full-size window (512 x 448) shifted up or down by a few dozen lines as the camera moves
+    // (e.g. top 0x100, bottom -0xC0). MAME builds the projection from those edges, which moves
+    // the whole 3D picture and clips nothing; drawing only inside the window instead left the
+    // bottom of the floor undrawn (NOTES.md, "Floor gap"). So a full-size window follows MAME.
     const int win_r = s16(packet[10]), win_l = s16(packet[11]), win_t = s16(packet[12]), win_b = s16(packet[13]);
-    const bool full_screen = win_l == -256 && win_r == 256 && win_t == 224 && win_b == -224;
     const bool sane = win_r > win_l && win_t > win_b;
-    if (!full_screen && sane) {
+    const bool full_size = win_r - win_l >= 512 && win_t - win_b >= 448;
+    const bool viewport = sane && !full_size;   // a window inside the screen (Buriki's "how to play")
+    if (viewport) {
         const float ky = 512.0f / 448.0f;   // the 512-line buffer is shown on 448 screen lines
         g_view_left = std::max(0, 256 + win_l);
         g_view_right = std::min(512, 256 + win_r);
@@ -416,8 +423,10 @@ void setCameraProjectionMatrix(const u16* packet) {
         g_view_left = 0; g_view_right = 512; g_view_top = 0; g_view_bottom = 512;
         g_view_offx = g_view_offy = 0.0f;
     }
-    const float left = sane ? uToF(0xFF00) : uToF(packet[11]), right = sane ? uToF(0x0100) : uToF(packet[10]);
-    const float top = sane ? uToF(0x00E0) : uToF(packet[12]), bottom = sane ? uToF(0xFF20) : uToF(packet[13]);
+    // A viewport projects at the full-screen scale (see above); anything else uses the packet's own
+    // window, exactly as MAME does.
+    const float left = viewport ? uToF(0xFF00) : uToF(packet[11]), right = viewport ? uToF(0x0100) : uToF(packet[10]);
+    const float top = viewport ? uToF(0x00E0) : uToF(packet[12]), bottom = viewport ? uToF(0xFF20) : uToF(packet[13]);
     const float screenZ = uToF(packet[6]) * uToF(packet[4]) + uToF(packet[6]);
     const float near_ = uToF(packet[5]) * uToF(packet[4]) + uToF(packet[5]);
     const float far_ = -(screenZ * near_) / (screenZ - 2.0f * near_);

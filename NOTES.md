@@ -203,9 +203,34 @@ Compared with MAME 0.289 run with `-bios japan` (the recomp's headless BIOS; MAM
 `tools/wav_compare.py a.wav b.wav` does this comparison (any channel count and rate; envelope
 alignment, per-second level and zero-crossing rate). Recordings go in `work/`.
 
+## Window run (2026-11-13): Direct3D 11 and the HD renderer work
+
+`recomp\sams64.exe` with no options opens the window (D3D11 on the RTX 5070, flip-discard swap chain,
+enhanced graphics on by default) with sound. A muted, unthrottled check run with the fight script and
+`--shot-every 300 --shot-dir shots_win` reached 3,000 frames: start-up, the US BIOS's parental
+advisory (a window uses the menu's region setting, US by default), character select and the fight all
+draw correctly, with the 3D fighters at window resolution, textured and shadowed, under the 2D HUD.
+Not yet checked: the pause menu's pages for this game (several are Buriki's: Silber, Rules), widescreen
+on SS64's stages, netplay and save states.
+
+## Floor gap (2026-11-13): fixed
+
+**Symptom** (seen by the user in a window, then in the software picture too): in fights the 3D floor
+stopped a few dozen lines above the bottom of the screen, showing what's behind it.
+**Cause:** ReBuriki deviates from MAME for 3D projection windows (packet words 10-13) other than exactly
++-256 x +-224: it projects at the full-screen scale and draws only inside the window, which is right
+for Buriki's "how to play" monitor (a small window). SS64's fight camera sends a full-size window
+(512 x 448) shifted vertically as the camera moves (e.g. top 0x100, bottom -0xC0), so the bottom
+~32 lines were never drawn.
+**Fix** (`video3d.cpp`, `setCameraProjectionMatrix`): only windows smaller than the screen get the
+viewport treatment; a full-size window, shifted or not, uses the packet's edges for the projection as
+MAME does, and nothing is clipped. Picture only: the attract-mode RAM fingerprint is unchanged
+(3,000 frames: AEA96BFD898AFBC4).
+
 ## Next
 
-1. Headless sound is checked; listen to it in a window run.
+1. Go through the pause menu: hide or adapt Buriki-only pages and options.
+2. Widescreen on SS64's stages.
 3. A window run (D3D11 renderer, menus) and the HD renderer on SS64's scenes.
 4. Warriors Rage through the same steps.
 
