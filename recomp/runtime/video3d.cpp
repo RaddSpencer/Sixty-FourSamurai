@@ -177,7 +177,9 @@ inline s32 round_coordinate(float value) {
 }
 
 // Diagnostics (env SAMS_3DSTATS): polygons and texels drawn, printed every 250 frames.
-struct Stats3d { uint64_t flat, textured, texel_set, texel_clear, by_page[16], tex4; };
+// blocks_*: polygon blocks (about one model each) by where their wide-view polygons lie across: inside
+// the 4:3 area (x 0-512), across its edge, or wholly outside it (in the widescreen margins).
+struct Stats3d { uint64_t flat, textured, texel_set, texel_clear, by_page[16], tex4, blocks_in, blocks_edge, blocks_out; };
 Stats3d g_stats3d{};
 const bool g_stats3d_on = getenv("SAMS_3DSTATS") != nullptr;
 void stats3d_frame() {
@@ -191,7 +193,8 @@ void stats3d_frame() {
             f, (unsigned long long)s.flat, (unsigned long long)s.textured, (unsigned long long)s.tex4,
             (unsigned long long)s.texel_set, (unsigned long long)s.texel_clear);
     for (int i = 0; i < 16; i++) if (s.by_page[i]) fprintf(stderr, " %d:%llu", i, (unsigned long long)s.by_page[i]);
-    fprintf(stderr, "\n");
+    fprintf(stderr, "; blocks inside 4:3 %llu, across its edge %llu, wholly outside %llu\n",
+            (unsigned long long)s.blocks_in, (unsigned long long)s.blocks_edge, (unsigned long long)s.blocks_out);
     s = {};
 }
 
@@ -407,7 +410,14 @@ void setCameraProjectionMatrix(const u16* packet) {
     // (e.g. top 0x100, bottom -0xC0). MAME builds the projection from those edges, which moves
     // the whole 3D picture and clips nothing; drawing only inside the window instead left the
     // bottom of the floor undrawn (NOTES.md, "Floor gap"). So a full-size window follows MAME.
-    const int win_r = s16(packet[10]), win_l = s16(packet[11]), win_t = s16(packet[12]), win_b = s16(packet[13]);
+    int win_r = s16(packet[10]), win_l = s16(packet[11]);
+    const int win_t = s16(packet[12]), win_b = s16(packet[13]);
+    // Widescreen: the game may have been told its view is wider (game_view_widen, game.h) so that it also
+    // sends what lies in the margins. Its packets then carry those wider left / right edges: divide them
+    // back, so the 4:3 picture is projected exactly as the arcade's.
+    const float kv = game_view_widen();
+    const bool widened = kv > 1.001f && win_r - win_l > 516;
+    if (widened) { win_r = (int)lrintf(win_r / kv); win_l = (int)lrintf(win_l / kv); }
     const bool sane = win_r > win_l && win_t > win_b;
     const bool full_size = win_r - win_l >= 512 && win_t - win_b >= 448;
     const bool viewport = sane && !full_size;   // a window inside the screen (Buriki's "how to play")
@@ -425,7 +435,8 @@ void setCameraProjectionMatrix(const u16* packet) {
     }
     // A viewport projects at the full-screen scale (see above); anything else uses the packet's own
     // window, exactly as MAME does.
-    const float left = viewport ? uToF(0xFF00) : uToF(packet[11]), right = viewport ? uToF(0x0100) : uToF(packet[10]);
+    const float kdiv = widened ? kv : 1.0f;
+    const float left = viewport ? uToF(0xFF00) : uToF(packet[11]) / kdiv, right = viewport ? uToF(0x0100) : uToF(packet[10]) / kdiv;
     const float top = viewport ? uToF(0x00E0) : uToF(packet[12]), bottom = viewport ? uToF(0xFF20) : uToF(packet[13]);
     const float screenZ = uToF(packet[6]) * uToF(packet[4]) + uToF(packet[6]);
     const float near_ = uToF(packet[5]) * uToF(packet[4]) + uToF(packet[5]);
@@ -645,7 +656,16 @@ bool command3d(const u16* packet) {
     case 0x0010: setLighting(packet); break;
     case 0x0011: set3dFlags(packet); break;
     case 0x0012: setCameraProjectionMatrix(packet); break;
-    case 0x0100: case 0x0101: recoverPolygonBlock(packet, numPolys); break;
+    case 0x0100: case 0x0101:
+        recoverPolygonBlock(packet, numPolys);
+        if (g_stats3d_on) {
+            float lo = 1e9f, hi = -1e9f;
+            for (int i = 0; i < numPolys; i++)
+                if (m_polys[i].visible)
+                    for (int m = 0; m < m_polys[i].hdn; m++) { lo = std::min(lo, m_polys[i].hd[m].x); hi = std::max(hi, m_polys[i].hd[m].x); }
+            if (lo <= hi) (lo >= 0.0f && hi <= 512.0f ? g_stats3d.blocks_in : hi < 0.0f || lo > 512.0f ? g_stats3d.blocks_out : g_stats3d.blocks_edge)++;
+        }
+        break;
     case 0x0102: {
         u16 mini[16] = {};
         std::copy_n(&packet[0], 7, mini); mini[7] = mini[11] = mini[15] = 0x7fff;

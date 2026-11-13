@@ -30,6 +30,10 @@ const GameInfo g_game = {
 
 // The exception vector at 0x80000180 pushes 0x48 bytes, then 0x18 more before calling the
 // dispatcher 0x800C2B20 (it reads the level at 0x1F701104 and jumps through the table at 0x80000400).
+// (Buriki One's arena is 2D tilemaps; its view isn't widened.)
+float game_view_widen(void) { return 1.0f; }
+void game_view_hook(recomp_context* ctx) { (void)ctx; }
+
 void game_irq_dispatch(uint8_t* rdram, recomp_context* ctx) {
     ctx->r29 -= 0x48 + 0x18;
     func_800C2B20(rdram, ctx);

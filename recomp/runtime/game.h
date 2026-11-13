@@ -45,6 +45,11 @@ extern const struct GameInfo g_game;
 // state; it restores it afterwards). Each game's exception handler does this its own way.
 void game_irq_dispatch(uint8_t* rdram, recomp_context* ctx);
 
+// How much wider than the arcade's the game was told its view is (1 = not widened). For widescreen the
+// game's own culling is widened (games/<game>.cpp, game_view_hook); its projection packets then carry
+// the wider edges and video3d.cpp divides them by this to keep the 4:3 picture as it was.
+float game_view_widen(void);
+
 #ifdef __cplusplus
 }
 #endif

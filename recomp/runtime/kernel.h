@@ -9,4 +9,14 @@
 #include "recomp.h"
 #include "kernel_game.h"
 
+// Hooks the recomp config inserts into game functions ([[patches.hook]] in recomp/<game>.toml), defined
+// in runtime/games/<game>.cpp. A game that doesn't use one defines it empty.
+#ifdef __cplusplus
+extern "C" {
+#endif
+void game_view_hook(recomp_context* ctx);
+#ifdef __cplusplus
+}
+#endif
+
 #endif

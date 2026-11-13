@@ -282,16 +282,45 @@ the 3D target by output / (4/3) and divides x by the same factor).
   and off for other games.
 - The full-size shifted 3D window (see "Floor gap") passes the renderer's full-screen-window test.
 
+## Culling in widescreen (2026-11-13): found, not fixed yet
+
+**Symptom** (user): in widescreen, pieces of the 3D floor are missing in the margins (seen on the right
+of the autumn stage).
+**Cause: the game.** The renderer keeps every polygon it is sent out to 4x the screen width (the wide copy
+is made before the 4:3 clip). But the game only sends the models in its own 4:3 view: in fights, per 250
+frames, ~3,300 model blocks cross the 4:3 edge and only 100-450 lie wholly outside it (`SAMS_3DSTATS` now
+also counts blocks inside / across the edge / outside).
+
+What sets the game's view:
+- `func_800C1014(left, top)`, called with -256 / 224 at the start of each scene (9 call sites), saves
+  them at 0x8000DF74 / 0x8000DF78, then `func_800C13E4` writes left*32 / top*32 as halfwords to
+  [gp+0xEBC] + 8 / + 0xA, and `func_800C2D08` builds the projection window at [gp+0xF24] + 0x4050
+  (right = left + [0x8000DF5C], left, top, bottom = top - [0x8000DF60]): packet words 10-13.
+  Writing 0x8000DF74 or the window copy in RAM afterwards changes nothing: they are read only then.
+- A hook at the start of `func_800C1014` ([[patches.hook]] in `recomp/sams64.toml`, `game_view_hook` in
+  `games/sams64.cpp`) can widen the left edge. With x1.5 the game sends 1,000-1,650 blocks wholly
+  outside per 250 frames (the margins fill), and `video3d.cpp` divides the packets' edges back
+  (`game_view_widen`). **But it also changes the game:** the camera frames the fight as if the screen were
+  wider (fighters further apart) and some of the logo's fly-in letters go missing. So it is only an
+  experiment, `SAMS_VIEW_WIDEN=factor`; off, the build is unchanged (attract fingerprint AEA96BFD898AFBC4).
+- The four functions that send polygon blocks (`func_800C2E04`, `2E78`, `2EC0`, `2F24`, all calling the
+  display-list writer `func_800C33E4`) are thin wrappers: the "skip this model" test is further up, in the
+  object drawing code. Nothing reads the window fields 0x4050-0x4056 by offset (it's copied as a block).
+
+**The fix to make:** find that per-model test and widen only it (the camera and gameplay keep the arcade's
+view). **Apply the same to Warriors Rage** when it gets here (same engine family: check for the same
+`func_800C1014`-style view setter and the same test).
+
 ## Next
 
-1. Arranged soundtrack (user request): music files in a folder (MP3 or similar) played instead of the
+1. Find SS64's per-model cull test and widen only it in widescreen (see above).
+2. Arranged soundtrack (user request): music files in a folder (MP3 or similar) played instead of the
    game's own music. Needs: the sound driver's "play song N" command from the main CPU (mailbox at
    0x68000000), a file per song number, muting the board's music without losing its voices and
    effects, and decoding (Windows Media Foundation, no extra libraries).
-2. SS64's operator settings in save memory, for Free play and difficulty on the Game page.
-3. Real SS64 artwork for the menu picture; dumping 2D images and dialogue text (user request).
-3. A window run (D3D11 renderer, menus) and the HD renderer on SS64's scenes.
-4. Warriors Rage through the same steps.
+3. SS64's operator settings in save memory, for Free play and difficulty on the Game page.
+4. Real SS64 artwork for the menu picture; dumping 2D images and dialogue text (user request).
+5. Warriors Rage through the same steps (including the culling fix above).
 
 ## Ideas for the end product
 

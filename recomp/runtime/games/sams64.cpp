@@ -1,10 +1,14 @@
 // Samurai Shodown 64 (MAME "sams64"): ROM layout, interrupt dispatch, and the functions N64Recomp
 // can't translate (listed as "ignored" in recomp/sams64.toml). Each one mirrors the original MIPS
 // code, described in the comments. Addresses are from NOTES.md, "The loaders" and "First recompile".
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include "../game.h"
 #include "../kernel.h"
 #include "../hw.h"
+#include "../video.h"
+#include "../frontend/hd_hook.h"
 
 extern "C" recomp_func_t* get_function(int32_t vram);
 
@@ -64,6 +68,24 @@ void game_irq_dispatch(uint8_t* rdram, recomp_context* ctx) {
     if (!f) hw_fatal("interrupt level %u: no recompiled handler at %08X", level, handler);
     f(rdram, ctx);
     hw_write8(count_addr, n);
+}
+
+// Start of func_800C1014: the game sets its view edges (a0 = left, -256; a1 = top, 224), saves them at
+// 0x8000DF74/78, and from them builds its projection window (func_800C2D08: [gp+0xF24] + 0x4050..0x4056)
+// and a 2D offset (func_800C13E4). The game culls models outside its view, so in widescreen the floor
+// pieces past the 4:3 edge were missing (NOTES.md, "Culling in widescreen").
+// EXPERIMENT ONLY (env SAMS_VIEW_WIDEN=factor): widening these edges does make the game send the models
+// in the margins, but it also changes the camera framing (fighters stand further apart) and the logo's
+// fly-in, i.e. the gameplay. So it is off unless asked for; the fix has to widen only the culling test.
+// video3d.cpp divides the packets' edges back by game_view_widen() while it is on.
+static float s_view_widen = 1.0f;
+float game_view_widen(void) { return s_view_widen; }
+void game_view_hook(recomp_context* ctx) {
+    if ((int32_t)ctx->r4 != -256) { s_view_widen = 1.0f; return; }
+    static const char* force = getenv("SAMS_VIEW_WIDEN");
+    const float k = force ? (float)atof(force) : 1.0f;
+    s_view_widen = k > 1.0f ? k : 1.0f;
+    if (s_view_widen > 1.0f) ctx->r4 = (gpr)(int32_t)lrintf(-256.0f * s_view_widen);
 }
 
 // 80000800: the exception handler itself. Interrupts never come here (hw.cpp calls
