@@ -78,7 +78,9 @@ Build and run (ROMs unpacked into `roms/sams64` and `roms/hng64`, git-ignored):
     powershell -ExecutionPolicy Bypass -File tools\recomp_sams.ps1 -Game sams64
     recomp\sams64.exe --headless --no-sound --frames 3000 --dump-dir frames --dump-every 250
 
-(llvm-mingw's `bin` must be on PATH for the exe too: it uses libc++/libunwind DLLs.)
+(The exe is linked with `-static`, so it needs only Windows' own DLLs. Until 2026-11-13 it needed
+llvm-mingw's libc++ / libunwind DLLs, and started only with llvm-mingw's `bin` on PATH: "libc++.dll was
+not found" when started any other way.)
 
 **Result:** boots through the I/O board's "initializing sequence" screens, the HNG64 logo and the region
 warning into the attract demo, where the 3D fighters fight. 3,000 frames with no errors; two runs give
