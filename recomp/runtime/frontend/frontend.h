@@ -77,3 +77,5 @@ int fe_volume(void);
 bool fe_arranged(void);
 int fe_arranged_volume(void);
 std::string fe_music_dir(void);
+// A file next to the game (the exe), e.g. tracks.ini.
+std::string fe_file_path(const char* name);

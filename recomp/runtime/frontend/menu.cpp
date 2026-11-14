@@ -301,11 +301,26 @@ static const Item k_online[] = {
     INFO("This PC's address", "For a player on your network. Over the internet they need your public address, and your router must forward this port.", info_address),
     ACTION("Leave the online game", "Ends the online game for both players and restarts for ordinary play.", act_leave, online),
 };
+static void act_jukebox(void) { fe_jukebox_enter(); }
 static const Item k_system[] = {
     ACTION("Resume", "Back to the game.", act_resume, nullptr),
     ACTION("Arcade operator menu", "The cabinet's own test menu (the Test button, F2): settings, input and sound tests.", act_operator, offline),
+    ACTION("Jukebox", "Restarts into the jukebox: the game's songs, effects and voices, played by its own sound board. Names come from tracks.ini next to the game.", act_jukebox, offline),
     ACTION("Restart game", "Starts the arcade board again from power on.", act_restart, offline),
     ACTION("Quit to desktop", "Settings and the arcade's save memory are saved automatically.", act_quit, nullptr),
+};
+
+// ---- jukebox mode (fe_jukebox()): the menu is the jukebox, always open, and doesn't pause the game ----
+static void act_jb_stop(void) { fe_jukebox_stop(); }
+static void act_jb_leave(void) { fe_jukebox_leave(); }
+static const Item k_jb_system[] = {
+    ACTION("Stop", "Fades out the song that is playing.", act_jb_stop, nullptr),
+    ACTION("Back to the game", "Restarts for ordinary play.", act_jb_leave, nullptr),
+    ACTION("Quit to desktop", "Leaves the game.", act_quit, nullptr),
+};
+static const char* info_none(void) { return ""; }
+static const Item k_jb_empty[] = {
+    INFO("No tracks", "tracks.ini next to the game lists the songs and sounds. The jukebox scan (--jukebox-scan tracks.ini) writes it.", info_none),
 };
 
 // ---- the pages for games other than Buriki One (fe_game_buriki() false) ----
@@ -383,10 +398,36 @@ static std::vector<Section> build_std_sections() {
     return s;
 }
 static const std::vector<Section>& std_sections(void) { static const std::vector<Section> s = build_std_sections(); return s; }
-static const Section* sections(void) { return fe_game_buriki() ? k_sections_buriki : std_sections().data(); }
-static int nsect(void) { return fe_game_buriki() ? NCH(k_sections_buriki) : (int)std_sections().size(); }
+
+// Jukebox pages: songs (request 01 NN), the other sounds (effects and voices), and leaving. A track row is an
+// action row with no function: its `binding` holds the request code, which Enter plays (ui_key).
+static std::vector<Section> build_jb_sections() {
+    static std::vector<Item> songs, sounds;
+    for (int i = 0; i < fe_jukebox_count(); i++) {
+        int code; const char* label;
+        fe_jukebox_track(i, &code, &label);
+        Item it = {IT_ACTION, label, (code >> 8) == 0x01 ? "Enter plays this song (an arranged file if there is one). Stop is on the System page."
+                                                          : "Enter plays this sound.",
+                   nullptr, nullptr, nullptr, 0, 0, 0, 0, nullptr, code, nullptr, nullptr, nullptr, nullptr};
+        ((code >> 8) == 0x01 ? songs : sounds).push_back(it);
+    }
+    std::vector<Section> s;
+    if (songs.empty() && sounds.empty()) s.push_back({"SONGS", k_jb_empty, NCH(k_jb_empty)});
+    if (!songs.empty()) s.push_back({"SONGS", songs.data(), (int)songs.size()});
+    if (!sounds.empty()) s.push_back({"SOUNDS", sounds.data(), (int)sounds.size()});
+    s.push_back({"SYSTEM", k_jb_system, NCH(k_jb_system)});
+    return s;
+}
+static const std::vector<Section>& jb_sections(void) { static const std::vector<Section> s = build_jb_sections(); return s; }
+
+static const Section* sections(void) {
+    return fe_jukebox() ? jb_sections().data() : fe_game_buriki() ? k_sections_buriki : std_sections().data();
+}
+static int nsect(void) {
+    return fe_jukebox() ? (int)jb_sections().size() : fe_game_buriki() ? NCH(k_sections_buriki) : (int)std_sections().size();
+}
 #define NSECT 7                 // the most pages any game has (array sizes); nsect() is the running game's count
-#define MAXROWS 24
+#define MAXROWS 2048            // (the jukebox's pages list every sound the game has)
 #define VISROWS 11              // rows that fit on the panel; a longer page scrolls to keep the chosen row in view
 
 static int choice_count(const Item* it) { return it->dyn_count ? it->dyn_count() : it->nchoices; }
@@ -459,6 +500,7 @@ void ui_notice(const char* text) { snprintf(g_notice, sizeof g_notice, "%s", tex
 
 void ui_menu_toggle(int device) {
     g_device = device;
+    if (fe_jukebox() && g_open) return;    // the jukebox is the menu: it stays open
     g_open = !g_open;
     g_quit_armed = 0;
     g_edit = nullptr;
@@ -478,7 +520,8 @@ void ui_menu_set_page(int page) {
 }
 static void act_resume(void) { g_open = 0; }
 int ui_menu_visible(void) { return g_open || g_t > 0.001f; }
-int ui_menu_wants_pause(void) { return g_open || g_t > 0.001f; }
+// (The jukebox needs the game to keep running: the sound board only plays while the emulation runs.)
+int ui_menu_wants_pause(void) { return !fe_jukebox() && (g_open || g_t > 0.001f); }
 float ui_backdrop(void) { return ease_out(g_t); }
 
 void ui_toast(const char* msg) {
@@ -518,13 +561,14 @@ void ui_key(int key, int device) {
     case UI_PREV_TAB: g_sect = (g_sect + nsect() - 1) % nsect(); select_valid(1); break;
     case UI_NEXT_TAB: g_sect = (g_sect + 1) % nsect(); select_valid(1); break;
     case UI_OK:
-        if (it->type == IT_ACTION) it->action();
+        if (it->type == IT_ACTION && it->action) it->action();
+        else if (it->type == IT_ACTION && it->binding) { fe_jukebox_play(it->binding); g_flash = 1; }   // a jukebox track
         else if (it->type == IT_BINDING) { g_cap_item = it; H->start_capture(g_ctl_player * 16 + it->binding); }
         else if (it->type == IT_TEXT) { g_edit = it; snprintf(g_edit_buf, sizeof g_edit_buf, "%s", it->text_get()); }
         else if (it->type == IT_TOGGLE || it->type == IT_CHOICE) change(it, 1);
         break;
     case UI_BACK:
-    case UI_CLOSE: g_open = 0; break;
+    case UI_CLOSE: if (!fe_jukebox()) g_open = 0; break;   // the jukebox stays open (leave it on its System page)
     }
     // an action may have disabled the row it was on (e.g. "Restart now to apply")
     if (g_open && !item_enabled(&sections()[g_sect].items[g_row[g_sect]])) select_valid(1);
@@ -627,7 +671,7 @@ static void draw_menu(float vw, float vh) {
     uip_text(px + 58, py + 38, UI_FONT_TITLE, fade(COL_TEXT, a), fe_game_heading());
     uip_rect(px + 60, py + 100, 70, 4, 2, fade(COL_GOLD, a), fade(COL_GOLD, a), 0, 0, 0);
     {
-        const char* p = online() ? "PAUSED FOR BOTH PLAYERS" : "PAUSED";
+        const char* p = fe_jukebox() ? "JUKEBOX" : online() ? "PAUSED FOR BOTH PLAYERS" : "PAUSED";
         float tw = uip_text_w(UI_FONT_SMALL, p) + 28;
         uip_rect(px + W - 58 - tw, py + 48, tw, 34, 17, fade(0xFFFFFF14u, a), fade(0xFFFFFF0Cu, a), 1, fade(0xFFFFFF18u, a), 0);
         text_c(px + W - 58 - tw / 2, vcenter(py + 48, 34, UI_FONT_SMALL), UI_FONT_SMALL, fade(COL_TEXT_DIM, a), p);

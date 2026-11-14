@@ -373,6 +373,37 @@ memory after each press (`BURIKI_RAMDUMP` now also writes `nv_NNNNN.bin`, the 16
 - Checked: the pages show the same values as the Test menu, and changing Difficulty in the pause menu
   showed HARD in the Test menu afterwards (`--test-keys`).
 
+## Jukebox (2026-11-13): first version
+
+System page > **Jukebox** (or `--jukebox`) restarts into it; System > "Back to the game" restarts for play.
+The game still boots (it uploads its sound driver to the board), but from frame 700 its own requests to
+the board are ignored (`sound_block_game_requests`), its picture is hidden, and the menu becomes the
+jukebox: always open, not pausing the game (the board only plays while the emulation runs). Pages:
+SONGS, SOUNDS (effects and voices), SYSTEM (Stop, Back to the game, Quit). Enter plays the row's request
+through `sound_request` (`sound_inject_command`, the same latch + IRQ5 path as the game); a song with an
+arranged file plays the file.
+
+**tracks.ini** (next to the game, UTF-8): one section per sound by its request code, `[song NN]`
+(request 01 NN) or `[effect TT NN]`, each with `en =` and `ja =`, for the player to fill in. The jukebox
+shows the running region's language first (Japanese BIOS: `ja`), then the other, then the code. The
+starter (codes only, no names) is `tools/data/tracks_sams64.ini`; the build copies it to
+`recomp/tracks.ini` when there is none (never over one that's filled in; `recomp/tracks.ini` is
+git-ignored). Arranged files may be named from it: `05 Character Select.mp3` (the code, then a space,
+`-`, `_` or `.`).
+
+**The scan** (`--jukebox-scan FILE`, headless, ~10 min) sends every code (01 00-FF, 20-25 00-FF), listens
+to the board's output (RMS and a coarse loudness fingerprint, `sound_measure_*`) and writes FILE, keeping
+names already in it. Result: **38 songs** (00-27, not 03 or 0B; 04 07 08 0E start only 1-2 notes, maybe
+short stings) and **1,432 effect / voice codes**. Counting notes alone doesn't work for effects (every
+code starts exactly one), and nearly every code is audible; the fingerprint only matched 4 duplicates.
+So the SOUNDS list is long and surely holds variants of the same sounds: a better duplicate test (or the
+driver's own tables) would shorten it.
+
+Checked (window, muted, `--test-keys`, `--wav`): the pages show the codes, Enter on song 00 and then 02
+played them. A song alone measures ~200-500 RMS, under the in-game figures, but those included effects
+and voices; sending the stage set-up requests (30/32/33 with 80 / 5B) first changed nothing, so it isn't
+that. Not checked: how it sounds, Japanese names in the menu font, a controller.
+
 ## Next
 
 1. Find SS64's per-model cull test and widen only it in widescreen (see above).

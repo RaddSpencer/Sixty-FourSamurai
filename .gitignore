@@ -50,3 +50,4 @@ recomp/kernel_funcs_*.txt
 
 # --- Arranged soundtrack files (the player's own music) ---
 recomp/music/
+recomp/tracks.ini

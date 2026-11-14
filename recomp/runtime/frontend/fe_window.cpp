@@ -91,6 +91,7 @@ int fe_running_region(void) {
 int fe_volume(void) { return g_settings.mute ? 0 : g_settings.volume; }
 bool fe_arranged(void) { return g_settings.arranged != 0; }
 int fe_arranged_volume(void) { return g_settings.arranged_volume; }
+std::string fe_file_path(const char* name) { return fe_path(name); }
 std::string fe_music_dir(void) {
     if (const char* e = getenv("SAMS_MUSIC_DIR")) return e;   // tests
     return fe_path("music");

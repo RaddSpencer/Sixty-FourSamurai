@@ -10,6 +10,8 @@
 //     --input-script S      scripted controls instead of keyboard/pad, e.g.
 //                           "600=coin1;604=;700=p1start;704=" (see input.cpp)
 //     --wav FILE            also record the audio to a WAV file
+//     --jukebox             jukebox mode: play the game's songs, effects and voices (jukebox.h)
+//     --jukebox-scan FILE   find every sound the game's sound driver plays, write FILE (tracks.ini), quit
 //     --no-sound            don't play audio
 //     --ticks-per-frame N   virtual time per frame (default 50000)
 //     --io-log N            print the first N distinct hardware accesses (default 300)
@@ -47,6 +49,7 @@
 #endif
 #include "hw.h"
 #include "game.h"
+#include "jukebox.h"
 #include "savestate.h"
 #include "netplay.h"
 #include "video.h"
@@ -202,6 +205,8 @@ int main(int argc, char** argv) {
         else if (arg("--dump-every")) g_video_cfg.dump_every = (uint32_t)atoi(argv[++i]);
         else if (arg("--input-script")) input_set_script(argv[++i]);
         else if (arg("--wav")) cfg.wav_path = argv[++i];
+        else if (!strcmp(argv[i], "--jukebox")) jukebox_set_mode(true, nullptr);
+        else if (arg("--jukebox-scan")) jukebox_set_mode(true, argv[++i]);
         else if (arg("--bios")) { cfg.bios_file = argv[++i]; bios_given = true; }
         else if (arg("--nvram")) nvram = argv[++i];
         else if (!strcmp(argv[i], "--no-nvram")) no_nvram = true;

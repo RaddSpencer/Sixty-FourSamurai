@@ -10,6 +10,7 @@
 #include "ui.h"
 #include "../hw.h"
 #include "../game.h"
+#include "../jukebox.h"
 #include "../netplay.h"
 
 bool fe_game_buriki(void) { return g_game.buriki_extras; }
@@ -36,6 +37,34 @@ void fe_setting_set(int i, int v) {
         fprintf(stderr, "[options] %s = %s\n", g_game.settings[i].label, g_game.settings[i].names[v]);
     }
 }
+
+// ---- jukebox mode (jukebox.h) ----
+int fe_running_region(void);
+bool fe_jukebox(void) { return jukebox_active(); }
+int fe_jukebox_count(void) { return (int)jukebox_tracks().size(); }
+void fe_jukebox_track(int i, int* code, const char** label) {
+    static std::vector<std::string> labels;
+    const auto& t = jukebox_tracks();
+    if (labels.size() != t.size()) {
+        labels.clear();
+        const bool ja_first = fe_running_region() == REGION_JAPAN;
+        for (const JukeboxTrack& k : t) {
+            const std::string& a = ja_first ? k.ja : k.en;
+            const std::string& b = ja_first ? k.en : k.ja;
+            char num[16];
+            if ((k.code >> 8) == 0x01) snprintf(num, sizeof num, "%02X", k.code & 0xFF);
+            else snprintf(num, sizeof num, "%02X %02X", k.code >> 8, k.code & 0xFF);
+            const std::string& name = !a.empty() ? a : b;
+            labels.push_back(name.empty() ? std::string(num) : std::string(num) + "   " + name);
+        }
+    }
+    *code = t[i].code;
+    *label = labels[i].c_str();
+}
+void fe_jukebox_play(int code) { jukebox_play((uint16_t)code); }
+void fe_jukebox_stop(void) { jukebox_stop(); }
+[[noreturn]] void fe_jukebox_enter(void) { fe_relaunch("--jukebox"); }
+[[noreturn]] void fe_jukebox_leave(void) { fe_relaunch(""); }
 
 const char* fe_game_heading(void) {
     static char heading[64];
@@ -149,6 +178,7 @@ static void append_arg(std::wstring& cmd, const wchar_t* a) {
     std::wstring cmd;
     for (int i = 0; argv && i < argc; i++) {
         if (i > 0 && (!wcscmp(argv[i], L"--netplay-host") || !wcscmp(argv[i], L"--netplay-join") || !wcscmp(argv[i], L"--netplay-delay"))) { i++; continue; }
+        if (i > 0 && !wcscmp(argv[i], L"--jukebox")) continue;   // (entering / leaving jukebox mode adds it back or not)
         append_arg(cmd, argv[i]);
     }
     if (netplay_args && *netplay_args) {
@@ -263,7 +293,7 @@ static void keyboard(void) {
             if (!bind_set_key(g_capture, vk)) ui_toast("That key is kept for the menu and hotkeys");
             continue;
         }
-        if (!ui_menu_visible() || !ui_menu_wants_pause()) {
+        if (!ui_menu_visible() || !(ui_menu_wants_pause() || fe_jukebox())) {   // (the jukebox is a menu that doesn't pause)
             if ((vk == VK_ESCAPE || vk == VK_TAB) && !repeat) menu_toggle(UI_DEV_KEYBOARD);
             continue;
         }
@@ -341,7 +371,7 @@ static void controller(float dt) {
     }
     if (!(held & (back_bit | start_bit))) g_combo_latched = false;
 
-    if (ui_menu_visible() && ui_menu_wants_pause() && !g_combo_latched) {
+    if (ui_menu_visible() && (ui_menu_wants_pause() || fe_jukebox()) && !g_combo_latched) {
         if (pressed & (1u << SRC_A)) ui_key(UI_OK, UI_DEV_PAD);
         if (pressed & (1u << SRC_B)) ui_key(UI_BACK, UI_DEV_PAD);
         if (pressed & (1u << SRC_LB)) ui_key(UI_PREV_TAB, UI_DEV_PAD);
@@ -372,6 +402,7 @@ static void controller(float dt) {
 void menu_host_frame(float dt) {
     keyboard();
     controller(dt);
+    if (fe_jukebox() && !ui_menu_visible()) ui_menu_toggle(UI_DEV_KEYBOARD);   // jukebox mode: the menu is the screen
     ui_update(dt);
     float b = ui_backdrop();
     g_blit_dim = b;
@@ -385,7 +416,7 @@ int menu_host_input_blocked(void) {
     // switch, a second device) would otherwise leave the game ignoring every control after the menu.
     static bool blocked;
     static int frames;
-    if (ui_menu_wants_pause()) { blocked = true; frames = 0; return 1; }
+    if (ui_menu_wants_pause() || fe_jukebox()) { blocked = true; frames = 0; return 1; }   // (jukebox: the hidden game gets no controls)
     if (!blocked) return 0;
     uint32_t held = pad_held_all();
     if (!held && !keys_bound_held()) blocked = false;

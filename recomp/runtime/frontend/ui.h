@@ -87,6 +87,15 @@ int  fe_setting_count(void);
 void fe_setting_info(int i, const char** label, const char** help, int* count, const char* const** names, bool* game_page);
 int  fe_setting_get(int i);
 void fe_setting_set(int i, int v);
+// Jukebox mode (jukebox.h): the menu becomes the jukebox. Tracks come from tracks.ini; the label is
+// "code   name" (the running region's language first).
+bool fe_jukebox(void);
+int  fe_jukebox_count(void);
+void fe_jukebox_track(int i, int* code, const char** label);
+void fe_jukebox_play(int code);
+void fe_jukebox_stop(void);
+[[noreturn]] void fe_jukebox_enter(void);   // restart in jukebox mode
+[[noreturn]] void fe_jukebox_leave(void);   // restart for ordinary play
 int  ui_menu_visible(void);      // drawn (including the closing animation)
 int  ui_menu_wants_pause(void);  // the game should stay paused
 void ui_key(int key, int device);

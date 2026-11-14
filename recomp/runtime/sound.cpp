@@ -16,6 +16,7 @@
 #include "audiocpu/v53a.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -25,6 +26,8 @@
 #include "netplay.h"
 #include <chrono>
 #include <vector>
+
+void sound_measure_add(const int16_t* s, size_t n);   // (below: what the jukebox scan hears)
 
 namespace {
 
@@ -37,6 +40,7 @@ uint8_t* g_soundram = nullptr;  // host-native words, byte b at [b ^ 3]
 uint8_t m_bank[16];
 
 uint16_t main_latch[2] = {}, sound_latch[2] = {};
+bool g_block_game = false;      // jukebox mode: the game's own requests to the board are ignored
 
 // Timing
 constexpr uint64_t V53_CYCLES_PER_FRAME = 538449;      // 32 MHz / 59.43 Hz
@@ -264,6 +268,7 @@ extern "C" void sound_frame(void) {
                 hw_frame_number(), g_cpu.cs(), g_cpu.ip(), (unsigned long long)g_keyons, (unsigned long long)g_dma_words,
                 (int)g_dsp.dma_running(), main_latch[0], main_latch[1], sound_latch[0], sound_latch[1]);
     if (!g_out.empty()) {
+        sound_measure_add(g_out.data(), g_out.size());      // the jukebox scan listens (jukebox.cpp)
         music_mix(g_out.data(), (int)(g_out.size() / 2));   // arranged soundtrack, if a file is playing
         audio_out_push(g_out.data(), (int)(g_out.size() / 2));
     }
@@ -319,6 +324,7 @@ extern "C" void sound_main_write(uint32_t pa, uint32_t v, uint32_t mask) {
         }
     }
     SLOG("main writes %08X = %08X (mask %08X)\n", pa, v, mask);
+    if (g_block_game && (pa == 0x68000000 || pa == 0x68000008)) return;   // jukebox mode: the jukebox's board
     if (pa == 0x68000000) {
         if (mask & 0xffff0000u) main_latch[0] = (uint16_t)(v >> 16);
         if (mask & 0x0000ffffu) main_latch[1] = (uint16_t)v;
@@ -361,6 +367,46 @@ void sound_inject_command(uint32_t latch) {
         g_cpu.run(64);
         dsp_update_to(now_cycles());
     }
+}
+
+// Jukebox mode (jukebox.cpp): requests from the runtime instead of the game (same format: the request in
+// the upper half of the latch, 0x00C0 in the lower), and the game's own requests ignored meanwhile.
+extern "C" void sound_block_game_requests(bool on) { g_block_game = on; }
+
+// What the board put out since the last sound_measure_take: loudness (RMS) and a fingerprint of the sound's
+// shape (its loudness, coarsely, in 1,024-sample steps), so the scan can tell a real sound from silence and
+// find codes that play the same sound.
+static double g_meas_sq = 0;
+static uint64_t g_meas_n = 0, g_meas_fp = 1469598103934665603ull;
+static double g_meas_bin = 0;
+static int g_meas_bin_n = 0, g_meas_bins = 0;
+void sound_measure_add(const int16_t* s, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        const double v = s[i];
+        g_meas_sq += v * v; g_meas_n++;
+        g_meas_bin += v < 0 ? -v : v;
+        if (++g_meas_bin_n == 1024 && g_meas_bins < 64) {
+            const double avg = g_meas_bin / 1024;
+            const int level = avg < 8 ? 0 : (int)(std::log2(avg) * 2);   // half-octave steps of loudness
+            g_meas_fp = (g_meas_fp ^ (uint64_t)level) * 1099511628211ull;
+            g_meas_bin = 0; g_meas_bin_n = 0; g_meas_bins++;
+        }
+    }
+}
+extern "C" void sound_measure_take(double* rms, uint64_t* fingerprint) {
+    *rms = g_meas_n ? std::sqrt(g_meas_sq / (double)g_meas_n) : 0;
+    *fingerprint = g_meas_fp;
+    g_meas_sq = 0; g_meas_n = 0; g_meas_fp = 1469598103934665603ull; g_meas_bin = 0; g_meas_bin_n = 0; g_meas_bins = 0;
+}
+extern "C" bool sound_ready(void) { return g_enabled && g_running; }
+extern "C" uint64_t sound_keyons(void) { return g_keyons; }
+extern "C" void sound_request(uint16_t req) {
+    if (!g_enabled || !g_running) return;
+    sound_run();
+    // the arranged soundtrack applies here too (music.h)
+    if ((req >> 8) == 0x01) { if (music_request(req & 0xFF)) req = 0x0081; }
+    else if ((req >> 8) == 0x00 && (req & 0x80)) music_fade();
+    sound_inject_command((uint32_t)req << 16 | 0x00C0);
 }
 
 extern "C" void sound_report(void) {

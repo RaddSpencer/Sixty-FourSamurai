@@ -85,6 +85,16 @@ void sound_frame(void);
 uint32_t sound_main_read(uint32_t pa);
 void sound_main_write(uint32_t pa, uint32_t v, uint32_t mask);
 void sound_report(void);
+// Jukebox mode (jukebox.cpp): ask the board for a song or effect itself (request code, e.g. 0x0105 = song
+// 05), with the game's own requests ignored while blocked.
+void sound_request(uint16_t req);
+void sound_block_game_requests(bool on);
+bool sound_ready(void);
+uint64_t sound_keyons(void);
+// What the board put out since the last call: loudness (RMS) and a fingerprint of the sound's shape.
+void sound_measure_take(double* rms, uint64_t* fingerprint);
+// Jukebox mode, once per frame at vblank (jukebox.cpp).
+void jukebox_frame(void);
 
 // 3D (video3d.cpp)
 void video3d_init(const char* rom_dir);

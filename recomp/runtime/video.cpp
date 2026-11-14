@@ -9,6 +9,7 @@
 #include "video.h"
 #include "hw.h"
 #include "game.h"
+#include "jukebox.h"
 #include "frontend/frontend.h"
 #include "frontend/hd_hook.h"
 #include "video_layers.h"
@@ -1012,7 +1013,7 @@ void log_video_state() {
 void video_set_wide_layers(bool on, int hud_shift) { g_wide_wanted = on; g_hud_shift_wanted = on ? hud_shift : 0; }
 
 bool video_hd_layers(HdLayers* out) {
-    if (!g_layers_ok) return false;
+    if (!g_layers_ok || jukebox_active()) return false;   // (jukebox mode shows no game picture)
     out->width = g_layers_wide ? WIDE_W : VIDEO_W;
     out->margin = g_layers_wide ? WIDE_M : 0;
     out->arena = g_arena;
@@ -1060,6 +1061,8 @@ extern "C" void video_frame(void) {
         save_bmp(std::string(g_video_cfg.dump_dir) + name);
     }
 
+    // Jukebox mode: the game runs on behind the jukebox (its sound board plays), but isn't shown.
+    if (jukebox_active()) std::fill(std::begin(g_bitmap), std::end(g_bitmap), 0u);
     // Show it (paced to ~59.43 Hz). While the pause menu is open this doesn't return, so the game stops.
     if (!g_video_cfg.headless) fe_present_frame(g_bitmap, VIDEO_W, VIDEO_H);
 }

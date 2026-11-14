@@ -96,4 +96,11 @@ try {
     & clang++ $objs -o "$Game.exe" -luser32 -lgdi32 -lwinmm -ld3d11 -ldxgi -lole32 -lws2_32 -lshell32 -lmfplat -lmfreadwrite -lmfuuid 2>&1 | Select-Object -First 30
     if ($LASTEXITCODE) { throw "link failed" }
     "built recomp\$Game.exe"
+    # The jukebox's track list: the starter (codes, empty names) when there's no tracks.ini yet. Never
+    # overwrites one the player has filled in.
+    $tracks = "$root\tools\data\tracks_$Game.ini"
+    if ((Test-Path $tracks) -and -not (Test-Path "$root\recomp\tracks.ini")) {
+        Copy-Item $tracks "$root\recomp\tracks.ini"
+        "copied the starter tracks.ini next to the game"
+    }
 } finally { Pop-Location }

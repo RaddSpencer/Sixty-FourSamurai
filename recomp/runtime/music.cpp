@@ -38,16 +38,25 @@ bool g_fading = false;
 std::shared_ptr<const Pcm> g_pcm;
 constexpr float FADE_FRAMES = 44100 * 1.5f;
 
+// The file for a song: "NN.ext", or a name that starts with the two hex digits and then a space, '-', '_'
+// or '.', such as "05 Character Select.mp3" (so tracks.ini's names can name the files). Not "050.mp3".
 std::string find_file(int song) {
     const std::string dir = fe_music_dir();
     char pattern[32];
-    snprintf(pattern, sizeof pattern, "\\%02X.*", song);
+    snprintf(pattern, sizeof pattern, "\\%02X*", song);
     WIN32_FIND_DATAA fd;
     HANDLE h = FindFirstFileA((dir + pattern).c_str(), &fd);
     if (h == INVALID_HANDLE_VALUE) return "";
-    std::string name = fd.cFileName;
+    std::string found;
+    do {
+        const char c = fd.cFileName[2];
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (c == '.' || c == ' ' || c == '-' || c == '_')) {
+            found = dir + "\\" + fd.cFileName;
+            break;
+        }
+    } while (FindNextFileA(h, &fd));
     FindClose(h);
-    return dir + "\\" + name;
+    return found;
 }
 
 bool decode(const std::string& path, Pcm& out, std::string& why) {
