@@ -25,6 +25,7 @@
 
 void fe_debug_menu_frame(void);   // frontend/fe_menu_host.cpp
 int g_training_mode = 0;
+int g_backdrop_override = -1;   // video.cpp: 0xRRGGBB for the picture's empty background (debug menu), or -1
 
 namespace { std::map<std::string, uint64_t>& counted_funcs() { static std::map<std::string, uint64_t> m; return m; } }
 extern "C" {

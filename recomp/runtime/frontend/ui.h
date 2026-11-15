@@ -101,6 +101,7 @@ void fe_training_set(int mode);
 int  fe_debug_menu_available(void);   // the game has a hidden debug menu (game.h debug_menu_ram)
 void fe_debug_menu_open(void);
 void fe_debug_menu_close(void);
+void fe_debug_background_changed(void);   // settings debug_background was changed
 int  fe_debug_menu_is_open(void);
 void fe_setting_info(int i, const char** label, const char** help, int* count, const char* const** names, bool* game_page);
 int  fe_setting_get(int i);

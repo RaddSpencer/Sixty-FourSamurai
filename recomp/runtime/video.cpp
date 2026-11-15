@@ -26,6 +26,7 @@
 #include <cstring>
 #include <string>
 #include <thread>
+extern int g_backdrop_override;   // hw.cpp: 0xRRGGBB for the picture's empty background (debug menu), or -1
 
 VideoConfig g_video_cfg;
 
@@ -769,7 +770,8 @@ void screen_update(bool split) {
     g_layers_ok = false;
     update_visarea();
     update_all_palettes();
-    const u32 fill = (fbcontrol(0) & 0x01) ? pal_main[0] : BLACK;
+    u32 fill = (fbcontrol(0) & 0x01) ? pal_main[0] : BLACK;
+    if (g_backdrop_override >= 0) fill = (u32)g_backdrop_override;   // the debug menu's background (fe_menu_host)
     for (auto& p : g_bitmap) p = fill;
     if (m_screen_dis) return;
 

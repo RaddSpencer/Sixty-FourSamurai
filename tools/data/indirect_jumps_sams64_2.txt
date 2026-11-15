@@ -1,0 +1,9 @@
+# Indirect jumps N64Recomp does not see as jump tables (tools/fix_generated.py).
+# <jr address> <table address> <targets...>
+# Both loop over a table with a register that walks it 4 bytes a step ("lw v0,0(sN); jr v0"), as SS64's
+# func_801129F4 does. Without these, the jumps went to get_function and stopped the game with "indirect call
+# to 8010FBCC / 8010FBDC" (the debug menu's GUSO TOOL > MOTION viewer, changing CHARA or MAIN).
+# func_8010F018: s4 walks the table at 0x801A90D0, 7 entries (sltiu s1, 7).
+8010F090 801A90D0 8010F098 8010F0F8 8010F0DC 8010F0E4 8010F100 8010F118 8010F134
+# func_8010FB38: s6 walks the table at 0x801A90F0, 16 entries (sltiu s3, 0x10).
+8010FBB4 801A90F0 8010FBBC 8010FBCC 8010FC6C 8010FBDC 8010FC28 8010FC5C

@@ -468,7 +468,23 @@ it sets the word to 2 (0xC0: 1). Which buttons those bits are hasn't been worked
 voices: `tools/data/tracks_sams64_2.ini`, copied to `recomp/tracks_sams64_2.ini` by the build when missing.
 Arranged files for this game go in `music_sams64_2\`.
 
-### Stage flag: 0x802FB9BF
+### Debug menu: model viewer fixed, background colour
+User report: GUSO TOOL > MOTION, DISP on, then changing CHARA or MAIN crashed (fine in MAME). The entries
+are chosen with A, changed with Left / Right, and B or C goes back to moving up and down. The crash was
+"indirect call to 8010FBCC" (CHARA) / "8010FBDC" (MAIN): func_8010FB38 and func_8010F018 jump through tables
+with a register that walks them ("lw v0,0(s6); jr v0"), which N64Recomp reported only as "Indirect tail
+call". `tools/data/indirect_jumps_sams64_2.txt` lists both (fix_generated rewrites them into switches), as
+SS64's func_801129F4. Checked: CHARA goes Haohmaru, Genjuro, Galford, Hanma; MAIN steps the animations.
+The picture's empty background (palette 0 or black, video.cpp screen_update) can be any colour while the
+debug menu is open: Game page "Debug menu background" (Black / Green / Magenta / Blue / White / Custom) and
+"Background colour (RRGGBB)", settings.ini `debug_background`. Checked in both renderers.
+
+### Text in the program ROM
+A Shift-JIS scan of the program finds no sentences, only the font's character lists (kanji in JIS order,
+e.g. at +936953): the game's text is stored as indexes into those lists. Capturing the story, endings and
+win quotes means finding the text routine and decoding that format (or reading the text as it is drawn).
+The scan is in `work/wr_text_sjis.txt` (not committed).
+
 Found by comparing RAM over labelled screens and watching candidates through a lost game: 1 from the
 pre-fight chapter card through the fight and the round ends (0 for 2 frames between rounds), and in the
 attract mode's tutorial; 0 on the title, select, continue and attract screens. It flips to 1 for a frame or

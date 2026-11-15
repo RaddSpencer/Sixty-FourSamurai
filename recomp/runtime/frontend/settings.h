@@ -27,6 +27,7 @@ struct Settings {
     int mute;
     int arranged;         // 1 = play the player's own music files (music/NN.*) instead of the game's songs
     int arranged_volume;  // 0-100: those files' level against the game's sound
+    int debug_background; // 0xRRGGBB: the picture's empty background while the debug menu is open (model viewer)
     int char_themes;      // 1 = one-player fights play the character themes of versus mode (game.h remap_song)
     int unlock_silber;    // 1 = the hidden twelfth fighter is selectable from the start (hw_set_unlock_silber)
     int region;           // REGION_*: which BIOS the board boots with (the game's language); applies after restart

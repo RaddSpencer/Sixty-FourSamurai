@@ -5,6 +5,7 @@
 // remapping per player, frame pacing), no PS1 texture option, plain panel when there is no menu art.
 #include "ui.h"
 #include "settings.h"
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -90,6 +91,35 @@ ACCESS(arranged_volume, arranged_volume)
 static int arranged_on(void) { return g_settings.arranged; }
 ACCESS(char_themes, char_themes)
 static int char_themes_vis(void) { return g_game.remap_song != nullptr; }
+// The debug menu's background: presets, or any colour typed as RRGGBB (Custom).
+static const int k_bg_rgb[] = {0x000000, 0x00FF00, 0xFF00FF, 0x0000FF, 0xFFFFFF};
+static const char* const k_bg_names[] = {"Black", "Green #00FF00", "Magenta #FF00FF", "Blue #0000FF", "White", "Custom"};
+static int get_debug_bg(void) {
+    for (int i = 0; i < 5; i++) if ((g_settings.debug_background & 0xFFFFFF) == k_bg_rgb[i]) return i;
+    return 5;
+}
+static void set_debug_bg(int v) {
+    if (v < 5) g_settings.debug_background = k_bg_rgb[v];
+    else if (get_debug_bg() < 5) g_settings.debug_background = 0x808080;   // a start for typing
+    if (H) H->settings_changed();
+    fe_debug_background_changed();
+}
+static const char* get_debug_bg_text(void) {
+    static char t[8];
+    snprintf(t, sizeof t, "%06X", g_settings.debug_background & 0xFFFFFF);
+    return t;
+}
+static void set_debug_bg_text(const char* s) {
+    char hex[8] = {0};
+    int n = 0;
+    for (; *s && n < 6; s++) if (isxdigit((unsigned char)*s)) hex[n++] = *s;   // "#00ff00", "00FF00", ...
+    if (n == 6) {
+        g_settings.debug_background = (int)strtol(hex, nullptr, 16);
+        if (H) H->settings_changed();
+        fe_debug_background_changed();
+    }
+}
+static int debug_open_vis(void) { return fe_debug_menu_is_open(); }
 static int get_graphics(void) { return g_settings.enhanced ? 0 : 1; }
 static void set_graphics(int v) { g_settings.enhanced = v == 0; H->settings_changed(); }
 static int enhanced_on(void) { return g_settings.enhanced; }
@@ -435,6 +465,14 @@ static std::vector<Section> build_std_sections() {
         game_items.push_back(ACTIONV("Open the debug menu", "The developers' SYSTEM MENU, left in the game. Use it from the attract "
                                      "mode (no game in progress): Up / Down choose, A enters, B goes back.",
                                      fe_debug_menu_open, closed));
+        Item bg = CHOICE("Debug menu background", "The colour behind the debug menu and its model viewer (GUSO TOOL > MOTION), instead of black.",
+                         get_debug_bg, set_debug_bg, k_bg_names, nullptr);
+        bg.visible = debug_open_vis;
+        game_items.push_back(bg);
+        Item bgt = TEXT("Background colour (RRGGBB)", "Any colour as six hex digits, such as 00FF00. Enter to type it.",
+                        get_debug_bg_text, set_debug_bg_text, nullptr);
+        bgt.visible = debug_open_vis;
+        game_items.push_back(bgt);
         game_items.push_back(ACTIONV("Close the debug menu", "Back to the game. (The menu's own \"C = RETURN GAME\" doesn't work.)",
                                      fe_debug_menu_close, fe_debug_menu_is_open));
     }

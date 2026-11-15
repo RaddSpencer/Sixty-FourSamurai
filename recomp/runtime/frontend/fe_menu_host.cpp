@@ -58,6 +58,9 @@ constexpr uint32_t DBG_RELEASE_FLAG = 0x04000180u;
 static uint32_t g_dbg_flag_saved = 0;
 static std::vector<uint32_t> g_dbg_tiles;
 static bool g_dbg_open = false;
+extern int g_backdrop_override;   // video.cpp
+static void dbg_backdrop(bool on) { g_backdrop_override = on ? (g_settings.debug_background & 0xFFFFFF) : -1; }
+void fe_debug_background_changed(void) { if (g_dbg_open) dbg_backdrop(true); }
 constexpr uint32_t DBG_TILEMAP = 0x20100000u, DBG_TILEMAP_WORDS = 0x80000u / 4;
 int fe_debug_menu_is_open(void) { return g_dbg_open; }
 void fe_debug_menu_open(void) {
@@ -66,6 +69,7 @@ void fe_debug_menu_open(void) {
     if (uint32_t* w = hw_phys_words(DBG_RELEASE_FLAG)) { g_dbg_flag_saved = *w; *w = 0; }
     hw_write8(g_game.debug_menu_ram, 0x02);
     g_dbg_open = true;
+    dbg_backdrop(true);
     fprintf(stderr, "[options] debug menu opened (%08X = 02)\n", g_game.debug_menu_ram);
 }
 // Every frame: if the game left the menu itself (SPECIAL LEVER LIST restarts the game, which clears the
@@ -74,6 +78,7 @@ void fe_debug_menu_frame(void) {
     if (!g_dbg_open || hw_read32(g_game.debug_menu_ram & ~3u) != 0) return;
     if (uint32_t* w = hw_phys_words(DBG_RELEASE_FLAG)) *w = g_dbg_flag_saved;
     g_dbg_open = false;
+    dbg_backdrop(false);
     fprintf(stderr, "[options] the game left the debug menu\n");
 }
 void fe_debug_menu_close(void) {
@@ -86,6 +91,7 @@ void fe_debug_menu_close(void) {
     hw_write32(g_game.debug_menu_ram & ~3u, 0);
     if (uint32_t* w = hw_phys_words(DBG_RELEASE_FLAG)) *w = g_dbg_flag_saved;
     g_dbg_open = false;
+    dbg_backdrop(false);
     fprintf(stderr, "[options] debug menu closed (%d tilemap words put back)\n", restored);
 }
 
