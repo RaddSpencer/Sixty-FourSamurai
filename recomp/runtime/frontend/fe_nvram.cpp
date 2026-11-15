@@ -81,6 +81,6 @@ void fe_nvram_tick(void) {
 const char* fe_nvram_path(void) { return g_on ? g_path.c_str() : nullptr; }
 
 const char* fe_default_nvram_path(void) {
-    static std::string p = fe_path("nvram.bin");
+    static std::string p = fe_game_file("nvram", ".bin");   // each game has its own save memory
     return p.c_str();
 }

@@ -4,7 +4,7 @@
 [input]
 symbols_file_path = "sams64.syms.toml"
 rom_file_path = "../work/recomp_rom.bin"
-output_func_path = "generated"
+output_func_path = "generated_sams64"
 functions_per_output_file = 100
 recomp_include = "#include \"recomp.h\"\n#include \"kernel.h\""
 # Emits TRACE_ENTRY() at the start of every function. The runtime uses it as the safe point

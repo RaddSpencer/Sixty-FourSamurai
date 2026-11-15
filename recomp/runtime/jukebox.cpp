@@ -187,7 +187,7 @@ bool jukebox_active(void) { return g_on; }
 
 std::string jukebox_tracks_path(void) {
     if (const char* e = getenv("SAMS_TRACKS")) return e;
-    return fe_file_path("tracks.ini");
+    return fe_game_file("tracks", ".ini");
 }
 
 const std::vector<JukeboxTrack>& jukebox_tracks(void) {

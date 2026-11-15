@@ -40,6 +40,8 @@ if ($Ghidra) {
 }
 
 Push-Location "$root\recomp"
+# Each game's generated C and objects in their own folders, so both games can be built side by side.
+$gen = "generated_$Game"; $obj = "build_obj_$Game"
 try {
     & $py "$root\tools\make_symbols.py" "$Game.syms.toml"
     & $py "$root\tools\find_kernel_funcs.py" "$Game.syms.toml" "kernel_funcs_$Game.txt"
@@ -47,23 +49,23 @@ try {
     & $py -I "$root\tools\make_recomp_header.py" "$tp\N64Recomp\include\recomp.h" runtime\recomp_mem_section.txt runtime\recomp.h
     if ($LASTEXITCODE) { throw "recomp.h generation failed" }
     & $py -I "$root\tools\make_kernel_decls.py" "$Game.toml" runtime\kernel_game.h
-    if (Test-Path generated) { Remove-Item -Recurse -Force generated }
-    New-Item -ItemType Directory generated | Out-Null
+    if (Test-Path $gen) { Remove-Item -Recurse -Force $gen }
+    New-Item -ItemType Directory $gen | Out-Null
     cmd /c "`"$tp\N64Recomp\build\N64Recomp.exe`" $Game.toml > recomp_log.txt 2>&1"
     if ($LASTEXITCODE) { Get-Content recomp_log.txt -Tail 20; throw "N64Recomp failed, see recomp\recomp_log.txt" }
     Get-Content recomp_log.txt | Select-String '\[Warn\]|Error' | ForEach-Object { "  recomp: $($_.Line)" }
-    & $py -I "$root\tools\fix_generated.py" generated "$root\tools\data\indirect_jumps_$Game.txt"
+    & $py -I "$root\tools\fix_generated.py" $gen "$root\tools\data\indirect_jumps_$Game.txt"
     if ($LASTEXITCODE) { throw "fix_generated failed" }
 
-    New-Item -ItemType Directory -Force build_obj | Out-Null
+    New-Item -ItemType Directory -Force $obj | Out-Null
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    $jobs = Get-ChildItem generated -Filter funcs_*.c | ForEach-Object {
+    $jobs = Get-ChildItem $gen -Filter funcs_*.c | ForEach-Object {
         Start-Job -ScriptBlock {
             param($p, $o, $rt, $gen, $opt, $path)
             $env:PATH = $path
             $r = & clang++ -x c++ -std=c++20 "-$opt" -w -I $rt -I $gen -c $p -o $o 2>&1 | ForEach-Object { "$_" }
             [pscustomobject]@{ File = (Split-Path $p -Leaf); Exit = $LASTEXITCODE; Err = (($r | Select-Object -First 12) -join "`n") }
-        } -ArgumentList $_.FullName, "$root\recomp\build_obj\gen_$($_.BaseName).o", "$root\recomp\runtime", "$root\recomp\generated", $Opt, $env:PATH
+        } -ArgumentList $_.FullName, "$root\recomp\$obj\gen_$($_.BaseName).o", "$root\recomp\runtime", "$root\recomp\$gen", $Opt, $env:PATH
     }
     $res = $jobs | Wait-Job | Receive-Job; $jobs | Remove-Job
     $bad = $res | Where-Object Exit -ne 0
@@ -76,7 +78,7 @@ try {
     $files = @(Get-ChildItem $rt -Filter *.cpp)
     foreach ($sub in 'iomcu', 'audiocpu', 'frontend') { $files += @(Get-ChildItem "$rt\$sub" -Filter *.cpp) }
     $files += Get-Item "$rt\games\$Game.cpp"
-    $objOf = { param($f) "$root\recomp\build_obj\rt_" + (($f.FullName.Substring($rt.Length + 1)) -replace '[\\/]', '_' -replace '\.[^.]+$', '.o') }
+    $objOf = { param($f) "$root\recomp\$obj\rt_" + (($f.FullName.Substring($rt.Length + 1)) -replace '[\\/]', '_' -replace '\.[^.]+$', '.o') }
     $sw.Restart()
     $jobs = $files | ForEach-Object {
         Start-Job -ScriptBlock {
@@ -84,23 +86,25 @@ try {
             $env:PATH = $path
             $r = & clang++ -x c++ -std=c++20 -O2 -w -I $rt -I $gen -c $p -o $o 2>&1 | ForEach-Object { "$_" }
             [pscustomobject]@{ File = (Split-Path $p -Leaf); Exit = $LASTEXITCODE; Err = (($r | Select-Object -First 12) -join "`n") }
-        } -ArgumentList $_.FullName, (& $objOf $_), $rt, "$root\recomp\generated", $env:PATH
+        } -ArgumentList $_.FullName, (& $objOf $_), $rt, "$root\recomp\$gen", $env:PATH
     }
     $res = $jobs | Wait-Job | Receive-Job; $jobs | Remove-Job
     $bad = $res | Where-Object Exit -ne 0
     if ($bad) { $bad | Format-List File, Err; throw "$($bad.Count) runtime file(s) failed to compile" }
     "compiled $($res.Count) runtime files in $([int]$sw.Elapsed.TotalSeconds)s"
 
-    $objs = @(Get-ChildItem build_obj -Filter gen_*.o | ForEach-Object FullName) + @($files | ForEach-Object { & $objOf $_ })
+    $objs = @(Get-ChildItem $obj -Filter gen_*.o | ForEach-Object FullName) + @($files | ForEach-Object { & $objOf $_ })
     # d3d11/dxgi: presentation; ole32: menu art (WIC). The shader compiler (d3dcompiler_47.dll) is loaded at run time.
     & clang++ $objs -o "$Game.exe" -static -luser32 -lgdi32 -lwinmm -ld3d11 -ldxgi -lole32 -lws2_32 -lshell32 -lmfplat -lmfreadwrite -lmfuuid 2>&1 | Select-Object -First 30
     if ($LASTEXITCODE) { throw "link failed" }
     "built recomp\$Game.exe"
     # The jukebox's track list: the starter (codes, empty names) when there's no tracks.ini yet. Never
     # overwrites one the player has filled in.
+    # (SS64's file is tracks.ini; another game's tracks_<game>.ini, as game_file() in the runtime names it)
     $tracks = "$root\tools\data\tracks_$Game.ini"
-    if ((Test-Path $tracks) -and -not (Test-Path "$root\recomp\tracks.ini")) {
-        Copy-Item $tracks "$root\recomp\tracks.ini"
-        "copied the starter tracks.ini next to the game"
+    $mine = if ($Game -eq 'sams64') { "$root\recomp\tracks.ini" } else { "$root\recomp\tracks_$Game.ini" }
+    if ((Test-Path $tracks) -and -not (Test-Path $mine)) {
+        Copy-Item $tracks $mine
+        "copied the starter $(Split-Path $mine -Leaf) next to the game"
     }
 } finally { Pop-Location }

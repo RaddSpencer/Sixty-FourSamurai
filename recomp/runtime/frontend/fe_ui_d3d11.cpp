@@ -6,6 +6,7 @@
 // (see LICENSE-ReLayer.txt in this folder). Converted to C++; the menu art is looked for next to the exe.
 #include "fe_internal.h"
 #include "ui.h"
+#include <unordered_map>
 #include <wincodec.h>
 #include "../menu_art.h"
 #include <algorithm>
@@ -29,12 +30,16 @@ struct UVtx {
 template <class T> static void rel(T*& p) { if (p) { p->Release(); p = nullptr; } }
 
 // ---------------------------------------------------------------- fonts
+// The atlas holds printable ASCII and a few symbols from the start; any other character (Japanese track names,
+// for one) is drawn into it the first time it is needed and uploaded before the next draw. A character the
+// menu's font doesn't have comes from a Japanese UI font at the same size, on the same baseline.
 struct Glyph { float u0, v0, u1, v1, w, h, xoff, adv; };
 struct Font { Glyph g[128 + 32]; float line_h, ascent; int extra_cp[32]; int nextra; };
 
 static const int k_extra[] = {0x00D7, 0x203A, 0x2039, 0x2022, 0x25CF, 0x2014, 0x00B7, 0x2026, 0x2190, 0x2192,
                               0x2191, 0x2193, 0x2713};
 static Font g_fonts[UI_FONT_COUNT];
+static std::unordered_map<int, Glyph> g_dyn[UI_FONT_COUNT];   // characters added on demand
 static float g_font_scale;               // pixels per virtual unit the atlas was built for
 static ID3D11Texture2D* atlas_tex;
 static ID3D11ShaderResourceView* atlas_srv;
@@ -47,94 +52,140 @@ static const FontSpec k_font_spec[UI_FONT_COUNT] = {
     {"Bahnschrift SemiBold", "Segoe UI Semibold", FW_SEMIBOLD, 25},   // UI_FONT_HEAD
     {"Bahnschrift Bold", "Segoe UI Black", FW_BOLD, 50},         // UI_FONT_TITLE
 };
+// For characters the fonts above lack (Japanese): the first of these that is installed.
+static const char* const k_cjk_faces[] = {"Yu Gothic UI", "Meiryo UI", "MS UI Gothic"};
+
+// The atlas and the GDI objects that draw into it, kept so characters can be added later.
+static const int AW = 2048, AH = 2048;
+static std::vector<uint8_t> g_atlas_pix;
+static bool g_atlas_dirty;
+static int g_pen_x, g_pen_y, g_row_h;
+static HDC g_dc;
+static HBITMAP g_bmp;
+static HGDIOBJ g_oldbmp;
+static void* g_bits;
+static HFONT g_hfont[UI_FONT_COUNT], g_hcjk[UI_FONT_COUNT];
+
+static void gdi_release() {
+    for (int i = 0; i < UI_FONT_COUNT; i++) {
+        if (g_hfont[i]) { DeleteObject(g_hfont[i]); g_hfont[i] = nullptr; }
+        if (g_hcjk[i]) { DeleteObject(g_hcjk[i]); g_hcjk[i] = nullptr; }
+        g_dyn[i].clear();
+    }
+    if (g_dc) { SelectObject(g_dc, g_oldbmp); DeleteDC(g_dc); g_dc = nullptr; }
+    if (g_bmp) { DeleteObject(g_bmp); g_bmp = nullptr; }
+    g_bits = nullptr;
+}
+
+// exact: only if that face is installed (else nullptr)
+static HFONT make_font(int px, int weight, const char* face, bool exact) {
+    HFONT font = CreateFontA(-px, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS,
+                             CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, face);
+    if (!font || !exact) return font;
+    HGDIOBJ old = SelectObject(g_dc, font);
+    char got[64] = {0};
+    GetTextFaceA(g_dc, sizeof got, got);
+    SelectObject(g_dc, old);
+    if (_stricmp(got, face) == 0) return font;
+    DeleteObject(font);
+    return nullptr;
+}
+
+// Draw one character of font fi into the atlas. false when the atlas is full.
+static bool raster(int fi, int cp, Glyph* g) {
+    Font* f = &g_fonts[fi];
+    WCHAR wc = (WCHAR)cp;
+    HFONT use = g_hfont[fi];
+    SelectObject(g_dc, use);
+    WORD idx = 0;
+    if (g_hcjk[fi] && GetGlyphIndicesW(g_dc, &wc, 1, &idx, GGI_MARK_NONEXISTING_GLYPHS) != GDI_ERROR && idx == 0xFFFF)
+        use = g_hcjk[fi];                     // not in the menu font: the Japanese one
+    SelectObject(g_dc, use);
+    ABC abc;
+    if (!GetCharABCWidthsW(g_dc, (UINT)cp, (UINT)cp, &abc)) { SIZE sz; GetTextExtentPoint32W(g_dc, &wc, 1, &sz); abc.abcA = 0; abc.abcB = (UINT)sz.cx; abc.abcC = 0; }
+    const int pad = 2, left = abc.abcA < 0 ? -abc.abcA : 0;
+    int cw = left + (int)abc.abcB + (abc.abcA > 0 ? abc.abcA : 0) + 2 * pad;
+    const int ch = (int)f->line_h;
+    if (cw > 250) cw = 250;
+    memset(g_bits, 0, 256 * 256 * 4);
+    SetTextAlign(g_dc, TA_BASELINE | TA_LEFT);
+    TextOutW(g_dc, pad + left, (int)f->ascent, &wc, 1);   // the menu font's baseline, whichever font draws it
+    GdiFlush();
+    if (g_pen_x + cw >= AW) { g_pen_x = 1; g_pen_y += g_row_h + 1; g_row_h = 0; }
+    if (g_pen_y + ch >= AH) return false;
+    for (int y = 0; y < ch && y < 256; y++)
+        for (int x = 0; x < cw; x++)
+            g_atlas_pix[(size_t)(g_pen_y + y) * AW + g_pen_x + x] = ((uint8_t*)g_bits)[(y * 256 + x) * 4 + 1];
+    g->u0 = (float)g_pen_x / AW; g->v0 = (float)g_pen_y / AH;
+    g->u1 = (float)(g_pen_x + cw) / AW; g->v1 = (float)(g_pen_y + ch) / AH;
+    g->w = (float)cw; g->h = (float)ch;
+    g->xoff = (float)(-pad - left);
+    g->adv = (float)(abc.abcA + (int)abc.abcB + abc.abcC);
+    g_pen_x += cw + 1;
+    if (ch > g_row_h) g_row_h = ch;
+    return true;
+}
 
 static Glyph* glyph_for(Font* f, int cp) {
     if (cp >= 32 && cp < 127) return &f->g[cp];
     for (int i = 0; i < f->nextra; i++) if (f->extra_cp[i] == cp) return &f->g[128 + i];
+    const int fi = (int)(f - g_fonts);
+    auto it = g_dyn[fi].find(cp);
+    if (it != g_dyn[fi].end()) return &it->second;
+    Glyph g = {};
+    if (cp >= 0x80 && cp < 0x10000 && g_dc && raster(fi, cp, &g)) {   // (unordered_map keeps element addresses)
+        g_atlas_dirty = true;
+        return &(g_dyn[fi][cp] = g);
+    }
     return &f->g[(int)'?'];
 }
 
 static int build_atlas(float scale) {
-    const int AW = 2048, AH = 1024;
-    uint8_t* pix = (uint8_t*)calloc((size_t)AW * AH, 1);
-    HDC dc = CreateCompatibleDC(nullptr);
+    gdi_release();
+    g_atlas_pix.assign((size_t)AW * AH, 0);
+    g_dc = CreateCompatibleDC(nullptr);
     BITMAPINFO bi = {};
     bi.bmiHeader.biSize = sizeof bi.bmiHeader;
     bi.bmiHeader.biWidth = 256; bi.bmiHeader.biHeight = -256; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
-    void* bits = nullptr;
-    HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    HGDIOBJ oldbmp = SelectObject(dc, bmp);
-    SetTextColor(dc, RGB(255, 255, 255));
-    SetBkColor(dc, RGB(0, 0, 0));
-    SetBkMode(dc, OPAQUE);
-    int pen_x = 1, pen_y = 1, row_h = 0;
+    g_bmp = CreateDIBSection(g_dc, &bi, DIB_RGB_COLORS, &g_bits, nullptr, 0);
+    g_oldbmp = SelectObject(g_dc, g_bmp);
+    SetTextColor(g_dc, RGB(255, 255, 255));
+    SetBkColor(g_dc, RGB(0, 0, 0));
+    SetBkMode(g_dc, OPAQUE);
+    g_pen_x = 1; g_pen_y = 1; g_row_h = 0;
     const int nextra = (int)(sizeof k_extra / sizeof k_extra[0]);
     for (int fi = 0; fi < UI_FONT_COUNT; fi++) {
         Font* f = &g_fonts[fi];
         memset(f, 0, sizeof *f);
         int px = (int)lroundf(k_font_spec[fi].size * scale);
         if (px < 8) px = 8;
-        HFONT font = CreateFontA(-px, 0, 0, 0, k_font_spec[fi].weight, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS,
-                                 CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, k_font_spec[fi].face);
-        HGDIOBJ oldf = SelectObject(dc, font);
-        char got[64] = {0};
-        GetTextFaceA(dc, sizeof got, got);
-        if (_stricmp(got, k_font_spec[fi].face) != 0) {         // not installed: fall back
-            SelectObject(dc, oldf);
-            DeleteObject(font);
-            font = CreateFontA(-px, 0, 0, 0, k_font_spec[fi].weight, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS,
-                               CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, k_font_spec[fi].fallback);
-            oldf = SelectObject(dc, font);
-        }
+        g_hfont[fi] = make_font(px, k_font_spec[fi].weight, k_font_spec[fi].face, true);
+        if (!g_hfont[fi]) g_hfont[fi] = make_font(px, k_font_spec[fi].weight, k_font_spec[fi].fallback, false);
+        for (const char* face : k_cjk_faces)
+            if ((g_hcjk[fi] = make_font(px, k_font_spec[fi].weight, face, true))) break;
+        SelectObject(g_dc, g_hfont[fi]);
         TEXTMETRICA tm;
-        GetTextMetricsA(dc, &tm);
+        GetTextMetricsA(g_dc, &tm);
         f->line_h = (float)tm.tmHeight;
         f->ascent = (float)tm.tmAscent;
         f->nextra = nextra;
         for (int i = 0; i < nextra; i++) f->extra_cp[i] = k_extra[i];
-        int total = 95 + nextra;
-        for (int gi = 0; gi < total; gi++) {
-            int cp = gi < 95 ? 32 + gi : k_extra[gi - 95];
-            Glyph* g = gi < 95 ? &f->g[cp] : &f->g[128 + (gi - 95)];
-            WCHAR wc = (WCHAR)cp;
-            ABC abc;
-            if (!GetCharABCWidthsW(dc, (UINT)cp, (UINT)cp, &abc)) { SIZE sz; GetTextExtentPoint32W(dc, &wc, 1, &sz); abc.abcA = 0; abc.abcB = (UINT)sz.cx; abc.abcC = 0; }
-            int pad = 2, left = abc.abcA < 0 ? -abc.abcA : 0;
-            int cw = left + (int)abc.abcB + (abc.abcA > 0 ? abc.abcA : 0) + 2 * pad, ch = tm.tmHeight;
-            if (cw > 250) cw = 250;
-            memset(bits, 0, 256 * 256 * 4);
-            TextOutW(dc, pad + left, 0, &wc, 1);
-            GdiFlush();
-            if (pen_x + cw >= AW) { pen_x = 1; pen_y += row_h + 1; row_h = 0; }
-            if (pen_y + ch >= AH) break;
-            for (int y = 0; y < ch && y < 256; y++)
-                for (int x = 0; x < cw; x++)
-                    pix[(size_t)(pen_y + y) * AW + pen_x + x] = ((uint8_t*)bits)[(y * 256 + x) * 4 + 1];
-            g->u0 = (float)pen_x / AW; g->v0 = (float)pen_y / AH;
-            g->u1 = (float)(pen_x + cw) / AW; g->v1 = (float)(pen_y + ch) / AH;
-            g->w = (float)cw; g->h = (float)ch;
-            g->xoff = (float)(-pad - left);
-            g->adv = (float)(abc.abcA + (int)abc.abcB + abc.abcC);
-            pen_x += cw + 1;
-            if (ch > row_h) row_h = ch;
+        for (int gi = 0; gi < 95 + nextra; gi++) {
+            const int cp = gi < 95 ? 32 + gi : k_extra[gi - 95];
+            if (!raster(fi, cp, gi < 95 ? &f->g[cp] : &f->g[128 + (gi - 95)])) break;
         }
-        SelectObject(dc, oldf);
-        DeleteObject(font);
     }
-    SelectObject(dc, oldbmp);
-    DeleteObject(bmp);
-    DeleteDC(dc);
 
     rel(atlas_srv);
     rel(atlas_tex);
     D3D11_TEXTURE2D_DESC td = {};
     td.Width = AW; td.Height = AH; td.MipLevels = 1; td.ArraySize = 1; td.Format = DXGI_FORMAT_R8_UNORM;
-    td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_IMMUTABLE; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    D3D11_SUBRESOURCE_DATA sd = {pix, AW, 0};
+    td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;   // (characters are added later)
+    D3D11_SUBRESOURCE_DATA sd = {g_atlas_pix.data(), AW, 0};
     HRESULT hr = d3d_dev()->CreateTexture2D(&td, &sd, &atlas_tex);
-    free(pix);
     if (FAILED(hr)) return 0;
     d3d_dev()->CreateShaderResourceView(atlas_tex, nullptr, &atlas_srv);
+    g_atlas_dirty = false;
     g_font_scale = scale;
     return atlas_srv != nullptr;
 }
@@ -453,6 +504,7 @@ static int ui_init_gpu() {
 void ui_d3d_release(void) {
     rel(uvs); rel(ups); rel(ulayout); rel(ubuf); rel(ucb); rel(ublend); rel(usamp);
     rel(atlas_srv); rel(atlas_tex);
+    gdi_release();
     for (ArtTex& t : arts) { rel(t.srv); rel(t.tex); }
     arts.clear();
     art_bag.clear();
@@ -471,8 +523,12 @@ void ui_d3d_render(int w, int h) {
     g_scale = scale; g_ox = 0; g_oy = 0;
     uv_n = 0;
     ui_draw((float)w / scale, 1080.0f, g_ui_fps);
-    if (!uv_n) return;
     ID3D11DeviceContext* ctx = d3d_ctx();
+    if (g_atlas_dirty && atlas_tex) {          // characters drawn into the atlas this frame
+        ctx->UpdateSubresource(atlas_tex, 0, nullptr, g_atlas_pix.data(), AW, 0);
+        g_atlas_dirty = false;
+    }
+    if (!uv_n) return;
     if (uv_n > ubuf_cap) {
         rel(ubuf);
         ubuf_cap = uv_n * 2;

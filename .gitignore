@@ -4,7 +4,7 @@
 roms/
 work/
 # C translated from the game's program, and files generated from it
-recomp/generated/
+recomp/generated*/
 recomp/buriki.syms.toml
 recomp/runtime/func_table.cpp
 
@@ -12,7 +12,7 @@ recomp/runtime/func_table.cpp
 third_party/
 
 # --- Build output ---
-recomp/build_obj/
+recomp/build_obj*/
 recomp/*.exe
 recomp/runtime/recomp.h
 recomp/recomp_log.txt
@@ -51,3 +51,5 @@ recomp/kernel_funcs_*.txt
 # --- Arranged soundtrack files (the player's own music) ---
 recomp/music/
 recomp/tracks.ini
+recomp/tracks_*.ini
+recomp/music_*/

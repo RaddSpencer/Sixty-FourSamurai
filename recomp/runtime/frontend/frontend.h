@@ -79,3 +79,7 @@ int fe_arranged_volume(void);
 std::string fe_music_dir(void);
 // A file next to the game (the exe), e.g. tracks.ini.
 std::string fe_file_path(const char* name);
+// A file next to the game that belongs to the running game: base + ext for Samurai Shodown 64 (nvram.bin,
+// tracks.ini, music), base_<game> + ext for another (nvram_sams64_2.bin, tracks_sams64_2.ini, music_sams64_2),
+// since both games' programs sit in the same folder.
+std::string fe_game_file(const char* base, const char* ext);
