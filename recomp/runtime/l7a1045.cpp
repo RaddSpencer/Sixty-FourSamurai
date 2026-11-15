@@ -47,6 +47,44 @@ const std::array<std::array<int32_t, 8>, 0x1000>& coefficients() {
     return table;
 }
 
+// ---- Experiments (env, all off by default): how the real chip's volume and output may differ from MAME's
+// linear model. NOTES.md, "Music dynamics".
+//   SAMS_L7_VOL=R     envelope volume is logarithmic over R dB (0xFFFF = 0 dB, each step R/65535 dB)
+//   SAMS_L7_PAN=R     the 8-bit left/right volumes likewise, over R dB (0xFF = 0 dB, 0 = off)
+//   SAMS_L7_LPF=Hz    two-pole low-pass on the chip's stereo output
+//   SAMS_L7_ENVRATE=k volume envelopes run k times as fast
+//   SAMS_L7_ENVSTATS  print a histogram of the envelope targets and pans the game writes, at exit
+struct Exp {
+    double vol_db = 0, pan_db = 0, lpf = 0, envrate = 1;
+    bool stats = false;
+    std::array<double, 65536> vol_curve{};
+    std::array<double, 256> pan_curve{};
+    Exp() {
+        if (const char* e = getenv("SAMS_L7_VOL")) vol_db = atof(e);
+        if (const char* e = getenv("SAMS_L7_PAN")) pan_db = atof(e);
+        if (const char* e = getenv("SAMS_L7_LPF")) lpf = atof(e);
+        if (const char* e = getenv("SAMS_L7_ENVRATE")) envrate = atof(e);
+        stats = getenv("SAMS_L7_ENVSTATS") != nullptr;
+        for (int v = 0; v < 65536; v++)
+            vol_curve[v] = vol_db > 0 ? (v ? std::pow(10.0, (v / 65535.0 - 1.0) * vol_db / 20.0) : 0.0) : v / 65536.0;
+        for (int v = 0; v < 256; v++)
+            pan_curve[v] = pan_db > 0 ? (v ? std::pow(10.0, (v / 255.0 - 1.0) * pan_db / 20.0) : 0.0) : v / 256.0;
+    }
+};
+const Exp& exp_cfg() { static const Exp e; return e; }
+struct EnvStats {
+    std::array<uint64_t, 17> target{}, pan{};
+    ~EnvStats() {
+        if (!exp_cfg().stats) return;
+        fprintf(stderr, "[l7] envelope targets written, by top 4 bits (0..F, then 0x0000 exactly):\n[l7]");
+        for (int i = 0; i < 17; i++) fprintf(stderr, " %llu", (unsigned long long)target[i]);
+        fprintf(stderr, "\n[l7] pans written, by top 4 bits:\n[l7]");
+        for (int i = 0; i < 16; i++) fprintf(stderr, " %llu", (unsigned long long)pan[i]);
+        fprintf(stderr, "\n");
+    }
+};
+EnvStats g_envstats;
+
 } // namespace
 
 void L7A1045::init(std::vector<uint8_t> sample_rom) {
@@ -114,6 +152,9 @@ int32_t L7A1045::interpolated_sample(const Voice& voice, uint32_t address, uint3
 }
 
 void L7A1045::generate(int32_t* out, int count) {
+    struct XC { const Exp& e; bool linear; const std::array<double, 65536>& vol_curve; const std::array<double, 256>& pan_curve; };
+    const Exp& ex = exp_cfg();
+    const XC x{ex, ex.vol_db <= 0 && ex.pan_db <= 0, ex.vol_curve, ex.pan_curve};
     for (int j = 0; j < count * 2; j++) out[j] = 0;
     for (int i = 0; i < NUM_VOICES; i++) {
         if (!(m_key & (1u << i))) continue;
@@ -135,7 +176,7 @@ void L7A1045::generate(int32_t* out, int count) {
             const int32_t sample = interpolated_sample(*vptr, start + pos, frac);
             frac += step;
 
-            vptr->env_pos += vptr->env_step;
+            vptr->env_pos += ex.envrate == 1 ? vptr->env_step : (uint32_t)(vptr->env_step * ex.envrate);
             const int steps = (int)(vptr->env_pos / 0x100);
             if (steps > 0) {
                 if (vptr->env_volume < vptr->env_target) vptr->env_volume += (uint16_t)std::min(steps, vptr->env_target - vptr->env_volume);
@@ -157,12 +198,35 @@ void L7A1045::generate(int32_t* out, int count) {
             vptr->l += (int32_t)((int64_t(vptr->flt_freq) * vptr->b) >> 15);
 
             const int64_t fout = vptr->l;
+            if (!x.linear) {
+                const double g = x.vol_curve[vptr->env_volume] * (double)fout;
+                out[j * 2 + 0] += (int32_t)(g * x.pan_curve[vptr->l_volume & 0xff]);
+                out[j * 2 + 1] += (int32_t)(g * x.pan_curve[vptr->r_volume & 0xff]);
+                continue;
+            }
             out[j * 2 + 0] += (int32_t)((fout * (int64_t)(uint64_t(vptr->l_volume) * uint64_t(vptr->env_volume))) >> 24);
             out[j * 2 + 1] += (int32_t)((fout * (int64_t)(uint64_t(vptr->r_volume) * uint64_t(vptr->env_volume))) >> 24);
             // Individual outputs (rear / subwoofer sends) aren't mixed into the stereo pair.
         }
         vptr->pos = pos;
         vptr->frac = frac;
+    }
+    if (ex.lpf > 0) {   // experiment: RBJ low-pass, Q 0.707, at the chip's 44.1 kHz
+        static double b0, b1, b2, a1, a2, z[2][2];
+        static bool init = false;
+        if (!init) {
+            init = true;
+            const double w = 2 * 3.14159265358979323846 * ex.lpf / 44100.0, al = std::sin(w) / (2 * 0.7071), c = std::cos(w);
+            const double a0 = 1 + al;
+            b0 = (1 - c) / 2 / a0; b1 = (1 - c) / a0; b2 = b0; a1 = -2 * c / a0; a2 = (1 - al) / a0;
+        }
+        for (int j = 0; j < count; j++)
+            for (int ch = 0; ch < 2; ch++) {
+                const double in = out[j * 2 + ch], y = b0 * in + z[ch][0];
+                z[ch][0] = b1 * in - a1 * y + z[ch][1];
+                z[ch][1] = b2 * in - a2 * y;
+                out[j * 2 + ch] = (int32_t)y;
+            }
     }
 }
 
@@ -255,6 +319,7 @@ void L7A1045::voiceregs_w(int offset, uint16_t data) {
         break;
     case L6028_Volume_Env_Target:
         vptr->env_target = (uint16_t)((r & 0xffff0000) >> 16);
+        if (exp_cfg().stats && offset == 1) g_envstats.target[vptr->env_target ? vptr->env_target >> 12 : 16]++;
         vptr->env_step = (uint16_t)(r & 0xffff);
         break;
     case L6028_Filter_Env:
@@ -268,6 +333,7 @@ void L7A1045::voiceregs_w(int offset, uint16_t data) {
     case L6028_Mixer_Params:
         vptr->r_volume = (uint16_t)(r & 0xff);
         vptr->l_volume = (uint16_t)((r >> 8) & 0xff);
+        if (exp_cfg().stats && offset == 0) { g_envstats.pan[vptr->r_volume >> 4]++; g_envstats.pan[vptr->l_volume >> 4]++; }
         vptr->send_dest = (uint8_t)((r >> 16) & 0xff);
         vptr->send_level = (uint8_t)((r >> 24) & 0xff);
         break;

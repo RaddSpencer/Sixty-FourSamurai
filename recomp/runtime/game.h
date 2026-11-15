@@ -55,9 +55,22 @@ struct GameInfo {
     // A debug menu the developers left in: writing 02 to this RAM byte (KSEG0 address) in the attract mode
     // opens it. 0 for none. The pause menu offers it (Game page).
     uint32_t debug_menu_ram;
+    // Frames the stage flag must stay set before the picture goes wide (0: at once).
+    int stage_flag_settle;
+    // Called after the pause menu writes a setting's save-memory byte (nv offset, value), for games that
+    // keep more than that one byte (Warriors Rage: a second copy, a checksum and a live copy in RAM).
+    void (*setting_written)(uint32_t nv, uint8_t value);
+    // Training mode (pause menu, Game page; offline only): called every frame with g_training_mode,
+    // 0 = off, 1 = the opponent on the right (player 2) can't lose and the clock stays full, 2 = the same
+    // with the opponent on the left. nullptr: the game has no training mode.
+    void (*training_frame)(int mode);
+    // The RAM bytes holding each player's character id (KSEG0 addresses), for the pause menu's Moves page
+    // (frontend/movelist.cpp). 0: no Moves page.
+    uint32_t char_id_ram[2];
 };
 
 extern const struct GameInfo g_game;
+extern int g_training_mode;   // set by the pause menu (hw.cpp calls g_game.training_frame with it)
 
 // Deliver the pending interrupt (hw.cpp has already checked the CPU accepts it and saved the CPU
 // state; it restores it afterwards). Each game's exception handler does this its own way.

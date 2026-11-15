@@ -784,11 +784,17 @@ void screen_update(bool split) {
     if (g_game.stage_flag_ram) {
         // Games with a stage flag in RAM (game.h). It drops to 0 for a few frames between rounds; stay wide
         // until it has been 0 for half a second, so the picture doesn't jump to 4:3 and back.
-        static int zero_frames = 1000;
+        // It must also have been set for stage_flag_settle frames first (Warriors Rage's flips on for a frame
+        // or two on its game-over screen).
+        static int zero_frames = 1000, on_frames = 0;
+        static bool wide_now = false;
         const uint8_t* ram = (const uint8_t*)hw_phys_words(0);
         const bool on = ram[(g_game.stage_flag_ram & 0x00FFFFFFu) ^ 3] != 0;
         zero_frames = on ? 0 : std::min(zero_frames + 1, 1000);
-        g_arena = zero_frames < 30;
+        on_frames = on ? std::min(on_frames + 1, 1000) : 0;
+        if (on_frames > g_game.stage_flag_settle) wide_now = true;
+        if (zero_frames >= 30) wide_now = false;
+        g_arena = wide_now;
     } else
     for (int j = 0; j < 4; j++) {
         const u16 r = get_tileregs(j);

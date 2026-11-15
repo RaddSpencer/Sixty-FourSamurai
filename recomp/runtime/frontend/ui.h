@@ -84,8 +84,24 @@ const char* fe_game_heading(void);
 // The running game's operator settings (game.h GameSetting): how many, what each is, and its value in the
 // save memory (-1 while the game hasn't set its save memory up yet). Setting one writes the save memory.
 int  fe_setting_count(void);
+int  fe_movelist_available(void);     // the Moves page (frontend/movelist.cpp)
+int  fe_movelist_side(void);
+void fe_movelist_set_side(int side);
+int  fe_movelist_japanese(void);
+void fe_movelist_set_japanese(int japanese);
+void fe_movelist_reload(void);
+const char* fe_movelist_title(void);
+int  fe_movelist_count(void);
+const char* fe_movelist_name(int i);
+const char* fe_movelist_input(int i);
+const char* fe_movelist_note(int i);
+int  fe_training_available(void);     // the game has a training mode (game.h training_frame)
+int  fe_training_get(void);
+void fe_training_set(int mode);
 int  fe_debug_menu_available(void);   // the game has a hidden debug menu (game.h debug_menu_ram)
 void fe_debug_menu_open(void);
+void fe_debug_menu_close(void);
+int  fe_debug_menu_is_open(void);
 void fe_setting_info(int i, const char** label, const char** help, int* count, const char* const** names, bool* game_page);
 int  fe_setting_get(int i);
 void fe_setting_set(int i, int v);

@@ -107,4 +107,11 @@ try {
         Copy-Item $tracks $mine
         "copied the starter $(Split-Path $mine -Leaf) next to the game"
     }
+    # Likewise the move list (the pause menu's Moves page).
+    $moves = "$root\tools\data\movelist_$Game.ini"
+    $mymoves = if ($Game -eq 'sams64') { "$root\recomp\movelist.ini" } else { "$root\recomp\movelist_$Game.ini" }
+    if ((Test-Path $moves) -and -not (Test-Path $mymoves)) {
+        Copy-Item $moves $mymoves
+        "copied the starter $(Split-Path $mymoves -Leaf) next to the game"
+    }
 } finally { Pop-Location }

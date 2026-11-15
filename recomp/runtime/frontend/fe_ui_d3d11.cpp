@@ -100,6 +100,8 @@ static bool raster(int fi, int cp, Glyph* g) {
     WORD idx = 0;
     if (g_hcjk[fi] && GetGlyphIndicesW(g_dc, &wc, 1, &idx, GGI_MARK_NONEXISTING_GLYPHS) != GDI_ERROR && idx == 0xFFFF)
         use = g_hcjk[fi];                     // not in the menu font: the Japanese one
+    if (g_hcjk[fi] && cp >= 0x2190 && cp <= 0x21FF)
+        use = g_hcjk[fi];                     // arrows: all from one font, so ↓ and ↘ match (the Moves page)
     SelectObject(g_dc, use);
     ABC abc;
     if (!GetCharABCWidthsW(g_dc, (UINT)cp, (UINT)cp, &abc)) { SIZE sz; GetTextExtentPoint32W(g_dc, &wc, 1, &sz); abc.abcA = 0; abc.abcB = (UINT)sz.cx; abc.abcC = 0; }

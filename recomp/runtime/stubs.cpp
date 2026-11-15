@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdio>
 #include "hw.h"
+#include "frontend/frontend.h"
 
 struct FuncTableEntry { uint32_t vram; recomp_func_t* func; };
 extern "C" const FuncTableEntry g_func_table[];
@@ -44,6 +45,9 @@ recomp_func_t* get_function(int32_t vram) {
     const FuncTableEntry* it = std::lower_bound(g_func_table, end, v,
         [](const FuncTableEntry& e, uint32_t x) { return e.vram < x; });
     if (it != end && it->vram == v) return it->func;
+    // The BIOS's reset address: the game reboots the board (leaving the Test menu does). Saves the save
+    // memory and starts the game again (fe_board_reset).
+    if ((v & 0x1FFFFFFFu) == 0x1FC00000u) fe_board_reset();
     hw_fatal("indirect call to %08X, which isn't a known function start", v);
 }
 

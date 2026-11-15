@@ -52,4 +52,6 @@ recomp/kernel_funcs_*.txt
 recomp/music/
 recomp/tracks.ini
 recomp/tracks_*.ini
+recomp/movelist.ini
+recomp/movelist_*.ini
 recomp/music_*/

@@ -10,6 +10,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <utility>
 
 // ---------------------------------------------------------------- palette
 #define COL_GOLD        0xE8B64CFFu
@@ -60,6 +61,7 @@ struct Item {
     const char* (*text_get)(void);   // IT_TEXT: a line the player types
     void (*text_set)(const char*);
     int (*visible)(void);            // rows that are only there some of the time (the Controls page's three views)
+    int selectable;                  // IT_INFO rows that can still be chosen (a long list that scrolls: the Moves page)
 };
 
 static const UiHost* H;
@@ -381,6 +383,32 @@ static const struct { int (*get)(void); void (*set)(int); int (*en)(void); } k_g
     GS(0), GS(1), GS(2), GS(3), GS(4), GS(5), GS(6), GS(7), GS(8), GS(9), GS(10), GS(11), GS(12), GS(13), GS(14), GS(15)};
 #undef GS
 
+// The Moves page: who, which language, the character's name, then one row per move (name, and its input
+// with arrows on the right; the note as the row's help). The rows' text lives in fixed buffers, refilled
+// whenever the rows are asked whether they're visible (that is, as the page is laid out and drawn).
+#define MAX_MOVES 48
+static char g_mv_label[MAX_MOVES][160], g_mv_help[MAX_MOVES][320], g_mv_title[160];
+static const char* const k_mv_side[] = {"Player 1", "Player 2"};
+static const char* const k_mv_lang[] = {"English", "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E"};   // 日本語
+static int mv_title_vis(void) {
+    snprintf(g_mv_title, sizeof g_mv_title, "%s", fe_movelist_title());
+    return 1;
+}
+static const char* mv_title_info(void) { return fe_movelist_count() ? "" : "Add moves in the movelist file"; }
+template <int N> static int mv_vis(void) {
+    if (N >= fe_movelist_count()) return 0;
+    snprintf(g_mv_label[N], sizeof g_mv_label[N], "%s", fe_movelist_name(N));
+    const char* note = fe_movelist_note(N);
+    snprintf(g_mv_help[N], sizeof g_mv_help[N], "%s", *note ? note : "Inputs as the player on the left; turn them around when facing left.");
+    return 1;
+}
+template <int N> static const char* mv_info(void) { return fe_movelist_input(N); }
+template <int... I> static std::vector<Item> mv_rows(std::integer_sequence<int, I...>) {
+    std::vector<Item> v;
+    (v.push_back(Item{IT_INFO, g_mv_label[I], g_mv_help[I], nullptr, nullptr, nullptr, 0, 0, 0, 0, nullptr, 0, nullptr,
+                      mv_info<I>, nullptr, nullptr, nullptr, nullptr, mv_vis<I>, 1}), ...);
+    return v;
+}
 static std::vector<Section> build_std_sections() {
     static std::vector<Item> game_items, rules_items;
     for (int i = 0; i < fe_setting_count() && i < MAX_GAME_SETTINGS; i++) {
@@ -391,14 +419,37 @@ static std::vector<Section> build_std_sections() {
         (game_page ? game_items : rules_items).push_back(it);
     }
     for (const Item& it : k_game_std) game_items.push_back(it);
-    if (fe_debug_menu_available())
-        game_items.push_back(ACTION("Open the debug menu", "The developers' SYSTEM MENU, left in the game. Works from the attract "
-                                    "mode (no game in progress); its own C button returns to the game.",
-                                    fe_debug_menu_open, offline));
+    if (fe_training_available()) {
+        static const char* const k_training[] = {"Off", "Opponent on the right", "Opponent on the left"};
+        game_items.push_back(CHOICE("Training mode", "The opponent can't be knocked out and the clock stays full. "
+                                    "Pick the side the opponent is on. Offline only; not kept after quitting.",
+                                    fe_training_get, fe_training_set, k_training, offline));
+    }
+    if (fe_debug_menu_available()) {
+        static int (*const closed)(void) = [] { return (int)!fe_debug_menu_is_open(); };
+        game_items.push_back(ACTIONV("Open the debug menu", "The developers' SYSTEM MENU, left in the game. Use it from the attract "
+                                     "mode (no game in progress): Up / Down choose, A enters, B goes back.",
+                                     fe_debug_menu_open, closed));
+        game_items.push_back(ACTIONV("Close the debug menu", "Back to the game. (The menu's own \"C = RETURN GAME\" doesn't work.)",
+                                     fe_debug_menu_close, fe_debug_menu_is_open));
+    }
     std::vector<Section> s = {{"DISPLAY", k_display, NCH(k_display)}, {"AUDIO", k_audio, NCH(k_audio)},
                               {"CONTROLS", k_controls_std, NCH(k_controls_std)},
                               {"GAME", game_items.data(), (int)game_items.size()}};
     if (!rules_items.empty()) s.push_back({"RULES", rules_items.data(), (int)rules_items.size()});
+    static std::vector<Item> move_items;
+    if (fe_movelist_available()) {
+        move_items.push_back(CHOICE("Moves of", "Whose moves to show: the character player 1 or player 2 is using.",
+                                    fe_movelist_side, fe_movelist_set_side, k_mv_side, nullptr));
+        move_items.push_back(CHOICE("Names in", "The moves' names in English or Japanese (from the movelist file).",
+                                    fe_movelist_japanese, fe_movelist_set_japanese, k_mv_lang, nullptr));
+        Item title = INFO(g_mv_title, "The movelist file (movelist_<game>.ini next to the game) holds the names and inputs; "
+                          "edit it to add or correct moves.", mv_title_info);
+        title.visible = mv_title_vis;
+        move_items.push_back(title);
+        for (const Item& it : mv_rows(std::make_integer_sequence<int, MAX_MOVES>{})) move_items.push_back(it);
+        s.push_back({"MOVES", move_items.data(), (int)move_items.size()});
+    }
     s.push_back({"SYSTEM", k_system, NCH(k_system)});
     return s;
 }
@@ -468,7 +519,7 @@ void ui_init(const UiHost* host) { H = host; }
 
 static int item_visible(const Item* it) { return !it->visible || it->visible(); }
 static int item_enabled(const Item* it) {
-    return item_visible(it) && it->type != IT_INFO && (!it->enabled || it->enabled());
+    return item_visible(it) && (it->type != IT_INFO || it->selectable) && (!it->enabled || it->enabled());
 }
 
 static void select_valid(int dir) {

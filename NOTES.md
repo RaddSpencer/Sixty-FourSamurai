@@ -441,22 +441,116 @@ RETURN GAME". It is an option now: `GameInfo::debug_menu_ram`, offered as "Open 
 menu's Game page when the game has one (not online, not in the jukebox). The menu's text is in
 `work/wr_debug_menu.txt` (not committed).
 
+Checked with scripted input (2026-11-15): Up / Down move the cursor, A opens an entry (DEBUG DIP 3 is a page
+of switches such as SPRITE DISP / NONDISP; A flips one), B goes back to the SYSTEM MENU. But nothing returns
+to the game: not C, D, Start, Service or player 2's C, and the word stays 02. The game's code only ever
+clears it (gp-0x5810) in its general reset. Writing 00 resumes the attract mode but leaves the menu's text
+on screen; writing 01 freezes it. So the pause menu now has "Close the debug menu" (in place of "Open" while
+it is up): the tilemap memory (0x20100000, 512 KB) is copied on opening, the game draws nothing else while
+the menu is up, so on closing every word that differs is the menu's text and is put back (about 400
+words), then the word is set to 0. Checked in a window: open, close, the attract mode carries on clean.
+The game also has its own way in (0x8011F838): with [gp+0x4788]+0xA0 & 0x300 set and +0xA2 & 0xF0 = 0x40
+it sets the word to 2 (0xC0: 1). Which buttons those bits are hasn't been worked out.
+
 ### Jukebox: scanned
 `--jukebox-scan` (about 25 minutes headless) found 24 songs (01 00-1B, none above) and 1,534 effects and
 voices: `tools/data/tracks_sams64_2.ini`, copied to `recomp/tracks_sams64_2.ini` by the build when missing.
 Arranged files for this game go in `music_sams64_2\`.
 
+### Stage flag: 0x802FB9BF
+Found by comparing RAM over labelled screens and watching candidates through a lost game: 1 from the
+pre-fight chapter card through the fight and the round ends (0 for 2 frames between rounds), and in the
+attract mode's tutorial; 0 on the title, select, continue and attract screens. It flips to 1 for a frame or
+two on the game-over screen, so `GameInfo::stage_flag_settle` (10 frames) makes the picture wait before going
+wide (SS64: 0, unchanged). 0x802F255B was the other candidate but is 0 for 320 frames at each round end.
+Checked in a 16:9 window (Enhanced graphics): the stage carries on past the 4:3 edges, the HUD stays.
+
+### Operator settings: in the pause menu
+GAME OPTION and SYSTEM OPTION > COIN/CREDIT SETTING, cycled in the Test menu with the RAM compared after each
+press. The game works from a copy in RAM at 0x802423A0 (one 32-bit word per setting, value in the low byte)
+and keeps it in the save memory twice, at +350C and +3564, followed by the sum of one copy's 22 words at
++35BC. (Changing one copy only makes the game take the other.) `GameInfo::setting_written`
+(wr_setting_written) writes the second copy, the checksum and the RAM copy after the pause menu writes the
+first. Save-memory offsets: Free play 351B, VS mode 3517, 1 coin VS 350F, Match count CPU 3547 / VS 354B,
+Difficulty 354F, Violence 3553, Continue 3557, Demo sound 3563. No credit-display option in this game.
+Checked: Difficulty = Hardest from the pause menu shows in the Test menu at once and after a restart. Not
+checked: that Difficulty has 4 values and Match count 5 (as in SS64).
+
+### Board reset
+Leaving the Test menu makes the game jump to the BIOS reset address 0xBFC00000. `get_function` (stubs.cpp)
+now calls `fe_board_reset()`: in a window it saves the save memory and starts the game again (as "Restart now"
+does); headless it saves and exits 0. Applies to SS64 too (not tried in a window).
+
+### Training mode
+Pause menu, Game page: "Training mode" Off / Opponent on the right / Opponent on the left (offline only, not
+kept). `GameInfo::training_frame`, called every frame from hw.cpp; Warriors Rage's (wr_training_frame) works
+only while the stage flag is set:
+- Health: [gp+0x3448 + 4 * player] (gp = 0x802F7FD8) points to each player's state, whose word 0 is the
+  health, 65536 = full (0x802116E0 / 0x8021174C in practice). Found by RAM searches over a fight with player 1
+  idle, then a write-watch: the bars at 0x8026D4C8 / 0x8026D52C (and their animated copies 4C4 / 528, and
+  0x8024BDB7 = 208 * health / 65536) only display it, and writing them changes nothing. +0xC is the rage gauge.
+- Clock: [gp-0x5638] (0x802F29A0) in game ticks, 30 a second; 1800 shows 60. 0x8026D588 only displays it;
+  0x802F2944 / 2584 are stack copies.
+Checked in a window: turned on from the pause menu mid-fight, player 2's bar stayed full through constant
+attacks and the clock stayed at 59-60; player 1 still loses normally.
+(The write-watch, a temporary `SAMS_WRITEWATCH` check in hw_mem.h's RAM writes, was taken out again: it costs
+a compare on every write. Put it back the same way for the next hunt.)
+
+### Move list
+Pause menu page "MOVES": the moves of the character player 1 or 2 is using, names in English or Japanese,
+inputs drawn as arrows (frontend/movelist.cpp). From `movelist_sams64_2.ini` next to the game (UTF-8; the
+build copies the starter `tools/data/movelist_sams64_2.ini` when there is none): one `[character XX]` section
+per character id, `en` / `ja` names, `move = English | Japanese | input | note`, inputs in numpad notation
+(236A is drawn ↓↘→ + A). Arrows are all drawn from the Japanese UI font so ↓ and ↘ match.
+- Character ids: 0x802FC863 (player 1) and 0x802FC867 (player 2), `GameInfo::char_id_ram`. The select wheel's
+  14 slots give 20 21 03 06 05 0A 00 09 02 01 04 07 08 (and 09 again); the computer's opponents also used
+  14 and 18. Haohmaru is 00 and Asura 20 (matched by picture); the rest are not named yet. With the USA BIOS
+  the HUD shows English names (e.g. ASRA, HANMA), which could be used.
+- Starter moves: only Haohmaru's Senpuu Retsuzan (236S) and Ougi Kogetsuzan (623S), marked unverified.
+
 ### Not done yet for Warriors Rage
-- Stage flag (widescreen), operator settings, the view setter (culling).
-- Whether a whole game plays through; controls in a window.
+- The view setter (culling in widescreen).
+- Names for the other character ids, and their moves (the user can supply them, as for tracks.ini).
+- Leaving the debug menu with the game's own button.
+
+## Music dynamics, compared with hardware recordings (2026-11-14): in progress
+
+User report: MAME's (and so the recomp's) music plays the right samples at the right pitch, but lacks
+the hardware's dynamic range and subtleties. Reference: the user's recordings from the hardware,
+`recomp/music/NNo.mp3` (an "o" twin means the plain NN.mp3 is the arranged version).
+
+Tools (game audio stays in `work/`):
+- `tools/mp3wav.cpp`: MP3 to WAV with Windows Media Foundation (`work/mp3wav.exe in.mp3 out.wav`).
+- `tools/wav_dyn.cpp`: lines two recordings up, matches their level, prints loudness percentiles, spread,
+  crest factor, how far notes fall in the 100 ms after a peak, energy per octave, envelope correlation.
+- `SAMS_JUKEBOX_PLAY=01NN` with `--jukebox --headless --wav F` records song NN from the recomp
+  (`SAMS_MUSIC_DIR` at an empty folder so the arranged files don't play).
+- Experiments in `l7a1045.cpp` (env, off by default): `SAMS_L7_VOL=dB` / `SAMS_L7_PAN=dB` (logarithmic
+  envelope / pan volume), `SAMS_L7_LPF=Hz` (low-pass on the output), `SAMS_L7_ENVRATE=k`,
+  `SAMS_L7_ENVSTATS` (histogram of the envelope targets and pans the game writes).
+
+Results on songs 00, 01, 0A, 0E, 1A (02 didn't line up):
+- **Tone: the emulation is too bright.** Against the hardware it has +2-4 dB at 5.6 kHz and +5-8 dB at
+  11 kHz. A two-pole low-pass at **7 kHz** on the chip's output brings the 11 kHz band within ~2 dB on all
+  five songs, and lowers the hiss in quiet passages (song 0A's quietest 5% move 0.9 dB closer). Likely the
+  board's analog output filter.
+- **Volume curve: linear is right.** The game's envelope targets are small (almost all below 0x5000), which
+  looked like a logarithmic register, but a log curve over the 16-bit range matches far worse (envelope
+  correlation 0.65 against 0.90 at 48 dB; wider ranges are silent).
+- **Envelope speed: inconclusive.** Twice MAME's rate fits songs 00 and 0A better but song 0E worse.
+- **The delay effect is used by every song**: almost every voice is sent to it (register 7 destination F,
+  level F6), with tap register A = 0x17FFE. It isn't emulated (MAME doesn't know how it works). Song 0E is
+  the clearest case: on hardware its quiet passages are 3 dB louder and its notes fall more slowly than in
+  the emulation, which is what a missing echo/reverb would do. Next: fit a delay (time, feedback, level,
+  tone) to the hardware recordings.
 
 ## Next
 
 1. Find SS64's per-model cull test and widen only it in widescreen (see above).
 2. Arranged soundtrack: try real files in a window; a list of every song number.
 3. Real SS64 artwork for the menu picture; dumping 2D images and dialogue text (user request).
-4. Warriors Rage: stage flag, operator settings, culling (see "Not done yet for Warriors Rage").
-5. Music "sounds off compared to hardware" (user report): find out what is off.
+4. Warriors Rage: culling; character names and moves for the move list (see "Not done yet for Warriors Rage").
+5. Music: output filter (7 kHz) as a setting; fit the delay effect to the hardware recordings (see "Music dynamics").
 
 ## Ideas for the end product
 

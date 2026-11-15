@@ -34,16 +34,44 @@ void fe_setting_set(int i, int v) {
     if (uint8_t* b = setting_byte(i)) {
         if (v < 0 || v >= g_game.settings[i].count) return;
         *b = (uint8_t)v;
+        if (g_game.setting_written) g_game.setting_written(g_game.settings[i].nv, (uint8_t)v);
         fprintf(stderr, "[options] %s = %s\n", g_game.settings[i].label, g_game.settings[i].names[v]);
     }
 }
 
+int fe_training_available(void) { return g_game.training_frame != nullptr && !jukebox_active(); }
+int fe_training_get(void) { return g_training_mode; }
+void fe_training_set(int mode) {
+    if (netplay_active()) mode = 0;   // both sides must run the same game
+    g_training_mode = mode;
+    fprintf(stderr, "[options] training mode %d\n", mode);
+}
 int fe_debug_menu_available(void) { return g_game.debug_menu_ram != 0 && !jukebox_active(); }
 // The same write as MAME's (compiled out) debug key in hng64_v.cpp. The game picks it up in the attract mode.
+// Its own "C = RETURN GAME" doesn't respond to any button (nor in MAME), and writing 00 back resumes the game
+// but leaves the menu's text on screen. So closing puts back the tilemap words the menu wrote: a copy of the
+// tilemap memory is taken on opening, and while the menu is up the game draws nothing else.
+static std::vector<uint32_t> g_dbg_tiles;
+static bool g_dbg_open = false;
+constexpr uint32_t DBG_TILEMAP = 0x20100000u, DBG_TILEMAP_WORDS = 0x80000u / 4;
+int fe_debug_menu_is_open(void) { return g_dbg_open; }
 void fe_debug_menu_open(void) {
-    if (!fe_debug_menu_available() || netplay_active()) return;
+    if (!fe_debug_menu_available() || netplay_active() || g_dbg_open) return;
+    if (const uint32_t* t = hw_phys_words(DBG_TILEMAP)) g_dbg_tiles.assign(t, t + DBG_TILEMAP_WORDS);
     hw_write8(g_game.debug_menu_ram, 0x02);
-    fprintf(stderr, "[options] debug menu requested (%08X = 02)\n", g_game.debug_menu_ram);
+    g_dbg_open = true;
+    fprintf(stderr, "[options] debug menu opened (%08X = 02)\n", g_game.debug_menu_ram);
+}
+void fe_debug_menu_close(void) {
+    if (!g_dbg_open) return;
+    int restored = 0;
+    if (uint32_t* t = hw_phys_words(DBG_TILEMAP))
+        if (g_dbg_tiles.size() == DBG_TILEMAP_WORDS)
+            for (uint32_t i = 0; i < DBG_TILEMAP_WORDS; i++)
+                if (t[i] != g_dbg_tiles[i]) { t[i] = g_dbg_tiles[i]; restored++; }
+    hw_write32(g_game.debug_menu_ram & ~3u, 0);
+    g_dbg_open = false;
+    fprintf(stderr, "[options] debug menu closed (%d tilemap words put back)\n", restored);
 }
 
 // ---- jukebox mode (jukebox.h) ----
@@ -71,6 +99,15 @@ void fe_jukebox_track(int i, int* code, const char** label) {
 }
 void fe_jukebox_play(int code) { jukebox_play((uint16_t)code); }
 void fe_jukebox_stop(void) { jukebox_stop(); }
+[[noreturn]] void fe_board_reset(void) {
+    fe_log("[reset] the game rebooted the board");
+    if (!fe_window_active()) {   // tests: keep the save memory, stop here
+        fe_nvram_save();
+        fflush(stderr);
+        exit(0);
+    }
+    fe_relaunch("");
+}
 [[noreturn]] void fe_jukebox_enter(void) { fe_relaunch("--jukebox"); }
 [[noreturn]] void fe_jukebox_leave(void) { fe_relaunch(""); }
 
@@ -89,6 +126,7 @@ const char* fe_game_heading(void) {
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 #include <shellapi.h>
 
 int g_test_pulse;

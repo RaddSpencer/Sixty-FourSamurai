@@ -204,6 +204,10 @@ extern "C" void jukebox_frame(void) {
     if (f == TAKE_BOARD_AT) { sound_block_game_requests(true); fprintf(stderr, "[jukebox] the board is the jukebox's now\n"); }
     if (f < TAKE_BOARD_AT || !sound_ready()) return;
     if (!g_scan_file.empty()) { scan_frame(f); return; }
+    // Tests (env SAMS_JUKEBOX_PLAY=0105, a request code in hex): play it once the board is ready, e.g. with
+    // --headless --wav to record a song for comparing with a hardware recording.
+    static const char* autoplay = getenv("SAMS_JUKEBOX_PLAY");
+    if (autoplay && f == TAKE_BOARD_AT + 60) jukebox_play((uint16_t)strtoul(autoplay, nullptr, 16));
     std::vector<uint16_t> q;
     { std::lock_guard<std::mutex> lk(g_mu); q.swap(g_queue); }
     for (uint16_t code : q) {

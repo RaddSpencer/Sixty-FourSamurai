@@ -6,6 +6,61 @@
 
 extern "C" {
 
+// The operator settings (Test menu > GAME OPTION, and SYSTEM OPTION > COIN/CREDIT SETTING), found by
+// cycling each in the Test menu (NOTES.md, "Warriors Rage: operator settings"). The game works from a copy in
+// RAM (0x802423A0, one 32-bit word per setting) and keeps it in the save memory twice, at +350C and +3564,
+// with the sum of the 22 words at +35BC. The nv offsets below are the first copy's; wr_setting_written does
+// the rest. Left out: LANGUAGE (set by the region's BIOS) and the coin rates.
+static const GameSetting k_settings[] = {
+    {"Free play", "On: Start alone begins a game, no coin needed. Off: insert a coin first, as in the arcade.",
+     0x351B, 2, {"Off", "On"}, true},
+    {"Difficulty", "How well the computer fights. Applies from the next fight.",
+     0x354F, 4, {"Easy", "Normal", "Hard", "Hardest"}, false},
+    {"Continue", "Whether you can carry on after losing.", 0x3557, 2, {"Off", "On"}, false},
+    {"Rounds to win, 1 player", "The arcade's MATCH COUNT (CPU): how many rounds win a fight against the computer.",
+     0x3547, 5, {"1", "2", "3", "4", "5"}, false},
+    {"Rounds to win, versus", "The arcade's MATCH COUNT (VS): how many rounds win a two-player fight.",
+     0x354B, 5, {"1", "2", "3", "4", "5"}, false},
+    {"Violence", "The arcade's VIOLENCE level (blood and finishing effects).",
+     0x3553, 3, {"Level 1", "Level 2", "Level 3"}, false},
+    {"VS mode", "The arcade's COIN/CREDIT SETTING > VS MODE.", 0x3517, 2, {"Off", "On"}, false},
+    {"1 coin VS", "The arcade's 1 COIN VS: what a two-player game costs.", 0x350F, 2, {"Off", "On"}, false},
+    {"Sound in the attract demo", "Whether the demo plays sound while nobody is playing.", 0x3563, 2, {"Off", "On"}, false},
+};
+
+static void wr_setting_written(uint32_t nv, uint8_t value) {
+    const uint32_t off = nv - 0x350C;
+    if (off >= 0x58) return;
+    uint32_t* copy2 = hw_phys_words(0x1F803564u + (off & ~3u));
+    if (copy2) ((uint8_t*)copy2)[(off & 3) ^ 3] = value;           // the save memory is host-native words
+    hw_write8(0x802423A0u + off, value);                            // the game's live copy: applies at once
+    uint32_t sum = 0;
+    for (uint32_t a = 0x1F80350Cu; a < 0x1F803564u; a += 4) if (const uint32_t* w = hw_phys_words(a)) sum += *w;
+    if (uint32_t* c = hw_phys_words(0x1F8035BCu)) *c = sum;
+}
+
+// Training mode (game.h training_frame). Found by RAM searches and write-watches over scripted fights (NOTES.md,
+// "Warriors Rage: training mode"):
+//   gp = 0x802F7FD8. [gp+0x3448 + 4 * player] points to each player's state; its word 0 is the health,
+//   65536 = full, 0 = knocked out (0x802116E0 / 0x8021174C in practice). The health bars (0x8026D4C8 / 52C)
+//   only display it.
+//   [gp-0x5638] (0x802F29A0) is the clock in game ticks, 30 a second (1800 shows 60). 0x8026D588 only
+//   displays it.
+// Only while a stage scene is on (the stage flag), and only through pointers that point into main RAM.
+static void wr_training_frame(int mode) {
+    if (!mode) return;
+    if (!hw_read8(0x802FB9BFu)) return;
+    const uint32_t gp = 0x802F7FD8u;
+    const uint32_t who = mode == 2 ? 0 : 1;
+    const uint32_t p = hw_read32(gp + 0x3448u + who * 4);
+    if (p >= 0x80000000u && p < 0x80800000u) {
+        const int32_t hp = (int32_t)hw_read32(p);
+        if (hp > 0 && hp < 0x10000) hw_write32(p, 0x10000u);
+    }
+    const int32_t clock = (int32_t)hw_read32(gp - 0x5638u);
+    if (clock > 0 && clock < 1800) hw_write32(gp - 0x5638u, 1800u);
+}
+
 // Region layouts from MAME's ROM_START( sams64_2 ) (mame -listxml sams64_2).
 const GameInfo g_game = {
     "sams64_2", "Samurai Shodown 64: Warriors Rage", "sams64_2",
@@ -24,11 +79,20 @@ const GameInfo g_game = {
      {"005vt04a.20", 0x0c00000}, {"005vt05a.21", 0x0c00002}, {"005vt06a.22", 0x0c00004}},
     {{"005sd01a.77", 0x0000000}, {"005sd02a.78", 0x0400000}, {"005sd03a.79", 0x0800000}, {"005sd04a.80", 0x0c00000}},
     false,
-    0,              // stage flag: not found yet (widescreen stays off)
-    nullptr, 0,     // operator settings: not mapped yet
+    // Stage scenes: 1 from the pre-fight chapter card through the fight and the round ends (0 for 2 frames
+    // between rounds), in the attract mode's tutorial; 0 on the title, select, continue and attract screens.
+    // NOTES.md, "Warriors Rage: stage flag".
+    0x802FB9BF,
+    k_settings, (int)(sizeof k_settings / sizeof k_settings[0]),
     // The developers' SYSTEM MENU (debug DIPs, AI, demo, task display): MAME's hng64_v.cpp has the write
     // compiled out ("press in sams64_2 attract mode for a nice debug screen").
     0x802F27C8,
+    10,             // the stage flag blips on for 1-2 frames on the game-over screen
+    wr_setting_written,
+    wr_training_frame,
+    // Character ids, player 1 and 2 (32-bit words at 0x802FC860 / 64): Haohmaru 00, Asura 20, ... found by
+    // picking each slot of the select wheel (NOTES.md, "Warriors Rage: training mode and move list").
+    {0x802FC863, 0x802FC867},
 };
 
 void game_irq_dispatch(uint8_t* rdram, recomp_context* ctx) { sams_irq_dispatch(rdram, ctx); }
