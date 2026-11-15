@@ -52,6 +52,9 @@ struct GameInfo {
     // The operator settings the pause menu offers (none for Buriki One: it has its own table in hw.cpp).
     const GameSetting* settings;
     int nsettings;
+    // A debug menu the developers left in: writing 02 to this RAM byte (KSEG0 address) in the attract mode
+    // opens it. 0 for none. The pause menu offers it (Game page).
+    uint32_t debug_menu_ram;
 };
 
 extern const struct GameInfo g_game;

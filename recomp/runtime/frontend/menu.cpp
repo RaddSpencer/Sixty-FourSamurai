@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 // ---------------------------------------------------------------- palette
@@ -390,6 +391,10 @@ static std::vector<Section> build_std_sections() {
         (game_page ? game_items : rules_items).push_back(it);
     }
     for (const Item& it : k_game_std) game_items.push_back(it);
+    if (fe_debug_menu_available())
+        game_items.push_back(ACTION("Open the debug menu", "The developers' SYSTEM MENU, left in the game. Works from the attract "
+                                    "mode (no game in progress); its own C button returns to the game.",
+                                    fe_debug_menu_open, offline));
     std::vector<Section> s = {{"DISPLAY", k_display, NCH(k_display)}, {"AUDIO", k_audio, NCH(k_audio)},
                               {"CONTROLS", k_controls_std, NCH(k_controls_std)},
                               {"GAME", game_items.data(), (int)game_items.size()}};
@@ -668,11 +673,23 @@ static void draw_menu(float vw, float vh) {
     uip_rect(px + 40, py, W - 80, 2, 1, fade(0xE8B64C70u, a), fade(0xE8B64C70u, a), 0, 0, 0);
 
     // header
-    uip_text(px + 58, py + 38, UI_FONT_TITLE, fade(COL_TEXT, a), fe_game_heading());
-    uip_rect(px + 60, py + 100, 70, 4, 2, fade(COL_GOLD, a), fade(COL_GOLD, a), 0, 0, 0);
     {
         const char* p = fe_jukebox() ? "JUKEBOX" : online() ? "PAUSED FOR BOTH PLAYERS" : "PAUSED";
         float tw = uip_text_w(UI_FONT_SMALL, p) + 28;
+        // The game's name; a long one ("SAMURAI SHODOWN 64: WARRIORS RAGE") that would run into the badge
+        // gets its subtitle (after ": ") in the smaller heading font.
+        const char* title = fe_game_heading();
+        const float room = W - 58 - tw - 24 - 58;
+        const char* colon = strstr(title, ": ");
+        if (uip_text_w(UI_FONT_TITLE, title) > room && colon) {
+            const std::string main_part(title, colon);
+            uip_text(px + 58, py + 38, UI_FONT_TITLE, fade(COL_TEXT, a), main_part.c_str());
+            uip_text(px + 58 + uip_text_w(UI_FONT_TITLE, main_part.c_str()) + 18, py + 60, UI_FONT_HEAD,
+                     fade(COL_TEXT_DIM, a), colon + 2);
+        } else {
+            uip_text(px + 58, py + 38, UI_FONT_TITLE, fade(COL_TEXT, a), title);
+        }
+        uip_rect(px + 60, py + 100, 70, 4, 2, fade(COL_GOLD, a), fade(COL_GOLD, a), 0, 0, 0);
         uip_rect(px + W - 58 - tw, py + 48, tw, 34, 17, fade(0xFFFFFF14u, a), fade(0xFFFFFF0Cu, a), 1, fade(0xFFFFFF18u, a), 0);
         text_c(px + W - 58 - tw / 2, vcenter(py + 48, 34, UI_FONT_SMALL), UI_FONT_SMALL, fade(COL_TEXT_DIM, a), p);
     }

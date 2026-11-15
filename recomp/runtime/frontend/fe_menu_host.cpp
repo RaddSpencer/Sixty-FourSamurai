@@ -38,6 +38,14 @@ void fe_setting_set(int i, int v) {
     }
 }
 
+int fe_debug_menu_available(void) { return g_game.debug_menu_ram != 0 && !jukebox_active(); }
+// The same write as MAME's (compiled out) debug key in hng64_v.cpp. The game picks it up in the attract mode.
+void fe_debug_menu_open(void) {
+    if (!fe_debug_menu_available() || netplay_active()) return;
+    hw_write8(g_game.debug_menu_ram, 0x02);
+    fprintf(stderr, "[options] debug menu requested (%08X = 02)\n", g_game.debug_menu_ram);
+}
+
 // ---- jukebox mode (jukebox.h) ----
 int fe_running_region(void);
 bool fe_jukebox(void) { return jukebox_active(); }

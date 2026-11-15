@@ -406,15 +406,58 @@ played them. A song alone measures ~200-500 RMS, under the in-game figures, but 
 and voices; sending the stage set-up requests (30/32/33 with 80 / 5B) first changed nothing, so it isn't
 that. Not checked: how it sounds, Japanese names in the menu font, a controller.
 
+## Warriors Rage (2026-11-14): builds, boots, runs the attract mode like MAME
+
+Same engine as SS64. Its kernel functions are SS64's word for word at other addresses, so the shared
+pieces moved to `recomp/runtime/games/sams_common.h` (interrupt dispatch, TLB write, the crash path and the
+view-widening experiment). `games/sams64.cpp` and `games/sams64_2.cpp` map their own addresses onto it.
+SS64's 3,000-frame fingerprint (AEA96BFD898AFBC4) is unchanged by the move.
+
+| | SS64 | Warriors Rage |
+|---|---|---|
+| exception handler | 0x80000800 (low block) | 0x80100000 (first function of the code) |
+| TLB write | 0x800C9F90 | 0x80107A30 |
+| cache functions | 0x800CA018/03C/09C/0E0/124 | 0x80107AB8/ADC/B3C/B80/BC4 |
+| crash screen | 0x800C0840 | 0x80100D3C (ignored: reads FCR0 with `cfc1 $0`) |
+
+Problems on the way:
+- `cfc1 $a1, $0` in the crash screen: N64Recomp can't translate it. The function is replaced by a fatal error
+  that prints what the screen would show.
+- Ghidra took the data after the last function (0x8019ECF4: a table) for code with a `sync` in it. The code
+  range in `tools/games.py` now ends at 0x8019ECF0, and make_symbols drops anything past it.
+- `lwu` (zero-extended word load) appears only in this game: `MEM_WU` added to
+  `runtime/recomp_mem_section.txt`.
+- Table jumps: none needed rewriting (fix_generated found 0).
+
+Booted headless for 3,000 frames with no fatal error: BIOS tests, the warning text, the HNG64 logo,
+"INSERT COIN", the bubbles, the title and the character intros. MAME 0.289 (`-bios japan`) shows the same
+screens, about 250 frames later, including the portraits drawn in strips during the character intros.
+
+### Debug menu: works
+MAME's compiled-out code writes 02 to RAM 0x802F27C8 in the attract mode. In the recomp it opens the
+developers' SYSTEM MENU at once (`BURIKI_POKE=1500-1500:802F27C8=02`): DEBUG DIP 1-16 (some labelled for
+SYSTEM, AI-1 to AI-4, DEMO, DEMO-A, CHANGE CHR/MAIN), SPECIAL LEVER LIST, GUSO TOOL, TASK DISPLAY. "C =
+RETURN GAME". It is an option now: `GameInfo::debug_menu_ram`, offered as "Open the debug menu" on the pause
+menu's Game page when the game has one (not online, not in the jukebox). The menu's text is in
+`work/wr_debug_menu.txt` (not committed).
+
+### Jukebox: scanned
+`--jukebox-scan` (about 25 minutes headless) found 24 songs (01 00-1B, none above) and 1,534 effects and
+voices: `tools/data/tracks_sams64_2.ini`, copied to `recomp/tracks_sams64_2.ini` by the build when missing.
+Arranged files for this game go in `music_sams64_2\`.
+
+### Not done yet for Warriors Rage
+- Stage flag (widescreen), operator settings, the view setter (culling).
+- Whether a whole game plays through; controls in a window.
+
 ## Next
 
 1. Find SS64's per-model cull test and widen only it in widescreen (see above).
 2. Arranged soundtrack: try real files in a window; a list of every song number.
 3. Real SS64 artwork for the menu picture; dumping 2D images and dialogue text (user request).
-4. Warriors Rage through the same steps (including the culling fix above).
+4. Warriors Rage: stage flag, operator settings, culling (see "Not done yet for Warriors Rage").
+5. Music "sounds off compared to hardware" (user report): find out what is off.
 
 ## Ideas for the end product
 
-- **Warriors Rage debug mode.** MAME has it compiled out (`#if 0` in `hng64_v.cpp`, `screen_update`):
-  during attract mode, write 0x02 to RAM 0x002F27C8 (0x802F27C8) to open the game's debug screen.
-  Make it a menu option. Not yet tried.
+- **Warriors Rage debug mode.** Done: see "Debug menu: works".

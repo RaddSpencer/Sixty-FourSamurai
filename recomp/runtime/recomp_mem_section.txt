@@ -10,6 +10,9 @@
 #define MEM_HU(offset, reg) (MemRef16U{HW_ADDR(offset, reg)})
 #define MEM_B(offset, reg)  (MemRef8{HW_ADDR(offset, reg)})
 #define MEM_BU(offset, reg) (MemRef8U{HW_ADDR(offset, reg)})
+// lwu (zero-extended word load; Warriors Rage uses it). N64Recomp writes its arguments as (reg, offset),
+// which HW_ADDR doesn't mind: it just adds them.
+#define MEM_WU(offset, reg) ((gpr)(uint64_t)mem_r32(HW_ADDR(offset, reg)))
 
 #define SD(val, offset, reg) { \
     uint32_t sd_addr_ = HW_ADDR(offset, reg); \

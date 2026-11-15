@@ -84,6 +84,8 @@ const char* fe_game_heading(void);
 // The running game's operator settings (game.h GameSetting): how many, what each is, and its value in the
 // save memory (-1 while the game hasn't set its save memory up yet). Setting one writes the save memory.
 int  fe_setting_count(void);
+int  fe_debug_menu_available(void);   // the game has a hidden debug menu (game.h debug_menu_ram)
+void fe_debug_menu_open(void);
 void fe_setting_info(int i, const char** label, const char** help, int* count, const char* const** names, bool* game_page);
 int  fe_setting_get(int i);
 void fe_setting_set(int i, int v);

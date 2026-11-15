@@ -45,7 +45,7 @@ GAMES = {
         bss=(0x80200000, 0xF2B04),
         sp=0x80007FD0, gp=0x802F7FD8,
         main=0x8011D130,                           # read through the pointer at 0x802FB220
-        code=(0x80100000, 0x801A0000),             # last `jr ra` is 0x8019ECE4
+        code=(0x80100000, 0x8019ECF0),             # last `jr ra` is 0x8019ECE4; data after it (Ghidra took 0x8019ECF4 for code)
         extra_code=[loader({0x80001000, 0x80001224, 0x8000122C, 0x80001248})],   # main, two calls, the RAM test
     ),
 }

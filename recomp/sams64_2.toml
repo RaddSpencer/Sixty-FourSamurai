@@ -1,0 +1,32 @@
+# N64Recomp config for Samurai Shodown 64: Warriors Rage. Two code sections (see tools/sections.py, tools/games.py):
+#   .text  main game code (cart 0xB550+), copied to RAM 0x80100000 by the game's loader
+#   .bios  BIOS service routines, recompiled at 0x9FC08100+
+[input]
+symbols_file_path = "sams64_2.syms.toml"
+rom_file_path = "../work/recomp_rom.bin"
+output_func_path = "generated_sams64_2"
+functions_per_output_file = 100
+recomp_include = "#include \"recomp.h\"\n#include \"kernel.h\""
+# Emits TRACE_ENTRY() at the start of every function. The runtime uses it as the safe point
+# to advance time and deliver interrupts (see runtime/trace.h).
+trace_mode = true
+# The BIOS sets Status.FR (Status = 0x34000000), so the FPU has 32 independent 64-bit registers.
+uses_mips3_float_mode = true
+
+[patches]
+# Low-level CPU control functions (see kernel_funcs.txt). Rewritten by hand in the runtime.
+ignored = [
+    "func_80107A30",  # write a TLB entry (SS64's func_800C9F90)
+    "func_80107AB8",  # cache mode (Config)
+    "func_80107ADC",  # cache mode (Config)
+    "func_80107B3C",  # cache line flush (cache instructions only)
+    "func_80107B80",  # cache line flush (cache instructions only)
+    "func_80107BC4",  # cache mode (Config)
+    "func_80100000",  # exception handler: saves state, calls the dispatcher, eret
+    "func_80100D3C",  # crash screen: register dump (reads FCR0, which N64Recomp can't translate)
+    "func_9FC08100",  # BIOS: write a TLB entry
+    "func_9FC09300",  # BIOS: cache mode + 4 TLB entries + framebuffer control bytes
+    "func_9FC09B04",  # BIOS: set cache mode (Config)
+    "func_9FC09B24",  # BIOS: flush caches + set cache mode
+]
+
