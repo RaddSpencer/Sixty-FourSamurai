@@ -67,6 +67,14 @@ struct GameInfo {
     // The RAM bytes holding each player's character id (KSEG0 addresses), for the pause menu's Moves page
     // (frontend/movelist.cpp). 0: no Moves page.
     uint32_t char_id_ram[2];
+    // A song the game asks for (request 01 NN) -> the song to play instead, or -1 to keep it. Called for every
+    // song request (sound.cpp); Warriors Rage's swaps the one-player tracks for character themes when the
+    // player turns that on (settings char_themes). nullptr: no such option.
+    int (*remap_song)(int song);
+    // A character id as the game keeps it -> the character (Warriors Rage: 1x is the Rasetsu / "Bust" version
+    // of character 0x). For the themes, and for the Moves page when a version has no section of its own.
+    // nullptr: the ids are the characters.
+    int (*character_of)(int id);
 };
 
 extern const struct GameInfo g_game;

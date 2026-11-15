@@ -449,6 +449,17 @@ on screen; writing 01 freezes it. So the pause menu now has "Close the debug men
 it is up): the tilemap memory (0x20100000, 512 KB) is copied on opening, the game draws nothing else while
 the menu is up, so on closing every word that differs is the menu's text and is put back (about 400
 words), then the word is set to 0. Checked in a window: open, close, the attract mode carries on clean.
+**SPECIAL LEVER LIST rebooted the board** (user report: "a crash in the debug menu"): the other 18 entries
+were opened one by one headless without trouble; this one jumps to the BIOS reset (func_801030EC writes 3
+to 0xBF700004 and calls [gp+0x33DC] = 0xBFC00000), which the recomp turns into a relaunch. Its handler
+(func_8011FE88) does that when func_8015C4E0 returns non-zero, and that function returns the cart's word at
+0x180, which is **1 on the release cart**. The same word turns off the game's own button combination for
+the menu (below) and is read by the crash screen: it tells the release board from the developers'. While
+the pause menu has the debug menu open, the cart word now reads 0 (put back on closing, or when the game
+leaves the menu itself, checked every frame: `fe_debug_menu_frame`). Then SPECIAL LEVER LIST restarts the
+game's start-up sequence (warning, logo, attract mode) without a reboot; no list appeared on screen. It may
+list the special moves' inputs in fights; not checked. (A reboot's relaunch now prints the recently entered
+functions and the host address of the jump in the log.)
 The game also has its own way in (0x8011F838): with [gp+0x4788]+0xA0 & 0x300 set and +0xA2 & 0xF0 = 0x40
 it sets the word to 2 (0xC0: 1). Which buttons those bits are hasn't been worked out.
 
@@ -508,9 +519,42 @@ per character id, `en` / `ja` names, `move = English | Japanese | input | note`,
   the HUD shows English names (e.g. ASRA, HANMA), which could be used.
 - Starter moves: only Haohmaru's Senpuu Retsuzan (236S) and Ougi Kogetsuzan (623S), marked unverified.
 
-### Not done yet for Warriors Rage
+### Character themes in 1-player
+In versus mode the game plays the theme of **player 2's** character (checked with the characters swapped
+between the sides); in one-player mode a few generic tracks instead (11, 12, 14, 17, 1A seen; stage 4 asks
+for none and the previous song carries on). Found by logging the song requests (`[music] song NN`, with
+`SAMS_MUSIC_DIR` at an empty folder) in scripted versus fights with each character on player 2. The versus
+select screen comes after a "challenger" screen (picks from about frame 1720), and a script step sets every
+held control, so the two players' presses can't be interleaved.
+
+| Character id | 00 | 01 | 02 | 04 | 09 | 0A | 20 | 21 |
+|---|---|---|---|---|---|---|---|---|
+| Versus song | 00 | 02 | 01 | 04 | 05 | 03 | 06 | 07 |
+| Character | Haohmaru | Nakoruru | Kibagami Genjuro | Galford | Shiki | Rimururu | Asura | Morozumi Taizan |
+
+(Names from the user's song titles.) They are in the move list's starter file too, with Japanese names
+except Taizan's. Versus fights with player
+2 as 03, 05, 06, 07, 08 or 13 request no song at all.
+
+Audio page: "Character themes in 1-player" (settings.ini `single_player_themes`, off by default; not online).
+`GameInfo::remap_song`, called in sound.cpp for every song request before the arranged soundtrack; Warriors
+Rage's (wr_remap_song) swaps the generic tracks for player 2's theme. For the characters without one it plays
+the player's own file **80 + id** from `music_sams64_2` (83.mp3 for character 03; files for 85, 86, 87, 88),
+if there is one, else the generic track. **Ids 1x are the Rasetsu ("Bust") version of character 0x** (user:
+08 is Yagyu Hanma, 18 his Bust version; the computer's opponents used 12 14 16 17 18, and player 2 picked 13
+once). `GameInfo::character_of` (wr_character) maps 1x to 0x: both versions share the theme and the file.
+The Moves page looks for the id's own section first (`[character 18]`: Bust Hanma's moves), then the
+character's. Select-wheel order from Asura going right:
+20 21 03 06 05 0A 00 13 02 01 04 07 08 09.
+- The first stage's track is requested before the opponent's id is written (it still holds the attract
+  mode's), so for 10 seconds after a generic request a per-frame check (wr_themes_frame, from the training
+  hook) switches to the right theme if the id changes: the wrong theme sounds for about a quarter second.
+- Checked headless through five stages with a stand-in 88.mp3: 1A became the file, 14 became 07, 11 became 01.
+
 - The view setter (culling in widescreen).
 - Names for the other character ids, and their moves (the user can supply them, as for tracks.ini).
+- Names for 03, 05, 06 and 07 (Yagyu Hanma is 08 / 18), Japanese names for Taizan and Hanma, and how a
+  player picks the Bust version (which button at the select screen; not checked).
 - Leaving the debug menu with the game's own button.
 
 ## Music dynamics, compared with hardware recordings (2026-11-14): in progress

@@ -118,8 +118,12 @@ void refresh(void) {
     static int last_lang = -1;
     if (id == g_shown_id && last_lang == g_japanese) return;
     g_shown_id = id; last_lang = g_japanese;
+    // The id's own section (Warriors Rage: 18 is Yagyu Hanma's Bust version, with its own moves), else the
+    // character's (game.h character_of: 08).
     g_cur = nullptr;
     for (const Character& c : g_chars) if (c.id == id) g_cur = &c;
+    if (!g_cur && g_game.character_of && id >= 0)
+        for (const Character& c : g_chars) if (c.id == g_game.character_of(id)) g_cur = &c;
     g_rows.clear(); g_inputs.clear(); g_notes.clear();
     char t[160];
     if (!g_cur) {

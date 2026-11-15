@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 #include <utility>
+#include "../game.h"
 
 // ---------------------------------------------------------------- palette
 #define COL_GOLD        0xE8B64CFFu
@@ -87,6 +88,8 @@ ACCESS(mute, mute)
 ACCESS(arranged, arranged)
 ACCESS(arranged_volume, arranged_volume)
 static int arranged_on(void) { return g_settings.arranged; }
+ACCESS(char_themes, char_themes)
+static int char_themes_vis(void) { return g_game.remap_song != nullptr; }
 static int get_graphics(void) { return g_settings.enhanced ? 0 : 1; }
 static void set_graphics(int v) { g_settings.enhanced = v == 0; H->settings_changed(); }
 static int enhanced_on(void) { return g_settings.enhanced; }
@@ -245,6 +248,8 @@ static const Item k_audio[] = {
     TOGGLE("Mute", "Silence all sound.", get_mute, set_mute),
     TOGGLE("Arranged soundtrack", "Plays your own music files instead of the game's songs: put them in the music folder next to the game, named by song number (05.mp3, 0A.flac, ...). Songs without a file play as normal. Applies from the next song.", get_arranged, set_arranged),
     {IT_SLIDER, "Arranged music volume", "The level of your music files against the game's voices and effects.", get_arranged_volume, set_arranged_volume, nullptr, 0, 0, 100, 5, nullptr, 0, arranged_on, nullptr, nullptr, nullptr},
+    {IT_TOGGLE, "Character themes in 1-player", "One-player fights play the opponent's theme, as versus mode does, instead of the arcade's few one-player tracks. Characters without a theme play your file 8X.mp3 from the music folder (80 + the character's number, see NOTES.md), else the arcade's track. Applies from the next fight; not online.",
+     get_char_themes, set_char_themes, nullptr, 0, 0, 1, 1, nullptr, 0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, char_themes_vis},
 };
 static const Item k_controls[] = {
     INFO("Controllers", "Xbox controllers: the first one connected is player 1, the second is player 2.", info_controllers),

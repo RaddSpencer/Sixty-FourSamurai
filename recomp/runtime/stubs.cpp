@@ -1,6 +1,7 @@
 // Support routines the recompiled code calls (declared in recomp.h).
 #include <algorithm>
 #include <cstdio>
+#include <windows.h>
 #include "hw.h"
 #include "frontend/frontend.h"
 
@@ -47,7 +48,11 @@ recomp_func_t* get_function(int32_t vram) {
     if (it != end && it->vram == v) return it->func;
     // The BIOS's reset address: the game reboots the board (leaving the Test menu does). Saves the save
     // memory and starts the game again (fe_board_reset).
-    if ((v & 0x1FFFFFFFu) == 0x1FC00000u) fe_board_reset();
+    if ((v & 0x1FFFFFFFu) == 0x1FC00000u) {
+        // which recompiled code asked (host address; llvm-nm the exe to name it)
+        fprintf(stderr, "[reset] jump to %08X from host code at %p (exe base %p)\n", v, __builtin_return_address(0), (void*)GetModuleHandleA(nullptr));
+        fe_board_reset();
+    }
     hw_fatal("indirect call to %08X, which isn't a known function start", v);
 }
 

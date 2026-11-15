@@ -199,6 +199,14 @@ bool music_request(int song) {
     return true;
 }
 
+bool music_has_file(int song) {
+    if (!fe_arranged()) return false;
+    std::lock_guard<std::mutex> lk(g_mu);
+    Track& t = g_tracks[song];
+    if (t.path.empty() && !t.failed) t.path = find_file(song);
+    return !t.path.empty() && !t.failed;
+}
+
 void music_fade(void) { if (g_song >= 0) g_fading = true; }
 
 void music_mix(int16_t* stereo, int frames) {

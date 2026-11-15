@@ -23,6 +23,7 @@
 #include <thread>
 #include <vector>
 
+void fe_debug_menu_frame(void);   // frontend/fe_menu_host.cpp
 int g_training_mode = 0;
 
 namespace { std::map<std::string, uint64_t>& counted_funcs() { static std::map<std::string, uint64_t> m; return m; } }
@@ -799,6 +800,7 @@ void hw_events(uint8_t* rdram, recomp_context* ctx) {
         input_sample_frame();        // controls for the next frame
         jukebox_frame();             // jukebox mode: its requests to the sound board (nothing otherwise)
         if (g_game.training_frame) g_game.training_frame(g_training_mode);
+        fe_debug_menu_frame();       // the debug menu's cart flag back once the game leaves the menu
         { PerfTimer t(g_perf_sound); sound_frame(); }   // this frame's audio to the speakers / WAV
         raise_irq(1u << 0);
         if (g_frame <= 5 || g_frame % 60 == 0) fprintf(stderr, "[frame] %u  (%llu calls)\n", g_frame, (unsigned long long)g_ticks);

@@ -51,6 +51,11 @@ int fe_debug_menu_available(void) { return g_game.debug_menu_ram != 0 && !jukebo
 // Its own "C = RETURN GAME" doesn't respond to any button (nor in MAME), and writing 00 back resumes the game
 // but leaves the menu's text on screen. So closing puts back the tilemap words the menu wrote: a copy of the
 // tilemap memory is taken on opening, and while the menu is up the game draws nothing else.
+// The cart's word at 0x180 is 1 on the release board (0 on the developers'): with 1, the menu's SPECIAL LEVER
+// LIST reboots the board (func_8011FE88), and the game's own button combination for the menu is off. While
+// the menu is open the word reads 0, so its entries work as the developers' did; closing puts the 1 back.
+constexpr uint32_t DBG_RELEASE_FLAG = 0x04000180u;
+static uint32_t g_dbg_flag_saved = 0;
 static std::vector<uint32_t> g_dbg_tiles;
 static bool g_dbg_open = false;
 constexpr uint32_t DBG_TILEMAP = 0x20100000u, DBG_TILEMAP_WORDS = 0x80000u / 4;
@@ -58,9 +63,18 @@ int fe_debug_menu_is_open(void) { return g_dbg_open; }
 void fe_debug_menu_open(void) {
     if (!fe_debug_menu_available() || netplay_active() || g_dbg_open) return;
     if (const uint32_t* t = hw_phys_words(DBG_TILEMAP)) g_dbg_tiles.assign(t, t + DBG_TILEMAP_WORDS);
+    if (uint32_t* w = hw_phys_words(DBG_RELEASE_FLAG)) { g_dbg_flag_saved = *w; *w = 0; }
     hw_write8(g_game.debug_menu_ram, 0x02);
     g_dbg_open = true;
     fprintf(stderr, "[options] debug menu opened (%08X = 02)\n", g_game.debug_menu_ram);
+}
+// Every frame: if the game left the menu itself (SPECIAL LEVER LIST restarts the game, which clears the
+// word), only the release flag goes back; the game has redrawn its screens.
+void fe_debug_menu_frame(void) {
+    if (!g_dbg_open || hw_read32(g_game.debug_menu_ram & ~3u) != 0) return;
+    if (uint32_t* w = hw_phys_words(DBG_RELEASE_FLAG)) *w = g_dbg_flag_saved;
+    g_dbg_open = false;
+    fprintf(stderr, "[options] the game left the debug menu\n");
 }
 void fe_debug_menu_close(void) {
     if (!g_dbg_open) return;
@@ -70,6 +84,7 @@ void fe_debug_menu_close(void) {
             for (uint32_t i = 0; i < DBG_TILEMAP_WORDS; i++)
                 if (t[i] != g_dbg_tiles[i]) { t[i] = g_dbg_tiles[i]; restored++; }
     hw_write32(g_game.debug_menu_ram & ~3u, 0);
+    if (uint32_t* w = hw_phys_words(DBG_RELEASE_FLAG)) *w = g_dbg_flag_saved;
     g_dbg_open = false;
     fprintf(stderr, "[options] debug menu closed (%d tilemap words put back)\n", restored);
 }
@@ -101,6 +116,7 @@ void fe_jukebox_play(int code) { jukebox_play((uint16_t)code); }
 void fe_jukebox_stop(void) { jukebox_stop(); }
 [[noreturn]] void fe_board_reset(void) {
     fe_log("[reset] the game rebooted the board");
+    hw_dump_recent_functions();   // what led there (in the log)
     if (!fe_window_active()) {   // tests: keep the save memory, stop here
         fe_nvram_save();
         fflush(stderr);

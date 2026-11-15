@@ -342,7 +342,15 @@ extern "C" void sound_main_write(uint32_t pa, uint32_t v, uint32_t mask) {
             if (std::find(drop.begin(), drop.end(), main_latch[0] >> 8) != drop.end()) return;
             // Arranged soundtrack (music.h): 01 NN asks for song NN. When a file plays it instead, the board
             // gets 00 81 (fade its music out) and keeps its voices and effects; 00 8x fades the file too.
-            const uint16_t req = main_latch[0];
+            uint16_t req = main_latch[0];
+            if ((req >> 8) == 0x01 && g_game.remap_song && !netplay_active()) {   // game.h remap_song
+                const int s = g_game.remap_song(req & 0xFF);
+                if (s >= 0 && s < 0x100 && s != (req & 0xFF)) {
+                    fprintf(stderr, "[sound] song %02X -> %02X\n", req & 0xFF, s);
+                    req = (uint16_t)(0x0100 | s);
+                    main_latch[0] = req;
+                }
+            }
             if ((req >> 8) == 0x01) { if (music_request(req & 0xFF)) main_latch[0] = 0x0081; }
             else if ((req >> 8) == 0x00 && (req & 0x80)) music_fade();
             if (g_running) g_cpu.set_input_line(v53::V53A::LINE_IRQ5, true);

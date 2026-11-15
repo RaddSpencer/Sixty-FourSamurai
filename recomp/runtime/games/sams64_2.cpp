@@ -3,6 +3,8 @@
 // interrupt dispatch, TLB and cache functions, word for word, at other addresses (sams_common.h; NOTES.md,
 // "Warriors Rage").
 #include "sams_common.h"
+#include "../frontend/settings.h"
+#include "../music.h"
 
 extern "C" {
 
@@ -47,7 +49,10 @@ static void wr_setting_written(uint32_t nv, uint8_t value) {
 //   [gp-0x5638] (0x802F29A0) is the clock in game ticks, 30 a second (1800 shows 60). 0x8026D588 only
 //   displays it.
 // Only while a stage scene is on (the stage flag), and only through pointers that point into main RAM.
+static void wr_themes_frame(void);
+// (Also the per-frame hook for the character themes below.)
 static void wr_training_frame(int mode) {
+    wr_themes_frame();
     if (!mode) return;
     if (!hw_read8(0x802FB9BFu)) return;
     const uint32_t gp = 0x802F7FD8u;
@@ -59,6 +64,57 @@ static void wr_training_frame(int mode) {
     }
     const int32_t clock = (int32_t)hw_read32(gp - 0x5638u);
     if (clock > 0 && clock < 1800) hw_write32(gp - 0x5638u, 1800u);
+}
+
+// "Character themes in 1-player" (game.h remap_song, settings char_themes). In versus mode the game plays the
+// theme of player 2's character; in one-player mode a few generic tracks instead (11, 12, 14, 17, 1A seen).
+// With the option on, those become player 2's theme (the opponent's, when the player is on the left). Found by
+// logging the song requests of versus fights for each character on player 2 (NOTES.md, "Warriors Rage:
+// character themes"). Eight characters have one; the others' versus fights request no song at all, so for
+// them the player can supply a file: song 80 + the character's id in the music folder (83.mp3 for character
+// 03, ...). Without one, the arcade's track plays.
+// Ids 1x are the Rasetsu ("Bust") version of character 0x (user: 18 is Yagyu Hanma's Bust version, 08 his
+// other one); both versions share the character's theme.
+static int wr_character(int id) {
+    if (id >= 0x10 && id < 0x20) return id - 0x10;
+    return id;
+}
+// What to play for the generic track `song` against character c: its theme, the player's file, or the track.
+static int wr_theme_for(int c, int song) {
+    switch (c) {
+    case 0x00: return 0x00;
+    case 0x01: return 0x02;
+    case 0x02: return 0x01;
+    case 0x04: return 0x04;
+    case 0x09: return 0x05;
+    case 0x0A: return 0x03;
+    case 0x20: return 0x06;
+    case 0x21: return 0x07;
+    default: return music_has_file(0x80 + c) ? 0x80 + c : song;   // the player's file, if there is one
+    }
+}
+// The first stage's track is asked for before the opponent's id is written (it still holds the attract
+// mode's), so while a generic track is in play wr_themes_frame switches to the right theme when the id changes.
+static int s_generic = -1, s_playing = -1;
+static uint32_t s_generic_at = 0;            // frame of that request: corrections only in the next 10 seconds
+                                             // (later, the id changes for the next stage before its request)
+static int wr_remap_song(int song) {
+    const bool generic = song == 0x11 || song == 0x12 || song == 0x14 || song == 0x17 || song == 0x1A;
+    if (!g_settings.char_themes || !generic) { s_generic = -1; return -1; }
+    s_generic = song;
+    s_generic_at = hw_frame_number();
+    s_playing = wr_theme_for(wr_character(hw_read8(0x802FC867u)), song);
+    return s_playing == song ? -1 : s_playing;
+}
+static void wr_themes_frame(void) {
+    if (s_generic < 0 || !g_settings.char_themes) return;
+    if (hw_frame_number() - s_generic_at > 600) { s_generic = -1; return; }
+    const int want = wr_theme_for(wr_character(hw_read8(0x802FC867u)), s_generic);
+    if (want == s_playing) return;
+    fprintf(stderr, "[sound] opponent changed: song %02X -> %02X\n", s_playing, want);
+    s_playing = want;
+    sound_request(0x0081);                      // fade what plays, then the theme (as the jukebox does)
+    sound_request((uint16_t)(0x0100 | want));
 }
 
 // Region layouts from MAME's ROM_START( sams64_2 ) (mame -listxml sams64_2).
@@ -93,6 +149,8 @@ const GameInfo g_game = {
     // Character ids, player 1 and 2 (32-bit words at 0x802FC860 / 64): Haohmaru 00, Asura 20, ... found by
     // picking each slot of the select wheel (NOTES.md, "Warriors Rage: training mode and move list").
     {0x802FC863, 0x802FC867},
+    wr_remap_song,
+    wr_character,
 };
 
 void game_irq_dispatch(uint8_t* rdram, recomp_context* ctx) { sams_irq_dispatch(rdram, ctx); }
