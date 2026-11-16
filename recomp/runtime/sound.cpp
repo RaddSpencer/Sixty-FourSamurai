@@ -22,6 +22,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <map>
 #include "savestate.h"
 #include "netplay.h"
 #include <chrono>
@@ -197,9 +198,41 @@ extern "C" void sound_init(const char* rom_dir, uint32_t ticks_per_frame, int pl
     cb.tout = [](int timer, int state) { if (timer == 2) g_cpu.set_input_line(v53::V53A::LINE_IRQ2, state != 0); };
 
     for (auto& b : m_bank) b = 0x1f;
+    // Diagnostics (env SAMS_V53_TRACE=file[:frame]): from that frame (default 770, just after a jukebox
+    // request) tally every data read the sound CPU makes: per instruction (the read's code address, as a
+    // sound-RAM offset) the count and the range of sound-RAM offsets read, and per 256-byte block of sound
+    // RAM how often it was read. Written at exit. For working out the sound driver's song format.
+    if (const char* e = getenv("SAMS_V53_TRACE")) {
+        static std::string path = e;
+        static uint32_t from = 770;
+        if (size_t c = path.rfind(':'); c != std::string::npos && c > 1) { from = (uint32_t)atoi(path.c_str() + c + 1); path.resize(c); }
+        struct St { uint64_t n = 0; uint32_t lo = 0xFFFFFFFF, hi = 0; };
+        static std::map<uint32_t, St> by_pc;
+        static std::vector<uint64_t> blocks(0x2000, 0);
+        static auto note = [](uint32_t a, int size) {
+            if (hw_frame_number() < from) return;
+            const uint32_t o = soundram_offset(a) & 0x1FFFFF;
+            const uint32_t pc = soundram_offset(g_cpu.pc()) & 0x1FFFFF;
+            if (o >= pc - 8 && o < pc + 16) return;            // an instruction fetch (prefetch queue)
+            St& st = by_pc[pc];
+            st.n++; st.lo = std::min(st.lo, o); st.hi = std::max(st.hi, o + size - 1);
+            blocks[o >> 8]++;
+        };
+        cb.mem_read8 = [](uint32_t a) { note(a, 1); return sr8(soundram_offset(a)); };
+        cb.mem_read16 = [](uint32_t a) { note(a, 2); uint32_t o = soundram_offset(a); return (uint16_t)(sr8(o) | sr8(o + 1) << 8); };
+        atexit([] {
+            FILE* f = fopen(path.c_str(), "w");
+            if (!f) return;
+            fprintf(f, "# reads by instruction: code offset, count, lowest and highest sound-RAM offset read\n");
+            for (auto& [pc, st] : by_pc) fprintf(f, "pc %06X n %llu lo %06X hi %06X\n", pc, (unsigned long long)st.n, st.lo, st.hi);
+            fprintf(f, "# reads by 256-byte block of sound RAM\n");
+            for (size_t i = 0; i < blocks.size(); i++) if (blocks[i]) fprintf(f, "blk %06X n %llu\n", (unsigned)(i << 8), (unsigned long long)blocks[i]);
+            fclose(f);
+        });
+    }
     // The same mapping as the mem_* callbacks above, done inside the core (env BURIKI_V53_CALLBACKS=1 goes
     // back to the callbacks, to compare the two).
-    if (!getenv("BURIKI_V53_CALLBACKS")) g_cpu.set_fast_memory(g_soundram, m_bank, 0x1FFFFF);
+    if (!getenv("BURIKI_V53_CALLBACKS") && !getenv("SAMS_V53_TRACE")) g_cpu.set_fast_memory(g_soundram, m_bank, 0x1FFFFF);
     g_cpu.reset();
     g_cpu.set_halt_line(true);
     g_cpu.set_reset_line(true);

@@ -634,6 +634,99 @@ void draw_sprites_buffer(int hud_shift = 0) {
     run_lines(g_visarea.min_y, g_visarea.max_y, draw_sprites_line);
 }
 
+// Diagnostics (env SAMS_GFXEXPORT=dir): resource export. Every distinct sprite picture drawn (a chain of
+// (chainx+1) x (chainy+1) characters, unzoomed and unflipped, in this frame's colours) is written once to
+// dir/spr_<tile>_<pal>_<size>_<hash>.bmp (32-bit, alpha = 0 where colour 0); a brighter copy replaces it
+// (pictures fade in). dir/sprites.txt lists frame, file, position, chain size, first tile, palette.
+// SAMS_GFXEXPORT_LAYER=1 also writes the whole sprite layer of each frame (no tilemaps or 3D) to
+// dir/layer_NNNNN.bmp when it differs from the last one written: text screens without the scenery.
+void save_bmp32(const std::string& path, const u32* px, int w, int h) {
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return;
+    const u32 img = (u32)(w * h * 4);
+    u8 hd[54] = {'B', 'M'};
+    auto put32 = [&](int at, u32 v) { memcpy(hd + at, &v, 4); };
+    put32(2, 54 + img); put32(10, 54); put32(14, 40); put32(18, (u32)w); put32(22, (u32)-h);
+    hd[26] = 1; hd[28] = 32; put32(34, img);
+    fwrite(hd, 1, 54, f);
+    fwrite(px, 1, img, f);
+    fclose(f);
+}
+
+void export_sprite_pictures() {
+    static const char* dir = getenv("SAMS_GFXEXPORT");
+    if (!dir || !*dir) return;
+    static const bool layer = getenv("SAMS_GFXEXPORT_LAYER") && atoi(getenv("SAMS_GFXEXPORT_LAYER"));
+    static FILE* list = fopen((std::string(dir) + "/sprites.txt").c_str(), "a");
+    static std::vector<std::pair<uint64_t, uint64_t>> seen;   // key, brightness
+    static uint64_t last_layer_hash = 0;
+    const u32 frame = hw_frame_number();
+    static unsigned tm_kinds = 0;   // tilemap character layouts seen: bit (size << 1 | 8bpp)
+    for (int tm = 0; tm < 4; tm++) {
+        const u16 r = get_tileregs(tm);
+        if (!((r >> 6) & 1)) continue;
+        const unsigned kind = 1u << (((r >> 9) & 1) << 1 | ((r >> 10) & 1));
+        if (!(tm_kinds & kind) && list)
+            fprintf(list, "%u tilemap %d uses %s characters, %d bpp\n", frame, tm, (r >> 9) & 1 ? "16x16" : "8x8", (r >> 10) & 1 ? 8 : 4);
+        tm_kinds |= kind;
+    }
+    std::vector<u32> px;
+    for (const SpriteJob& j : g_sprite_jobs) {
+        const int cols = j.chainx + 1, rows = j.chainy + 1, w = cols * 16, h = rows * 16;
+        px.assign((size_t)w * h, 0);
+        uint64_t key = 1469598103934665603ull, bright = 0;
+        u32 tile0 = 0; u16 pal0 = 0; u8 region0 = 0;
+        for (int ty = 0; ty < rows; ty++)
+            for (int tx = 0; tx < cols; tx++) {
+                u32 tileno; u16 pal; u8 region;
+                get_tile_details(j.chaini, (u16)j.currentsprite, (u8)tx, (u8)ty, (u8)j.chainx, (u8)j.chainy, false, false,
+                                 tileno, pal, region);
+                if (!tx && !ty) { tile0 = tileno; pal0 = pal; region0 = region; }
+                key = (key ^ (tileno | (uint64_t)pal << 20 | (uint64_t)region << 28)) * 1099511628211ull;
+                const Gfx& g = g_gfx[region];
+                const u32 code = tileno % g.elements, base = g.granularity * (pal % g.colors);
+                for (int y = 0; y < 16; y++)
+                    for (int x = 0; x < 16; x++) {
+                        const u8 c = gfx_pixel(g, code, x, y);
+                        if (!c) continue;
+                        const u32 rgbv = pal_main[(base + c) & 0xfff] & 0xFFFFFF;
+                        bright += (rgbv >> 16) + ((rgbv >> 8) & 255) + (rgbv & 255) + 1;
+                        px[(size_t)(ty * 16 + y) * w + tx * 16 + x] = 0xFF000000u | rgbv;
+                    }
+            }
+        if (!bright) continue;
+        auto it = std::find_if(seen.begin(), seen.end(), [&](const std::pair<uint64_t, uint64_t>& s) { return s.first == key; });
+        char name[96];
+        snprintf(name, sizeof name, "spr_%05X_%02X_%dx%d_%08X.bmp", tile0, pal0, cols, rows, (u32)(key ^ (key >> 32)));
+        if (it == seen.end()) {
+            if (seen.size() >= 50000) continue;
+            seen.push_back({key, bright});
+            if (list) fprintf(list, "%u %s x=%d y=%d chain=%dx%d tile=%05X pal=%02X region=%d zoom=%X/%X\n", frame, name,
+                              j.xpos, j.ystart, cols, rows, tile0, pal0, region0, (u32)j.dx >> 8, (u32)j.dy >> 8);
+        } else if (bright > it->second) it->second = bright;
+        else continue;
+        save_bmp32(std::string(dir) + "/" + name, px.data(), w, h);
+    }
+    if (list) fflush(list);
+    if (layer) {
+        std::vector<u32> img((size_t)VIDEO_W * VIDEO_H, 0);
+        uint64_t hsh = 1469598103934665603ull;
+        for (int y = 0; y < VIDEO_H; y++)
+            for (int x = 0; x < VIDEO_W; x++) {
+                const u16 p = m_sprite_bitmap[y * WIDE_W + WIDE_M + x];
+                if (!(p & 0x0fff)) continue;
+                img[(size_t)y * VIDEO_W + x] = 0xFF000000u | (pal_main[p & 0x0fff] & 0xFFFFFF);
+                hsh = (hsh ^ ((uint64_t)(y * VIDEO_W + x) << 32 | img[(size_t)y * VIDEO_W + x])) * 1099511628211ull;
+            }
+        if (hsh != last_layer_hash) {
+            last_layer_hash = hsh;
+            char name[64];
+            snprintf(name, sizeof name, "/layer_%05u.bmp", frame);
+            save_bmp32(std::string(dir) + name, img.data(), VIDEO_W, VIDEO_H);
+        }
+    }
+}
+
 void mixsprites_test(u16 priority, int y) {
     const u8 spriteblendtype = (m_tcram[0x4c / 4] >> 16) & 1;
     const u16* src = &m_sprite_bitmap[y * WIDE_W + WIDE_M];
@@ -806,6 +899,7 @@ void screen_update(bool split) {
     }
 
     draw_sprites_buffer();
+    export_sprite_pictures();
     if ((m_tcram[0x24 / 4] >> 17) & 1) return;
 
     if (wide) {
@@ -957,6 +1051,17 @@ void dump_palette() {
     if (FILE* out = fopen((dir + name).c_str(), "wb")) {
         for (int i = 0; i < 0x1000; i++) {
             const u32 w = m_paletteram[i];
+            const u8 be[4] = {(u8)(w >> 24), (u8)(w >> 16), (u8)(w >> 8), (u8)w};
+            fwrite(be, 1, 4, out);
+        }
+        fclose(out);
+    }
+    // Also the tilemap RAM (0x20100000, 512 KB) and video registers (0x20190000, 256 bytes), big-endian
+    // words, to read which characters a text screen is made of.
+    snprintf(name, sizeof name, "/vram_%05u.bin", f);
+    if (FILE* out = fopen((dir + name).c_str(), "wb")) {
+        for (int i = 0; i < 0x20000 + 0x40; i++) {
+            const u32 w = i < 0x20000 ? m_videoram[i] : m_videoregs[i - 0x20000];
             const u8 be[4] = {(u8)(w >> 24), (u8)(w >> 16), (u8)(w >> 8), (u8)w};
             fwrite(be, 1, 4, out);
         }

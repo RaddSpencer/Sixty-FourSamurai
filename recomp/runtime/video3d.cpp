@@ -469,6 +469,50 @@ void recoverStandardVerts(polygon& currentPoly, int m, const u16* chunkOffset_ve
 
 uint64_t g_bad_geometry = 0;
 
+// Diagnostics (env SAMS_OBJDUMP=dir:f1,f2,...): on those frames write every polygon the game sends
+// (culled or not) to dir/scene_NNNNN.obj, transformed by its block's object matrix (and the camera, when
+// the display list asks for it, as drawn), one OBJ group per polygon block named by its offset in the
+// polygon ROM. Materials name the texture page, palette offset and depth (tex_P_palO_8) or flat colour.
+// dir/scene_NNNNN.parts lists each block: ROM offset, packet flags, the object matrix (3x4) and camera.
+// Palette RAM goes to dir/scene_NNNNN.pal (as SAMS_PALDUMP). A step towards exporting models / stages.
+struct ObjDump { FILE* obj = nullptr; FILE* parts = nullptr; uint32_t frame = 0xFFFFFFFFu; int nv = 0; int block = 0; };
+ObjDump g_objdump;
+bool objdump_active() {
+    static std::string dir;
+    static std::vector<uint32_t> frames = [] {
+        std::vector<uint32_t> v;
+        if (const char* e = getenv("SAMS_OBJDUMP")) {
+            std::string s = e;
+            const size_t colon = s.rfind(':');
+            dir = s.substr(0, colon);
+            for (size_t p = colon + 1; p < s.size();) {
+                size_t c = s.find(',', p); if (c == std::string::npos) c = s.size();
+                v.push_back((uint32_t)atoi(s.substr(p, c - p).c_str())); p = c + 1;
+            }
+        }
+        return v;
+    }();
+    if (frames.empty()) return false;
+    const uint32_t f = hw_frame_number();
+    if (f == g_objdump.frame) return g_objdump.obj != nullptr;
+    if (g_objdump.obj) { fclose(g_objdump.obj); fclose(g_objdump.parts); g_objdump.obj = g_objdump.parts = nullptr; }
+    g_objdump.frame = f;
+    if (std::find(frames.begin(), frames.end(), f) == frames.end()) return false;
+    char name[64];
+    snprintf(name, sizeof name, "/scene_%05u", f);
+    g_objdump.obj = fopen((dir + name + ".obj").c_str(), "w");
+    g_objdump.parts = fopen((dir + name + ".parts").c_str(), "w");
+    if (!g_objdump.obj || !g_objdump.parts) { if (g_objdump.obj) fclose(g_objdump.obj); if (g_objdump.parts) fclose(g_objdump.parts); g_objdump.obj = g_objdump.parts = nullptr; return false; }
+    if (FILE* pf = fopen((dir + name + ".pal").c_str(), "wb")) {
+        const uint32_t* pal = hw_phys_words(0x20200000);
+        for (int i = 0; i < 0x1000; i++) { const uint8_t be[4] = {(uint8_t)(pal[i] >> 24), (uint8_t)(pal[i] >> 16), (uint8_t)(pal[i] >> 8), (uint8_t)pal[i]}; fwrite(be, 1, 4, pf); }
+        fclose(pf);
+    }
+    g_objdump.nv = 0; g_objdump.block = 0;
+    fprintf(g_objdump.obj, "# frame %u: polygon blocks as the game sent them\n", f);
+    return true;
+}
+
 void recoverPolygonBlock(const u16* packet, int& numPolys) {
     float objectMatrix[16];
     setIdentity(objectMatrix);
@@ -488,6 +532,17 @@ void recoverPolygonBlock(const u16* packet, int& numPolys) {
     size[0] = threeDPointer[6]; size[1] = threeDPointer[7];
     size[2] = threeDPointer[9]; size[3] = threeDPointer[10];
     for (auto& a : address) a |= (megaOffset << 16);
+
+    const bool dump = objdump_active();
+    if (dump) {
+        fprintf(g_objdump.parts, "block %d rom %06X flags %04X dl %08X obj", g_objdump.block, threeDOffset, packet[1], m_dl_upload);
+        for (int i = 0; i < 16; i++) fprintf(g_objdump.parts, " %g", objectMatrix[i]);
+        fprintf(g_objdump.parts, " pal3d %04X scale %04X %04X %04X cam", m_paletteState3d, m_modelscalex, m_modelscaley, m_modelscalez);
+        for (int i = 0; i < 16; i++) fprintf(g_objdump.parts, " %g", m_cameraMatrix[i]);
+        fprintf(g_objdump.parts, "\n");
+        fprintf(g_objdump.obj, "g block%04d_rom%06X\n", g_objdump.block++, threeDOffset);
+    }
+    std::string dump_mtl;
 
     polygon lastPoly;
     for (int k = 0; k < 4; k++) {
@@ -565,6 +620,27 @@ void recoverPolygonBlock(const u16* packet, int& numPolys) {
             currentPoly.visible = true;
             currentPoly.hdn = 0;
             lastPoly = currentPoly;
+
+            if (dump) {
+                float mv[16];
+                setIdentity(mv);
+                if ((m_dl_upload >> 10) & 1) matmul4(mv, mv, m_cameraMatrix);
+                matmul4(mv, mv, objectMatrix);
+                char mtl[64];
+                if (currentPoly.flatShade) snprintf(mtl, sizeof mtl, "flat_%03X", (currentPoly.palOffset + currentPoly.colorIndex) & 0x7ff);
+                else snprintf(mtl, sizeof mtl, "tex_%X_pal%03X_%d_sub%04X", currentPoly.texIndex, currentPoly.palOffset & 0x7ff,
+                              currentPoly.tex4bpp ? 4 : 8, currentPoly.texPageSmall);
+                if (dump_mtl != mtl) { fprintf(g_objdump.obj, "usemtl %s\n", mtl); dump_mtl = mtl; }
+                for (int m = 0; m < 3; m++) {
+                    float e[4];
+                    vecmatmul4(e, mv, currentPoly.vert[m].worldCoords);
+                    fprintf(g_objdump.obj, "v %g %g %g\nvt %g %g\n", e[0], e[1], e[2],
+                            currentPoly.vert[m].texCoords[1], 1.0f - currentPoly.vert[m].texCoords[0]);
+                }
+                const int b = g_objdump.nv;
+                fprintf(g_objdump.obj, "f %d/%d %d/%d %d/%d\n", b + 1, b + 1, b + 2, b + 2, b + 3, b + 3);
+                g_objdump.nv += 3;
+            }
 
             setIdentity(m_modelViewMatrix);
             if ((m_dl_upload >> 10) & 1) matmul4(m_modelViewMatrix, m_modelViewMatrix, m_cameraMatrix);

@@ -85,6 +85,18 @@ struct EnvStats {
 };
 EnvStats g_envstats;
 
+// Diagnostics (env SAMS_L7_LOG=file): a text log of everything the sound driver tells the chip, timed in
+// output samples (44,100 a second), for measuring the sound driver's envelopes (tools/hng64_measure_envelopes.py):
+//   <t> W <reg> <voice> <48-bit register, hex>   after each register write
+//   <t> K <voice>                                key on
+//   <t> O <voice>                                key off (volume register cleared)
+// SAMS_L7_LOG_FROM=t starts it at that sample (e.g. once a jukebox song has been requested).
+FILE* l7_log() {
+    static FILE* f = [] { const char* p = getenv("SAMS_L7_LOG"); return p && *p ? fopen(p, "w") : (FILE*)nullptr; }();
+    return f;
+}
+uint64_t l7_log_from() { static const uint64_t v = getenv("SAMS_L7_LOG_FROM") ? strtoull(getenv("SAMS_L7_LOG_FROM"), nullptr, 10) : 0; return v; }
+
 } // namespace
 
 void L7A1045::init(std::vector<uint8_t> sample_rom) {
@@ -211,6 +223,7 @@ void L7A1045::generate(int32_t* out, int count) {
         vptr->pos = pos;
         vptr->frac = frac;
     }
+    m_clock += (uint64_t)count;
     if (ex.lpf > 0) {   // experiment: RBJ low-pass, Q 0.707, at the chip's 44.1 kHz
         static double b0, b1, b2, a1, a2, z[2][2];
         static bool init = false;
@@ -296,6 +309,9 @@ void L7A1045::voiceregs_w(int offset, uint16_t data) {
         }
     }
 
+    if (FILE* lf = l7_log(); lf && m_clock >= l7_log_from())
+        fprintf(lf, "%llu W %X %d %012llX\n", (unsigned long long)m_clock, m_cur_register, m_cur_channel, (unsigned long long)(r & 0xffffffffffffULL));
+
     switch (m_cur_register) {
     case L6028_Start:
         vptr->start = (uint32_t)((r >> 12) & 0x00ffffff);
@@ -315,7 +331,11 @@ void L7A1045::voiceregs_w(int offset, uint16_t data) {
     case L6028_Volume_Env:
         vptr->env_volume = (uint16_t)((r & 0xffff0000) >> 16);
         vptr->env_pos = 0;
-        if (offset == 0 && data == 0) m_key &= ~(1u << m_cur_channel);
+        if (offset == 0 && data == 0) {
+            if (FILE* lf = l7_log(); lf && m_clock >= l7_log_from() && (m_key & (1u << m_cur_channel)))
+                fprintf(lf, "%llu O %d\n", (unsigned long long)m_clock, m_cur_channel);
+            m_key &= ~(1u << m_cur_channel);
+        }
         break;
     case L6028_Volume_Env_Target:
         vptr->env_target = (uint16_t)((r & 0xffff0000) >> 16);
@@ -362,6 +382,8 @@ void L7A1045::control_w(uint16_t data) {
         vptr->l = vptr->b = 0; vptr->env_pos = 0;
         m_key |= 1u << m_cur_channel;
         recalc_loop_start(vptr);
+        if (FILE* lf = l7_log(); lf && m_clock >= l7_log_from())
+            fprintf(lf, "%llu K %d\n", (unsigned long long)m_clock, m_cur_channel);
     }
     // DMA start/stop: the owner (sound.cpp) checks dma_running() and raises DRQ every 8 samples.
 }

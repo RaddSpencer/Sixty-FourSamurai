@@ -512,19 +512,6 @@ two on the game-over screen, so `GameInfo::stage_flag_settle` (10 frames) makes 
 wide (SS64: 0, unchanged). 0x802F255B was the other candidate but is 0 for 320 frames at each round end.
 Checked in a 16:9 window (Enhanced graphics): the stage carries on past the 4:3 edges, the HUD stays.
 
-### Text in the program ROM
-A Shift-JIS scan of the program finds no sentences, only the font's character lists (kanji in JIS order,
-e.g. at +936953): the game's text is stored as indexes into those lists. Capturing the story, endings and
-win quotes means finding the text routine and decoding that format (or reading the text as it is drawn).
-The scan is in `work/wr_text_sjis.txt` (not committed).
-
-Found by comparing RAM over labelled screens and watching candidates through a lost game: 1 from the
-pre-fight chapter card through the fight and the round ends (0 for 2 frames between rounds), and in the
-attract mode's tutorial; 0 on the title, select, continue and attract screens. It flips to 1 for a frame or
-two on the game-over screen, so `GameInfo::stage_flag_settle` (10 frames) makes the picture wait before going
-wide (SS64: 0, unchanged). 0x802F255B was the other candidate but is 0 for 320 frames at each round end.
-Checked in a 16:9 window (Enhanced graphics): the stage carries on past the 4:3 edges, the HUD stays.
-
 ### Operator settings: in the pause menu
 GAME OPTION and SYSTEM OPTION > COIN/CREDIT SETTING, cycled in the Test menu with the RAM compared after each
 press. The game works from a copy in RAM at 0x802423A0 (one 32-bit word per setting, value in the low byte)
@@ -637,11 +624,160 @@ Results on songs 00, 01, 0A, 0E, 1A (02 didn't line up):
   the emulation, which is what a missing echo/reverb would do. Next: fit a delay (time, feedback, level,
   tone) to the hardware recordings.
 
+## Resource export, Warriors Rage (2026-11-15): 2D done, 3D route tested
+
+Goal (user): capture the in-game text (story, endings, win quotes), later models, animations, stages. All
+output is ROM-derived and stays in `work/` (git-ignored).
+
+### 2D graphics from the ROMs: `tools/dump_gfx_hng64.py`
+Decodes as video.cpp does (ROM_LOAD16_BYTE / ROM_LOAD32_BYTE interleave, hng64_reorder, MAME's layouts),
+standard library only, reads the MAME zip. Indexed PNG sheets (grey ramp, index 0 transparent; `--pal` takes
+a SAMS_PALDUMP file and `--bank`). In `work/wr_gfx/rom/`: sprite8 (94 sheets of 16 x 128 characters), scroll16x8
+(126), scroll16x4 (251), scroll8x4 (251, 64 x 128) and the 16 texture pages (1024x1024). The game uses those
+three tilemap layouts (logged by the capture below) and 8 bpp sprites. A picture is (cols x rows) consecutive
+characters, so 16-wide pictures read correctly in the sheets and narrower ones come out sheared: for whole
+pictures in their colours use the runtime capture.
+
+### Runtime capture (video.cpp / video3d.cpp diagnostics, off by default)
+| Variable | What it does |
+| --- | --- |
+| `SAMS_GFXEXPORT=dir` | Every distinct sprite picture drawn (a chain, unzoomed, unflipped, this frame's colours) once to `dir/spr_<tile>_<pal>_<WxH>_<hash>.bmp`, a brighter copy replacing it (fades); `dir/sprites.txt` logs frame, position, chain, tile, palette, and each tilemap layout the first time it is used |
+| `SAMS_GFXEXPORT_LAYER=1` | Also the whole sprite layer (no tilemaps, no 3D) to `dir/layer_NNNNN.bmp` whenever it changes |
+| `SAMS_PALDUMP=dir:f,...` | Now also writes `vram_NNNNN.bin`: tilemap RAM (512 KB) + video registers, big-endian |
+| `SAMS_OBJDUMP=dir:f,...` | Every polygon the game sends on those frames to `scene_NNNNN.obj` (eye space, as drawn), `.parts` (per block: polygon-ROM offset, flags, object matrix, 3D palette state, model scale, camera) and `.pal`. The game draws 3D on **odd** frames only |
+
+`tools/gfx_capture_png.py DIR [--sheet out.png]` turns a capture folder's BMPs into RGBA PNGs and makes a
+contact sheet of the larger pictures. (Layer capture is slow and large: 13 GB of BMP per 45,000 frames before
+conversion, ~200 MB as PNG.)
+
+Runs (`work/wr_capture/`, 1P script as before with p1b1 every 100 frames, player 1's health held and **player 2's
+held at 0x100** (`8021174C=00000100`) so every round ends at the first hit; Asura reaches the ending by frame
+~31,000):
+- `ja/`, `ja_frames/` (Japanese BIOS), `us/`, `us_frames/` (`--bios bios_us.bin`): 45,000 frames, a frame every 30.
+- `vs/`, `vs_frames/`: versus, player 2 joining every 2,500 frames (`script_vs.txt`); Asura vs Asura each time.
+- Sprite sheets: `work/wr_gfx/sprites_ja.png`, `sprites_en.png` (1,650 pictures each: portraits, banners such as
+  尋常に勝負 / FAIR AND SQUARE, chapter titles, HUD).
+
+### The text
+- **Chapter cards**: sprite pictures (palette 0F), six in a 1P game, at frames 2070, 4200, 7800, 12600, 15000,
+  21600: 忍びよる影 / APPROACHING EVIL, 異変 / DAWN OF DISASTER, 紫炎 / SCORCHED EARTH, 死せる森 / WOODS OF
+  DEATH, 剣鬼出現 / ENTER THE SWORD DEMON, 反面の御子 / THE DIABOLIC BAMBINO. Saved as
+  `work/wr_gfx/text/chapterN_{ja,en}_fNNNNN.png`.
+- **Endings**: not images. Font text on **tilemap 1** (16x16, 4 bpp), drawn line by line over the pictures
+  (frames ~30,600-34,200; `work/wr_gfx/text/ending_ja/`, `ending_en/`, one PNG every 30 frames).
+  - English: plain ASCII in the program image, **13 endings at +0BF848, 0x519 bytes apart**, fixed-width
+    padded lines (block 0 Haohmaru, block 11 Asura; the others not matched to characters yet). Extracted to
+    `work/wr_gfx/text/wr_endings_en.txt`. The rest of the ASCII (staff roll from +2C30, test and debug menus,
+    task names) is in `work/wr_text_en.txt`.
+  - Japanese: the tile codes are 0x140000 + glyph * 4, i.e. 16x16 4bpp characters from **0x50000** in the
+    tilemap ROM: a font of ~620 glyphs **in order of first use** (迎矢神宿…; `scroll16x4_050000.png`). Not
+    found in the program as Shift-JIS, EUC, JIS, ku-ten or as the glyph numbers (searched as 16-bit values
+    and as difference patterns, ROM and RAM), so it is stored some other way (maybe packed). Turning it into
+    text needs the glyph list transcribed (~620 glyphs) and the storage found; until then the screenshots
+    are the Japanese record.
+- **Win quotes**: none seen after any 1P or versus win (the winner's name, then the next stage). The program
+  has task names "DISP WIN WORD" / "win word" (+0CAD68), so there is code for them; how it is reached isn't
+  known (an operator setting, a debug DIP, or another mode). Not checked.
+- Each character has an ending; only Asura's was played. Other characters: pick them at the select wheel
+  (order from Asura going right: 20 21 03 06 05 0A 00 13 02 01 04 07 08 09) and run the same script.
+
+### Models, animations, stages: assessment
+How the hardware draws (video3d.cpp, after MAME): a polygon-block packet names a **mesh** by its offset in the
+polygon ROM plus a 3x4 **object matrix**; the mesh header gives four chunk lists of triangles / strip steps with
+16-bit fixed-point positions, UVs (0-1 over a 1024 page), normals, texture page, palette offset, 4/8 bpp.
+- **Models: feasible from the ROM.** `tools/dump_mesh_hng64.py --rom OFFSETS` or `--parts scene.parts` decodes
+  meshes straight from the polygon ROM to OBJ + MTL, with each used texture page written in the palette of the
+  frame (`--pal`). Checked: a fight frame's 153 blocks decode to 4,616 triangles (runtime 4,634); posed with the
+  logged matrices and rendered in software, the floor and both fighters match the game's picture, with
+  palette base 0 (the 3D layer's palbase, tcram 0x4C bit 16, was 0). Gaps: which ROM offsets make up which
+  character (the parts logs give them per frame: a fighter is ~70 rigid parts), polygons skipped as MAME skips
+  them (0xFF00 chunks), and the sub-page texture mode (texPageSmall bit 15; not used in the frame checked).
+  Sample: `work/wr_models/fight_02901_02959/` (meshes, materials, a posed OBJ per frame).
+- **Animation: feasible by capture.** The fighters are rigid parts; across 30 consecutive frames the first
+  ~142 blocks keep their order and only the matrices change (effects come and go after them). So an
+  animation is one matrix per part per frame: capture `.parts` for each odd frame of a move and write glTF
+  with one node per part and per-frame node transforms. The GUSO TOOL > MOTION viewer (debug menu) plays any
+  animation of any character (CHARA / MAIN), which makes a clean capture source. Reading the motion data from
+  the ROM directly is not worked out.
+- **Stages: mixed.** The floor is 3D (in the parts lists, same route as models); the backdrops are tilemap layers
+  (scroll ROM, 16x16 8 bpp), which come out as 2D pictures: tilemap RAM + palette per stage (`vram_*.bin`)
+  and a small tool to draw each layer whole.
+- Suggested next step: a glTF writer on top of dump_mesh_hng64.py (meshes from the ROM, parts and matrices
+  from SAMS_OBJDUMP), fed by MOTION-viewer captures; then a tilemap-layer renderer for the backdrops.
+
+## Music: the sound driver's song format (2026-11-15): decoded to MIDI
+
+User request: the music as .MID / .SF2. First tried rebuilding it from a log of the sound chip (below); then,
+on request, reverse-engineered the driver instead. Result: `tools/hng64_music_to_midi.py` turns every song
+into a Standard MIDI File, `work/wr_music/midi/` (named from `recomp/tracks_sams64_2.ini`).
+
+Where things are:
+- The sound board's 2 MB RAM is a copy of the program image's last 2 MB (+1E00000; pages 00-02, 0C and the
+  driver page compared equal). The V53 starts at 1FFFF0 = `jmp FF6E:0000`; the driver lives in page 1F
+  (bank 0 = page 1F, CS 0A82). Config bytes at 1FFFF9: banks 1-9 = pages 3-11 (instrument / patch data),
+  bank A = page 0C (the song directory), banks B-D = three pages chosen per song (pages 0-2: the songs).
+- Commands from the game: IRQ handler C1E1 reads port 104 into a queue (2A17); the main loop (B747) takes them
+  and C09D dispatches on the top nibble through a table at C0BA; `01NN` (play song) is handler BA3F.
+- Disassembly: `third_party\mame0289\unidasm.exe page.bin -arch x86_16 -basepc 0xNNNN -skip 0xNNNN`.
+  Tools for the hunt: `BURIKI_RAMDUMP` now also writes `snd_NNNNN.bin` (sound RAM); `SAMS_V53_TRACE=file[:frame]`
+  tallies the sound CPU's data reads per instruction and per 256-byte block (sound.cpp, off by default).
+
+The format (details in the tool's docstring):
+- Directory (page 0C): word 0 = offset of 5-byte song entries (page, 16-bit header offset), a bitmap of the songs
+  present at +6. 26 songs: 00-0F, 11-16, 18-1B (03 and 18 were not in the jukebox scan).
+- Song header: track count, PPQN / 3 (0xA0: 480), 3-byte big-endian offsets from the header per track.
+- Track: delta, event, delta, event... (MIDI variable-length numbers). Events are MIDI with byte shorthands:
+  C0-DF expand through a table (driver A97F: C0 = note on 9n, C2 = program, C5 = bank select, C8 = volume,
+  C9 = pan, CF = reverb, D3-DB = driver metas...; DF nn: RPN / NRPN / GS-like SysEx with patched parameters,
+  table A9EE); E0-FF = the same opcodes, but the next delta repeats the previous one; bytes below C0 =
+  running status (opcode included). Notes carry their **duration** (variable length) before the key; key bit 7
+  = same velocity as the last note. Metas FF nn: 00 end, 01 tempo in BPM (1 byte), 02 channel, 03 / 04 loop
+  (count), 05 / 06 call / return, 07 jump, 08 start another song, 0A-0F effect settings.
+- Each song loops by every track jumping back at the same tick with the same period; the tool writes up to that
+  tick with `loopStart` / `loopEnd` markers. Passages are shared between tracks (a track may jump into another
+  track's data). One track ends with a jump to offset 0 (the header) after the loop point: never reached.
+- Checked: song 00's note-on times against the emulated chip's key-ons: median 9 ms, 90% within 32 ms (the
+  driver's timer granularity), tempo scale 0.999.
+- What the songs use: 16 channels, 85 bank / program pairs (almost all bank 14, the driver's own; plus GS-style
+  drums on channel 10), CC 0 / 1 / 7 / 10 / 91, pitch-bend range via RPN. No standard GM instrument map, so the
+  MIDI needs the game's instruments: the SoundFont below.
+
+### The instruments: SoundFont
+`tools/hng64_instruments.py` reads the driver's instrument tables, `tools/hng64_music_to_sf2.py` writes
+`work/wr_music/sams64_2.sf2` (all 201 patches; 33 MB of 16-bit samples).
+- Program change (D447 -> DCF4 -> compiled C at F4DA / F530): table at bank-space 10010 (sound RAM 030010), a word
+  per bank * 256 + program * 2 (FFFF = none), + 1000 = the patch's segment (bank-space L = sound RAM 030000 + L -
+  10000). 15 banks; patches in banks 1-9 (GM-style, one sample per key) and 14 (the songs': 85 programs).
+- Patch: 0x50-byte header (not decoded), then 0x80-byte key zones in a linked list (+00 next, +02 / +03 key range,
+  +1F transpose in semitones, +1E fine tune (about 1/272 semitone, measured once), +26 / +32 / +3E / +4A up to four
+  layers = wave records). Found from song 06: 94 % of its notes played the expected key; the rest were zones
+  with a transpose (+2.13 semitones for bank 14 program 45, -12 for program 50).
+- Wave record (0x80 bytes): +01 root key, +00 bit 0 (clear: an octave lower), +06 fine tune (1/256 semitone),
+  +08 sample base in the sound ROM, +10 first sample, +18 + 12 * (+03): end, loop length. Pitch from the note-on
+  code (86F7-8712): step = 4096 * 2 ^ ((key - root + fine / 256 [- 12]) / 12). Checked against every key-on of a
+  chip log of song 00: all 388 samples found in the table, 85 % of the implied keys within 0.02 semitone of a whole
+  key (the rest: pitch bends).
+- Envelopes are not decoded from the tables (zone parameters 0-99 through lookup tables at 8D40-8E40); they are
+  measured instead: `tools/hng64_measure_envelopes.py` replays a chip log (`SAMS_L7_LOG=file`, l7a1045.cpp: every
+  chip register write and key on / off), pairs each key-on with its note in the decoded MIDI (same key, allowing
+  for the zone's transpose, within 50 ms), and records attack, decay, sustain level and release (from the MIDI
+  note-off); medians per sample go into the SF2 (`work/wr_music/envelopes.json`). Jukebox runs start every song
+  at the same moment: the MIDI's time 0 is **12.825 s** into the log (`LOG=MIDI@12.825`; voting for the offset
+  fails on songs with repeated notes, e.g. 06's drone). At that offset all 1,657 chip key-ons of song 06's first
+  minute fall within 25 ms of a MIDI note-on (time scale 1.000). All 26 songs measured, one game instance at a
+  time (`work/wr_music/jobs.txt`: song, frames, MIDI): 17,013 paired notes, 138 of bank 14's 243 samples;
+  the others take their patch's median. Not modelled: filter envelopes, per-zone volume / pan, the velocity curve.
+- Check: rendering the MIDI through the SF2 (a small Python player, not kept) against the emulator's WAV of the
+  same song, correlation of log loudness: song 00 0.76 (50 ms windows) / 0.84 (250 ms), song 06 0.72 / 0.64.
+  Without the envelopes song 00 was 0.48 / 0.68.
+- Bank 14 is also offered as bank 128 (players route channel 10 there).
+- **Running four game instances at once plus a Python renderer exhausted the user's RAM**: one at a time.
+
 ## Next
 
 1. Find SS64's per-model cull test and widen only it in widescreen (see above).
 2. Arranged soundtrack: try real files in a window; a list of every song number.
-3. Real SS64 artwork for the menu picture; dumping 2D images and dialogue text (user request).
+3. Real SS64 artwork for the menu picture. Resource export: Warriors Rage 2D and text done (see "Resource export"); Japanese ending text decoding, other characters' endings, glTF models/animations; SS64 not tried with the tools yet.
 4. Warriors Rage: culling; character names and moves for the move list (see "Not done yet for Warriors Rage").
 5. Music: output filter (7 kHz) as a setting; fit the delay effect to the hardware recordings (see "Music dynamics").
 

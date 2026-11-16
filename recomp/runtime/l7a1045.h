@@ -47,6 +47,7 @@ private:
 
     Voice m_voice[NUM_VOICES];
     uint32_t m_key = 0;
+    uint64_t m_clock = 0;           // output samples generated so far (for the voice log)
     uint16_t m_control = 0;
     uint8_t m_cur_channel = 0, m_cur_register = 0;
     uint64_t m_regs[REGS_PER_VOICE][NUM_VOICES] = {};

@@ -685,6 +685,16 @@ static void hw_debug_frame() {
             for (uint32_t i = 0; i < 0x4000; i++) fputc((int)((nv[i / 4] >> (8 * (3 - (i & 3)))) & 0xFF), f);
             fclose(f);
         }
+        // and the sound board's 2 MB RAM (0x60200000) as snd_NNNNN.bin, in the sound CPU's byte order
+        // (file offset B = V53 physical byte B; sound.cpp)
+        snprintf(name, sizeof name, "/snd_%05u.bin", g_frame);
+        if (FILE* f = fopen((dump_dir + name).c_str(), "wb")) {
+            const uint32_t* s = hw_phys_words(0x60200000);
+            std::vector<uint8_t> b(0x200000);
+            for (uint32_t i = 0; i < 0x200000; i++) b[i] = (uint8_t)(s[i / 4] >> (8 * (3 - (i & 3))));
+            fwrite(b.data(), 1, b.size(), f);
+            fclose(f);
+        }
     }
 }
 
