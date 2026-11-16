@@ -35,7 +35,14 @@ static const GameSetting k_settings[] = {
 // 2's controls. Applied every frame while picked; cleared when the pick goes back to "As chosen" and at exit,
 // so they don't stay in the save memory.
 static void ss_debug_menu_request(void);   // (below, with the trigger function)
-static const GameExtraCharacter k_extra_chars[] = {{"Gandara", 0x0C}, {"Yuga", 0x0B}, {"Deku", 0x0E}};
+// Which Deku: the game picks the one-player opponents from a table at 0x802A4D18 by a route ([gp-0x2638],
+// 0x8006A458) and the stage ([gp-0x25D0]); COM CHARA = 3 only sets stage 8, whose entry is 0D Deku (male) on
+// routes 0, 2, 3 and 5 and 0E Dekuina (Deku female) on routes 1 and 4. The route is random (func_8010C490 /
+// func_800D8840: func_80122BC0's table-driven random byte, mod 6), which is why either can come before Yuga.
+// Picking one here holds the route at 0 or 1 while the pick stands.
+static const GameExtraCharacter k_extra_chars[] = {
+    {"Gandara", 0x0C}, {"Yuga", 0x0B}, {"Deku", 0x0D}, {"Dekuina", 0x0E},
+};
 static uint8_t* ss_nv_byte(uint32_t off) {
     uint32_t* w = hw_phys_words(0x1F800000u + (off & ~3u));
     return w ? (uint8_t*)w + ((off & 3) ^ 3) : nullptr;
@@ -49,14 +56,19 @@ static void ss_pick_clear(void) {
 }
 static void ss_frame(void) {
     const int pick = g_char_pick[1];
-    if (pick <= 0 || pick > 3) { ss_pick_clear(); return; }
+    if (pick <= 0 || pick > 4) { ss_pick_clear(); return; }
     static bool atexit_set = false;
     if (!atexit_set) { atexit_set = true; atexit(ss_pick_clear); }   // before the save memory is written
     uint8_t* d3 = ss_nv_byte(0x2012);
     uint8_t* d2 = ss_nv_byte(0x2011);
     if (!d3 || !d2) return;
-    *d3 = (uint8_t)((*d3 & ~0x18) | (pick << 3));       // COM CHARA: 1 Gandara, 2 Yuga, 3 Deku
+    const int com = pick >= 3 ? 3 : pick;                 // COM CHARA: 1 Gandara, 2 Yuga, 3 the Deku stage
+    *d3 = (uint8_t)((*d3 & ~0x18) | (com << 3));
     *d2 = (uint8_t)(*d2 | 0x02);                          // PLAYER2 COM flipped: player 2's controls
+    if (pick >= 3) {                                      // the route that gives this Deku: 0 Deku, 1 Dekuina
+        const uint32_t route = pick == 3 ? 0u : 1u;
+        if (hw_read32(0x8006A458u) != route) hw_write32(0x8006A458u, route);
+    }
     s_ss_pick_applied = true;
 }
 

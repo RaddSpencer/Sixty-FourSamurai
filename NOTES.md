@@ -428,8 +428,8 @@ that. Not checked: how it sounds, Japanese names in the menu font, a controller.
   (BURIKI_POKE=...:1F802011=80). Controls on screen: A play, B pause, C stop, Up/Down character, Left/Right
   sequence (+D: 10), Start sequence/action mode. Its character list: COMMON, HAOHMARU .. RIMURURU, YUGA,
   GANDARA, KUROKO, DEKU(M), DEKU(F) (names at cart +1DDC80).
-- **Character ids**: 00-0A as the list, 0B Yuga, 0C Gandara, 0D Kuroko (presumably), 0E Deku (M), 0F Deku (F)
-  (presumably). The fight's ids: 0x8006A31F (player 1) / 0x8006A323 (player 2); the computer's opponent is
+- **Character ids**: 00-0A as the list, 0B Yuga, 0C Gandara, **0D Deku (male), 0E Dekuina (Deku female)**
+  (seen in their fights' name cards, 木偶♂ / 木偶♀; the viewer's list is not in id order). The fight's ids: 0x8006A31F (player 1) / 0x8006A323 (player 2); the computer's opponent is
   written at 0x8006A50B first (with 0x20 set for a computer player, e.g. 21). Player 1's own pick is kept
   elsewhere: poking 0E at 0x8006A507 or 0x8006A31F changed nothing (still Haohmaru).
 - **Deku playable (player 2 side)**: COM CHARA = Deku (+0x2012 = 18) with PLAYER2 COM flipped (+0x2011 = 02):
@@ -443,6 +443,15 @@ that. Not checked: how it sounds, Japanese names in the menu font, a controller.
   as" Gandara / Yuga / Deku (`frame_hook` ss_frame sets COM CHARA and PLAYER2 COM every frame while picked,
   clears them on "As chosen" and at exit; `extra_chars_sides` = 2 hides player 1's row). Checked in a window:
   Deku as the opponent under player 2's controls, the viewer over a fight, the debug menu opened and closed.
+- **Deku or Dekuina** (user: "which you face prior to Yuga is down to criteria that are not known"): the
+  one-player opponents come from a table at 0x802A4D18 (func_800D5730), indexed by a route ([gp-0x2638],
+  0x8006A458; 6 routes, 10 stages of 4 bytes: opponent id, a second value) and the stage ([gp-0x25D0]). Stage
+  index 8, the fight before Yuga: 0D Deku on routes 0, 2, 3 and 5, 0E Dekuina on routes 1 and 4; stage 9 is
+  Yuga on all. The route is **random**, picked when a game starts (func_8010C490, and func_800D8840:
+  func_80122BC0's table-driven random byte, mod 6), so Dekuina comes one game in three. Debug DIP 6's BOSS
+  switch sets route 0 or 1 by a held button (func_8010EFBC). COM CHARA = 3 only sets stage 8, so it gives the
+  route's Deku. "Player 2 plays as" now has Deku and Dekuina separately: COM CHARA 3 with the route held at 0
+  or 1 while picked (checked in a window: each comes up as picked, under player 2's controls).
 - **Into Warriors Rage**: WR's program has no DEKU name anywhere (its character table ends 20-23 Asura /
   Taizan) and, presumably, no Deku model, textures or move data in its ROMs. Bringing them over means
   converting SS64's polygon, texture and sequence data into WR's formats and adding WR table entries
