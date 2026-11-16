@@ -95,6 +95,11 @@ int  fe_movelist_count(void);
 const char* fe_movelist_name(int i);
 const char* fe_movelist_input(int i);
 const char* fe_movelist_note(int i);
+int  fe_viewer_available(void);       // the game's animation viewer switch (game.h viewer_nv)
+int  fe_viewer_get(void);
+void fe_viewer_set(int on);
+int  fe_char_pick_side_shown(int player);
+const char* fe_char_pick_p2_help(void);
 int  fe_char_pick_count(void);        // characters the game doesn't offer (game.h extra_chars); 0: no rows
 const char* fe_char_pick_name(int i); // 0 = "As chosen"
 int  fe_char_pick_get(int player);

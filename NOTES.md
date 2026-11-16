@@ -406,6 +406,48 @@ played them. A song alone measures ~200-500 RMS, under the in-game figures, but 
 and voices; sending the stage set-up requests (30/32/33 with 80 / 5B) first changed nothing, so it isn't
 that. Not checked: how it sounds, Japanese names in the menu font, a controller.
 
+## SS64 debug menu, animation viewer and the bosses (2026-11-16): research
+
+- **Debug menu.** SS64 has the developers' SYSTEM MENU too (SOFT DIP, DEBUG DIP1-8, LEVER TEST, CROSS
+  HATCH, SPECIAL LEVER LIST). Its trigger, func_800D0B50, is Warriors Rage's, but the release build skips it
+  with a constant (`lui v0,0; addiu v0,1; bne`), not a cart word. It returns 1 when a button combination is
+  held, with [gp-0x2698] = 0 (the SYSTEM MENU) or 1 (the Test menu); its caller (0x800D0600) opens debug
+  mode when it returns 1 or the Test switch request [gp-0x27B0] (0x8006A2E0) is set. The runtime now has its
+  own func_800D0B50 (sams64.cpp; listed as ignored in sams64.toml) that behaves the same and can return 1
+  once with [gp-0x2698] = 0: env `SAMS_DEBUG_AT=frame` opens the SYSTEM MENU in tests. In the menu, player 1's Up/Down move,
+  **player 2's A** enters, and **player 2's C** returns to the game (cleanly, unlike WR). The replacement keeps
+  the generated code's time points (TRACE_ENTRY, two HW_LABEL_TICKs, TRACE_RETURN): without them the 3,000-frame
+  fingerprint changed.
+- **Debug DIP switches live in the save memory**: [gp+0x1290] = 0xBF802000, DIP 1-8 at +0x2010..+0x2017
+  (the menu edits a copy at 0x8006A41F..). Useful ones:
+  - DIP 2 (+0x2011): bit 0x01 PLAYER1 COM, 0x02 PLAYER2 COM (flipped: that side takes its player's controls
+    even in a one-player game), 0x80 SEQ TOOL.
+  - DIP 3 (+0x2012): bits 0x18 COM CHARA: 1 Gandara, 2 Yuga, 3 Deku (the computer's opponent, on its own stage).
+  - DIP 6 (+0x2015): BOSS, ENDING, PRACTICE, EXTRA ... (not tried).
+- **Animation viewer**: "SEQUENCE DATA CHECK MODE" (func_8015699C), on in fights when DIP 2 bit 0x80 is set
+  (BURIKI_POKE=...:1F802011=80). Controls on screen: A play, B pause, C stop, Up/Down character, Left/Right
+  sequence (+D: 10), Start sequence/action mode. Its character list: COMMON, HAOHMARU .. RIMURURU, YUGA,
+  GANDARA, KUROKO, DEKU(M), DEKU(F) (names at cart +1DDC80).
+- **Character ids**: 00-0A as the list, 0B Yuga, 0C Gandara, 0D Kuroko (presumably), 0E Deku (M), 0F Deku (F)
+  (presumably). The fight's ids: 0x8006A31F (player 1) / 0x8006A323 (player 2); the computer's opponent is
+  written at 0x8006A50B first (with 0x20 set for a computer player, e.g. 21). Player 1's own pick is kept
+  elsewhere: poking 0E at 0x8006A507 or 0x8006A31F changed nothing (still Haohmaru).
+- **Deku playable (player 2 side)**: COM CHARA = Deku (+0x2012 = 18) with PLAYER2 COM flipped (+0x2011 = 02):
+  in a one-player game the opponent is Deku, driven by player 2's controls (checked: it walks with player 2's
+  stick and attacks only on player 2's buttons; with the bit off, the computer's Deku attacks at once). The
+  same works for Gandara and Yuga. Only one Deku figure was seen in the fight's first round.
+- **Pause menu, Game page (SS64)**: "Open / Close the debug menu" (`GameInfo::debug_menu_request`: asks the
+  trigger; Close presses player 2's C, `debug_close_player/button`, `input_press`; the menu notices the game
+  leaving it through the debug-mode byte 0x8006A387, `debug_mode_ram`), "Animation viewer (in fights)"
+  (`viewer_nv/viewer_bit` = DIP 2's SEQ TOOL, kept in the save memory until turned off), and "Player 2 plays
+  as" Gandara / Yuga / Deku (`frame_hook` ss_frame sets COM CHARA and PLAYER2 COM every frame while picked,
+  clears them on "As chosen" and at exit; `extra_chars_sides` = 2 hides player 1's row). Checked in a window:
+  Deku as the opponent under player 2's controls, the viewer over a fight, the debug menu opened and closed.
+- **Into Warriors Rage**: WR's program has no DEKU name anywhere (its character table ends 20-23 Asura /
+  Taizan) and, presumably, no Deku model, textures or move data in its ROMs. Bringing them over means
+  converting SS64's polygon, texture and sequence data into WR's formats and adding WR table entries
+  (select, moves, AI, voices): a large reverse-engineering project, not a setting.
+
 ## Warriors Rage (2026-11-14): builds, boots, runs the attract mode like MAME
 
 Same engine as SS64. Its kernel functions are SS64's word for word at other addresses, so the shared

@@ -460,11 +460,14 @@ static std::vector<Section> build_std_sections() {
         static void (*const s1)(int) = [](int v) { fe_char_pick_set(0, v); };
         static int (*const g2)(void) = [] { return fe_char_pick_get(1); };
         static void (*const s2)(int) = [](int v) { fe_char_pick_set(1, v); };
-        game_items.push_back(DCHOICE("Player 1 plays as", "A character the select screen doesn't offer, in place of player 1's pick. "
-                                     "Takes effect when the game next sets player 1's character (after the select screen). Not kept after quitting.",
-                                     g1, s1, count, fe_char_pick_name, offline));
-        game_items.push_back(DCHOICE("Player 2 plays as", "The same for player 2. In a one-player game on the left, this changes the computer's "
-                                     "opponents instead.", g2, s2, count, fe_char_pick_name, offline));
+        if (fe_char_pick_side_shown(0))
+            game_items.push_back(DCHOICE("Player 1 plays as", "A character the select screen doesn't offer, in place of player 1's pick. "
+                                         "Takes effect when the game next sets player 1's character (after the select screen). Not kept after quitting.",
+                                         g1, s1, count, fe_char_pick_name, offline));
+        if (fe_char_pick_side_shown(1))
+            game_items.push_back(DCHOICE("Player 2 plays as", fe_char_pick_p2_help() ? fe_char_pick_p2_help() :
+                                         "The same for player 2. In a one-player game on the left, this changes the computer's opponents instead.",
+                                         g2, s2, count, fe_char_pick_name, offline));
     }
     if (fe_training_available()) {
         static const char* const k_training[] = {"Off", "Opponent on the right", "Opponent on the left", "Versus dummy (player 2)"};
@@ -473,6 +476,11 @@ static std::vector<Section> build_std_sections() {
                                     "nothing; pick its character with player 2's controls or let the timer pick. Offline only; not kept.",
                                     fe_training_get, fe_training_set, k_training, offline));
     }
+    if (fe_viewer_available())
+        game_items.push_back(TOGGLE_EN("Animation viewer (in fights)", "The developers' SEQUENCE DATA CHECK MODE over fights: A play, B pause, "
+                                       "C stop, Up / Down character, Left / Right animation (with D: 10 at a time), Start: sequence / action. "
+                                       "Kept in the save memory (a debug switch of the game's) until turned off.",
+                                       fe_viewer_get, fe_viewer_set, offline));
     if (fe_debug_menu_available()) {
         static int (*const closed)(void) = [] { return (int)!fe_debug_menu_is_open(); };
         game_items.push_back(ACTIONV("Open the debug menu", "The developers' SYSTEM MENU, left in the game. Use it from the attract "

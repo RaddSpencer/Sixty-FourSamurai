@@ -107,6 +107,10 @@ uint16_t input_read_local(void) {
     return bits;
 }
 
+static int g_press_player = 0, g_press_button = 0, g_press_frames = 0;
+void input_press(int player, int button, int frames) {
+    g_press_player = player & 1; g_press_button = button; g_press_frames = frames;
+}
 // Training mode "versus dummy": frames since player 2's coin and Start began, or -1.
 static int g_dummy_join = -1;
 void input_dummy_join(void) { g_dummy_join = 0; }
@@ -157,6 +161,10 @@ void input_sample_frame(void) {
         test |= ht;
     }
     if (!netplay_active()) training_dummy(p);
+    if (g_press_frames > 0 && g_press_button >= 0 && g_press_button < NUM_BTN) {
+        p[g_press_player][g_press_button] = true;
+        g_press_frames--;
+    }
     // Opposite directions can't both be pressed on a real stick.
     for (auto& pl : p) {
         if (pl[UP] && pl[DOWN]) pl[UP] = pl[DOWN] = false;

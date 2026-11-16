@@ -2,6 +2,7 @@
 // can't translate (listed as "ignored" in recomp/sams64.toml). Each one mirrors the original MIPS
 // code, described in the comments. Addresses are from NOTES.md, "The loaders" and "First recompile".
 #include "sams_common.h"
+#include "../trace.h"
 #include "../video.h"
 #include "../frontend/hd_hook.h"
 
@@ -28,6 +29,37 @@ static const GameSetting k_settings[] = {
     {"Sound in the attract demo", "Whether the demo plays sound while nobody is playing.", 0x206B, 2, {"Off", "On"}, false},
 };
 
+// "Player 2 plays as" (game.h extra_chars, g_char_pick): the bosses, through the game's own debug switches in
+// the save memory (NOTES.md "SS64 debug menu"): DIP 3's COM CHARA (+2012 bits 0x18: 1 Gandara, 2 Yuga, 3 Deku)
+// makes them the one-player game's opponent, and DIP 2's PLAYER2 COM (+2011 bit 0x02) gives that side to player
+// 2's controls. Applied every frame while picked; cleared when the pick goes back to "As chosen" and at exit,
+// so they don't stay in the save memory.
+static void ss_debug_menu_request(void);   // (below, with the trigger function)
+static const GameExtraCharacter k_extra_chars[] = {{"Gandara", 0x0C}, {"Yuga", 0x0B}, {"Deku", 0x0E}};
+static uint8_t* ss_nv_byte(uint32_t off) {
+    uint32_t* w = hw_phys_words(0x1F800000u + (off & ~3u));
+    return w ? (uint8_t*)w + ((off & 3) ^ 3) : nullptr;
+}
+static bool s_ss_pick_applied = false;
+static void ss_pick_clear(void) {
+    if (!s_ss_pick_applied) return;
+    if (uint8_t* d3 = ss_nv_byte(0x2012)) *d3 = (uint8_t)(*d3 & ~0x18);
+    if (uint8_t* d2 = ss_nv_byte(0x2011)) *d2 = (uint8_t)(*d2 & ~0x02);
+    s_ss_pick_applied = false;
+}
+static void ss_frame(void) {
+    const int pick = g_char_pick[1];
+    if (pick <= 0 || pick > 3) { ss_pick_clear(); return; }
+    static bool atexit_set = false;
+    if (!atexit_set) { atexit_set = true; atexit(ss_pick_clear); }   // before the save memory is written
+    uint8_t* d3 = ss_nv_byte(0x2012);
+    uint8_t* d2 = ss_nv_byte(0x2011);
+    if (!d3 || !d2) return;
+    *d3 = (uint8_t)((*d3 & ~0x18) | (pick << 3));       // COM CHARA: 1 Gandara, 2 Yuga, 3 Deku
+    *d2 = (uint8_t)(*d2 | 0x02);                          // PLAYER2 COM flipped: player 2's controls
+    s_ss_pick_applied = true;
+}
+
 // Region layouts from MAME's ROM_START( sams64 ).
 const GameInfo g_game = {
     "sams64", "Samurai Shodown 64", "sams64",
@@ -50,6 +82,21 @@ const GameInfo g_game = {
     // demo and tutorial, 5 at a round's end (and 0 for 6 frames between rounds). NOTES.md, "Widescreen".
     0x8000DF28,
     k_settings, (int)(sizeof k_settings / sizeof k_settings[0]),
+    0,              // debug_menu_ram: SS64's is opened through its trigger (debug_menu_request)
+    0,              // stage_flag_settle
+    nullptr,        // setting_written
+    nullptr,        // training_frame
+    {0, 0},         // char_id_ram (no Moves page yet)
+    nullptr,        // remap_song
+    nullptr,        // keep_music
+    nullptr,        // character_of
+    k_extra_chars, (int)(sizeof k_extra_chars / sizeof k_extra_chars[0]),
+    2,              // only player 2: the boss replaces the one-player game's opponent
+    "Makes the one-player game's opponent this boss, on its stage, played with player 2's controls (the game's own "
+    "debug switches COM CHARA and PLAYER2 COM). Start a one-player game as usual. Not kept after quitting.",
+    ss_debug_menu_request, 1, 6 /* player 2's C */, 0x8006A387,
+    0x2011, 0x80,   // the animation viewer: debug DIP 2's SEQ TOOL
+    ss_frame,
 };
 
 // The engine's shared pieces are in sams_common.h; these map SS64's addresses onto them.
@@ -73,5 +120,36 @@ void func_800CA03C(uint8_t* rdram, recomp_context* ctx) { (void)rdram; (void)ctx
 void func_800CA09C(uint8_t* rdram, recomp_context* ctx) { (void)rdram; (void)ctx; }
 void func_800CA0E0(uint8_t* rdram, recomp_context* ctx) { (void)rdram; (void)ctx; }
 void func_800CA124(uint8_t* rdram, recomp_context* ctx) { (void)rdram; (void)ctx; }
+
+// 800D0B50: the developers' trigger for their debug menu (the same as Warriors Rage's, NOTES.md "SS64 debug
+// menu"). Built for the developers' board it returned 1 when a button combination was held, with [gp-0x2698]
+// = 0 (the SYSTEM MENU) or 1 (the Test menu); the release build skips that with a constant, and only sets
+// [gp-0x2698] = 1 when [gp-0x27B0] (the Test switch request) is set, returning 0. The caller (0x800D0600) opens
+// debug mode when this returns 1 or [gp-0x27B0] is set. This version does the same, and can also return 1
+// once with [gp-0x2698] = 0: the SYSTEM MENU, as the developers' combination did (sams64_debug_menu_request).
+static bool s_ss_debug_request = false;
+static void ss_debug_menu_request(void) { s_ss_debug_request = true; }
+void func_800D0B50(uint8_t* rdram, recomp_context* ctx) {
+    TRACE_ENTRY()                                               // as the generated version: time and interrupts
+    const gpr gp = (gpr)(int32_t)0x8006CA90;
+    static const char* at = getenv("SAMS_DEBUG_AT");          // tests: request it at that frame
+    if (at && hw_frame_number() == (uint32_t)atoi(at)) s_ss_debug_request = true;
+    if (s_ss_debug_request) {
+        s_ss_debug_request = false;
+        MEM_W(-0x2698, gp) = 0;
+        ctx->r5 = 1;
+        HW_LABEL_TICK()
+        ctx->r2 = 1;
+        TRACE_RETURN()
+        return;
+    }
+    // the release path, with the generated code's time points (labels 800D0BB8, 800D0BCC; return)
+    ctx->r5 = 0;
+    HW_LABEL_TICK()
+    if (MEM_HU(-0x27B0, gp)) MEM_W(-0x2698, gp) = 1;
+    HW_LABEL_TICK()
+    ctx->r2 = 0;
+    TRACE_RETURN()
+}
 
 } // extern "C"

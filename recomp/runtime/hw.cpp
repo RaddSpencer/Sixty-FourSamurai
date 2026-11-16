@@ -811,6 +811,7 @@ void hw_events(uint8_t* rdram, recomp_context* ctx) {
         input_sample_frame();        // controls for the next frame
         jukebox_frame();             // jukebox mode: its requests to the sound board (nothing otherwise)
         if (g_game.training_frame) g_game.training_frame(g_training_mode);
+        if (g_game.frame_hook) g_game.frame_hook();
         fe_debug_menu_frame();       // the debug menu's cart flag back once the game leaves the menu
         { PerfTimer t(g_perf_sound); sound_frame(); }   // this frame's audio to the speakers / WAV
         raise_irq(1u << 0);

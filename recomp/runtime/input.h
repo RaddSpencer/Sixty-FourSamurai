@@ -18,6 +18,9 @@ void input_sample_frame(void);
 // Training mode "versus dummy" (g_training_mode 3): put player 2 in the game (a coin and Start, over the next
 // frames), so the opponent is a second player who, in fights, presses nothing.
 void input_dummy_join(void);
+// Hold one control of a player (0 / 1; button as input.cpp's Btn: 0 up .. 4-7 buttons A-D, 8 start) for some
+// frames, on top of the player's own controls (the pause menu's "Close the debug menu" on SS64).
+void input_press(int player, int button, int frames);
 const InputFrame& input_current(void);
 void input_print_help(void);
 

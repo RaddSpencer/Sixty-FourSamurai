@@ -23,6 +23,7 @@ ignored = [
     "func_800CA0E0",  # cache line flush (cache instructions only)
     "func_800CA124",  # cache mode (Config)
     "func_80000800",  # exception handler (low block): saves state, calls the dispatcher at 0x800C0840, eret
+    "func_800D0B50",  # the developers' debug-menu trigger (release build: always off); runtime version can open it
     "func_9FC08100",  # BIOS: write a TLB entry
     "func_9FC09300",  # BIOS: cache mode + 4 TLB entries + framebuffer control bytes
     "func_9FC09B04",  # BIOS: set cache mode (Config)

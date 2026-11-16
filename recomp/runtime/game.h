@@ -87,6 +87,22 @@ struct GameInfo {
     // file applies g_char_pick in its per-frame hook (training_frame).
     const GameExtraCharacter* extra_chars;
     int nextra_chars;
+    // Which players' "plays as" rows the pause menu shows: bit 0 player 1, bit 1 player 2 (0: both), and the
+    // help line for player 2's (nullptr: the usual one).
+    uint8_t extra_chars_sides;
+    const char* extra_chars_p2_help;
+    // A debug menu opened by asking the game's code rather than writing debug_menu_ram (SS64: its trigger
+    // function, sams64.cpp), closed by pressing a button (player, input index of input.cpp, 0 = none), and a
+    // RAM byte that is non-zero while it is open (so the pause menu sees the game leave it).
+    void (*debug_menu_request)(void);
+    int debug_close_player, debug_close_button;
+    uint32_t debug_mode_ram;
+    // The game's animation viewer, switched by a bit of the save memory (SS64: debug DIP 2's SEQ TOOL, +2011
+    // bit 0x80); 0 for none. Shown as "Animation viewer (in fights)" on the Game page.
+    uint16_t viewer_nv;
+    uint8_t viewer_bit;
+    // Called every frame (hw.cpp), for games that need it without a training mode (SS64's "plays as").
+    void (*frame_hook)(void);
 };
 
 extern const struct GameInfo g_game;

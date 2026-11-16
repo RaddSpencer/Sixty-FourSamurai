@@ -57,7 +57,7 @@ void fe_training_set(int mode) {
     g_training_mode = mode;
     fprintf(stderr, "[options] training mode %d\n", mode);
 }
-int fe_debug_menu_available(void) { return g_game.debug_menu_ram != 0 && !jukebox_active(); }
+int fe_debug_menu_available(void) { return (g_game.debug_menu_ram != 0 || g_game.debug_menu_request) && !jukebox_active(); }
 // The same write as MAME's (compiled out) debug key in hng64_v.cpp. The game picks it up in the attract mode.
 // Its own "C = RETURN GAME" doesn't respond to any button (nor in MAME), and writing 00 back resumes the game
 // but leaves the menu's text on screen. So closing puts back the tilemap words the menu wrote: a copy of the
@@ -74,8 +74,17 @@ static void dbg_backdrop(bool on) { g_backdrop_override = on ? (g_settings.debug
 void fe_debug_background_changed(void) { if (g_dbg_open) dbg_backdrop(true); }
 constexpr uint32_t DBG_TILEMAP = 0x20100000u, DBG_TILEMAP_WORDS = 0x80000u / 4;
 int fe_debug_menu_is_open(void) { return g_dbg_open; }
+static bool g_dbg_seen = false;      // request-style (SS64): the game has entered debug mode since the request
 void fe_debug_menu_open(void) {
     if (!fe_debug_menu_available() || netplay_active() || g_dbg_open) return;
+    if (g_game.debug_menu_request) {   // SS64: ask the game's trigger; its own C (player 2) returns to the game
+        g_game.debug_menu_request();
+        g_dbg_open = true;
+        g_dbg_seen = false;
+        dbg_backdrop(true);
+        fprintf(stderr, "[options] debug menu requested\n");
+        return;
+    }
     if (const uint32_t* t = hw_phys_words(DBG_TILEMAP)) g_dbg_tiles.assign(t, t + DBG_TILEMAP_WORDS);
     if (uint32_t* w = hw_phys_words(DBG_RELEASE_FLAG)) { g_dbg_flag_saved = *w; *w = 0; }
     hw_write8(g_game.debug_menu_ram, 0x02);
@@ -86,6 +95,16 @@ void fe_debug_menu_open(void) {
 // Every frame: if the game left the menu itself (SPECIAL LEVER LIST restarts the game, which clears the
 // word), only the release flag goes back; the game has redrawn its screens.
 void fe_debug_menu_frame(void) {
+    if (g_dbg_open && g_game.debug_menu_request) {   // SS64: open until the game's debug-mode byte drops
+        const bool on = g_game.debug_mode_ram && hw_read8(g_game.debug_mode_ram) != 0;
+        if (on) g_dbg_seen = true;
+        else if (g_dbg_seen) {
+            g_dbg_open = false;
+            dbg_backdrop(false);
+            fprintf(stderr, "[options] the game left the debug menu\n");
+        }
+        return;
+    }
     if (!g_dbg_open || hw_read32(g_game.debug_menu_ram & ~3u) != 0) return;
     if (uint32_t* w = hw_phys_words(DBG_RELEASE_FLAG)) *w = g_dbg_flag_saved;
     g_dbg_open = false;
@@ -94,6 +113,13 @@ void fe_debug_menu_frame(void) {
 }
 void fe_debug_menu_close(void) {
     if (!g_dbg_open) return;
+    if (g_game.debug_menu_request) {   // SS64: the menu's own "C = RETURN GAME" (player 2's C)
+        if (g_game.debug_close_button) input_press(g_game.debug_close_player, g_game.debug_close_button, 8);
+        g_dbg_open = false;
+        dbg_backdrop(false);
+        fprintf(stderr, "[options] debug menu closed (its own return button)\n");
+        return;
+    }
     int restored = 0;
     if (uint32_t* t = hw_phys_words(DBG_TILEMAP))
         if (g_dbg_tiles.size() == DBG_TILEMAP_WORDS)
@@ -105,6 +131,25 @@ void fe_debug_menu_close(void) {
     dbg_backdrop(false);
     fprintf(stderr, "[options] debug menu closed (%d tilemap words put back)\n", restored);
 }
+
+// The game's animation viewer (game.h viewer_nv / viewer_bit): a bit of the save memory.
+static uint8_t* viewer_byte(void) {
+    if (!g_game.viewer_nv) return nullptr;
+    uint32_t* w = hw_phys_words(0x1F800000u + (g_game.viewer_nv & ~3u));
+    return w ? (uint8_t*)w + ((g_game.viewer_nv & 3) ^ 3) : nullptr;
+}
+int fe_viewer_available(void) { return g_game.viewer_nv != 0 && !jukebox_active(); }
+int fe_viewer_get(void) { const uint8_t* b = viewer_byte(); return b && (*b & g_game.viewer_bit) ? 1 : 0; }
+void fe_viewer_set(int on) {
+    if (uint8_t* b = viewer_byte()) {
+        *b = on ? (uint8_t)(*b | g_game.viewer_bit) : (uint8_t)(*b & ~g_game.viewer_bit);
+        fprintf(stderr, "[options] animation viewer %s\n", on ? "on" : "off");
+    }
+}
+int fe_char_pick_side_shown(int player) {
+    return !g_game.extra_chars_sides || (g_game.extra_chars_sides >> (player & 1) & 1);
+}
+const char* fe_char_pick_p2_help(void) { return g_game.extra_chars_p2_help; }
 
 // ---- jukebox mode (jukebox.h) ----
 int fe_running_region(void);
