@@ -591,6 +591,16 @@ character's. Select-wheel order from Asura going right:
   mode's), so for 10 seconds after a generic request a per-frame check (wr_themes_frame, from the training
   hook) switches to the right theme if the id changes: the wrong theme sounds for about a quarter second.
 - Checked headless through five stages with a stand-in 88.mp3: 1A became the file, 14 became 07, 11 became 01.
+- **Fix (2026-11-16, user: the file started on the first title card, then stopped).** In one-player mode the
+  game plays little music: 1A is a 13-second jingle on the first stage's chapter card, which the game fades
+  (00 81, 00 82) as the fight starts, so the first fight is silent in the arcade too (the board's output is
+  the same with and without song requests from then on); later stages' tracks arrive well after their
+  fights begin (stage 2's at about frame 10,600). Now, once a theme is swapped in it stays: the game's music
+  fades are ignored while it plays (`GameInfo::keep_music`, sound.cpp), it follows the opponent's id when
+  that changes (the next stage starts its theme at once), a request whose theme already plays is dropped
+  (remap_song returns -2) instead of restarting it, and any other song the game asks for ends it. Checked
+  with the user's music folder: Taizan's theme from the start of stage 2, its fight about 2.5 times louder
+  than without the option.
 
 - The view setter (culling in widescreen).
 - Names for the other character ids, and their moves (the user can supply them, as for tracks.ini).

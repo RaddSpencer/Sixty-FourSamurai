@@ -106,24 +106,33 @@ static int wr_theme_for(int c, int song) {
 }
 // The first stage's track is asked for before the opponent's id is written (it still holds the attract
 // mode's), so while a generic track is in play wr_themes_frame switches to the right theme when the id changes.
-static int s_generic = -1, s_playing = -1;
-static uint32_t s_generic_at = 0;            // frame of that request: corrections only in the next 10 seconds
-                                             // (later, the id changes for the next stage before its request)
+// In one-player mode the game plays little music: a short jingle (1A) on the first stage's chapter card, which
+// it fades (00 81, 00 82) as the fight starts, so that fight is silent; later stages' tracks come well after
+// their fights begin. So once a theme is swapped in, it stays: the game's fades are ignored (keep_music), and
+// when the opponent changes (the next stage) the theme follows at once. Any other song the game asks for (the
+// continue screen, an ending, the attract mode) ends this. The first stage's jingle is asked for before the
+// opponent's id is written, so the theme also follows the id when it changes just after.
+static int s_generic = -1, s_playing = -1;      // the generic track swapped, and what plays instead
+static bool s_theme_on = false;                 // a theme (or the player's file) is playing in its place
 static int wr_remap_song(int song) {
     const bool generic = song == 0x11 || song == 0x12 || song == 0x14 || song == 0x17 || song == 0x1A;
-    if (!g_settings.char_themes || !generic) { s_generic = -1; return -1; }
+    if (!g_settings.char_themes || !generic) { s_generic = -1; s_theme_on = false; return -1; }
+    const int theme = wr_theme_for(wr_character(hw_read8(0x802FC867u)), song);
+    if (s_theme_on && theme == s_playing) { s_generic = song; return -2; }   // already playing: don't restart it
     s_generic = song;
-    s_generic_at = hw_frame_number();
-    s_playing = wr_theme_for(wr_character(hw_read8(0x802FC867u)), song);
-    return s_playing == song ? -1 : s_playing;
+    s_playing = theme;
+    s_theme_on = s_playing != song;
+    return s_theme_on ? s_playing : -1;
 }
+static bool wr_keep_music(void) { return s_theme_on && g_settings.char_themes; }
 static void wr_themes_frame(void) {
-    if (s_generic < 0 || !g_settings.char_themes) return;
-    if (hw_frame_number() - s_generic_at > 600) { s_generic = -1; return; }
+    if (s_generic < 0) return;
+    if (!g_settings.char_themes) { s_generic = -1; s_theme_on = false; return; }
     const int want = wr_theme_for(wr_character(hw_read8(0x802FC867u)), s_generic);
     if (want == s_playing) return;
     fprintf(stderr, "[sound] opponent changed: song %02X -> %02X\n", s_playing, want);
     s_playing = want;
+    s_theme_on = want != s_generic;
     sound_request(0x0081);                      // fade what plays, then the theme (as the jukebox does)
     sound_request((uint16_t)(0x0100 | want));
 }
@@ -188,6 +197,7 @@ const GameInfo g_game = {
     // picking each slot of the select wheel (NOTES.md, "Warriors Rage: training mode and move list").
     {0x802FC863, 0x802FC867},
     wr_remap_song,
+    wr_keep_music,
     wr_character,
     k_extra_chars, (int)(sizeof k_extra_chars / sizeof k_extra_chars[0]),
 };

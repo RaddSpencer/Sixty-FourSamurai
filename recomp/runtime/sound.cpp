@@ -376,8 +376,14 @@ extern "C" void sound_main_write(uint32_t pa, uint32_t v, uint32_t mask) {
             // Arranged soundtrack (music.h): 01 NN asks for song NN. When a file plays it instead, the board
             // gets 00 81 (fade its music out) and keeps its voices and effects; 00 8x fades the file too.
             uint16_t req = main_latch[0];
+            // A fade the game's file asks to ignore (game.h keep_music): neither the board nor the file fades.
+            if ((req >> 8) == 0x00 && (req & 0x80) && g_game.keep_music && !netplay_active() && g_game.keep_music()) {
+                fprintf(stderr, "[sound] fade %04X ignored (character theme playing)\n", req);
+                return;
+            }
             if ((req >> 8) == 0x01 && g_game.remap_song && !netplay_active()) {   // game.h remap_song
                 const int s = g_game.remap_song(req & 0xFF);
+                if (s == -2) { fprintf(stderr, "[sound] song %02X: its theme already plays\n", req & 0xFF); return; }
                 if (s >= 0 && s < 0x100 && s != (req & 0xFF)) {
                     fprintf(stderr, "[sound] song %02X -> %02X\n", req & 0xFF, s);
                     req = (uint16_t)(0x0100 | s);
