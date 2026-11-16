@@ -12,6 +12,7 @@
 #include "../game.h"
 #include "../jukebox.h"
 #include "../netplay.h"
+#include "../input.h"
 
 bool fe_game_buriki(void) { return g_game.buriki_extras; }
 int fe_setting_count(void) { return g_game.settings ? g_game.nsettings : 0; }
@@ -52,6 +53,7 @@ int fe_training_available(void) { return g_game.training_frame != nullptr && !ju
 int fe_training_get(void) { return g_training_mode; }
 void fe_training_set(int mode) {
     if (netplay_active()) mode = 0;   // both sides must run the same game
+    if (mode == 3 && g_training_mode != 3) input_dummy_join();   // player 2 joins as the dummy
     g_training_mode = mode;
     fprintf(stderr, "[options] training mode %d\n", mode);
 }

@@ -540,6 +540,11 @@ only while the stage flag is set:
   0x802F2944 / 2584 are stack copies.
 Checked in a window: turned on from the pause menu mid-fight, player 2's bar stayed full through constant
 attacks and the clock stayed at 59-60; player 1 still loses normally.
+**Versus dummy** (2026-11-15, user: the dummy mustn't fight back): Training mode "Versus dummy (player 2)"
+inserts player 2's coin and presses Start (the game's challenger screen), lets player 2's controls pick its
+character (or the select timer), and in fights (stage flag set) gives player 2 no input at all (input.cpp,
+training_dummy); its health and the clock stay full as in mode 1. Checked in a window: it stands and takes
+hits, full bar, clock at 59.
 (The write-watch, a temporary `SAMS_WRITEWATCH` check in hw_mem.h's RAM writes, was taken out again: it costs
 a compare on every write. Put it back the same way for the next hunt.)
 

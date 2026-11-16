@@ -467,9 +467,10 @@ static std::vector<Section> build_std_sections() {
                                      "opponents instead.", g2, s2, count, fe_char_pick_name, offline));
     }
     if (fe_training_available()) {
-        static const char* const k_training[] = {"Off", "Opponent on the right", "Opponent on the left"};
+        static const char* const k_training[] = {"Off", "Opponent on the right", "Opponent on the left", "Versus dummy (player 2)"};
         game_items.push_back(CHOICE("Training mode", "The opponent can't be knocked out and the clock stays full. "
-                                    "Pick the side the opponent is on. Offline only; not kept after quitting.",
+                                    "Pick the side the opponent is on. Versus dummy: player 2 joins (a coin and Start) and, in fights, does "
+                                    "nothing; pick its character with player 2's controls or let the timer pick. Offline only; not kept.",
                                     fe_training_get, fe_training_set, k_training, offline));
     }
     if (fe_debug_menu_available()) {

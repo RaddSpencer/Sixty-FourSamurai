@@ -66,7 +66,7 @@ struct GameInfo {
     void (*setting_written)(uint32_t nv, uint8_t value);
     // Training mode (pause menu, Game page; offline only): called every frame with g_training_mode,
     // 0 = off, 1 = the opponent on the right (player 2) can't lose and the clock stays full, 2 = the same
-    // with the opponent on the left. nullptr: the game has no training mode.
+    // with the opponent on the left, 3 = as 1 with player 2 a versus-mode dummy that does nothing (input.cpp). nullptr: the game has no training mode.
     void (*training_frame)(int mode);
     // The RAM bytes holding each player's character id (KSEG0 addresses), for the pause menu's Moves page
     // (frontend/movelist.cpp). 0: no Moves page.

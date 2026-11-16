@@ -15,6 +15,9 @@ struct InputFrame {
 // Sample the host keyboard/gamepads. Called once per emulated frame (at vblank), so the game
 // sees one consistent input state per frame. This is also the hook for replays and netplay.
 void input_sample_frame(void);
+// Training mode "versus dummy" (g_training_mode 3): put player 2 in the game (a coin and Start, over the next
+// frames), so the opponent is a second player who, in fights, presses nothing.
+void input_dummy_join(void);
 const InputFrame& input_current(void);
 void input_print_help(void);
 

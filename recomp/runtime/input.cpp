@@ -14,6 +14,8 @@
 #include "savestate.h"
 #include "netplay.h"
 #include "frontend/frontend.h"
+#include "game.h"
+#include "hw_mem.h"
 
 namespace {
 
@@ -105,6 +107,24 @@ uint16_t input_read_local(void) {
     return bits;
 }
 
+// Training mode "versus dummy": frames since player 2's coin and Start began, or -1.
+static int g_dummy_join = -1;
+void input_dummy_join(void) { g_dummy_join = 0; }
+// Player 2 as a training dummy: joins on request (a coin, then Start, as a second player would; the game shows
+// its challenger screen), picks a character with player 2's own controls or the select screen's timer, and in
+// fights (the game's stage flag set) presses nothing, so it doesn't fight back.
+static void training_dummy(bool p[2][NUM_BTN]) {
+    if (g_training_mode != 3) { g_dummy_join = -1; return; }
+    if (g_dummy_join >= 0) {
+        const int t = g_dummy_join++;
+        if (t < 6) p[1][COIN] = true;
+        else if (t >= 40 && t < 46) p[1][START] = true;
+        else if (t >= 46) g_dummy_join = -1;
+    }
+    if (g_game.stage_flag_ram && hw_read8(g_game.stage_flag_ram))
+        for (int i = 0; i < NUM_BTN; i++) p[1][i] = false;
+}
+
 void input_sample_frame(void) {
     bool p[2][NUM_BTN] = {};
     bool service = false, test = false;
@@ -136,6 +156,7 @@ void input_sample_frame(void) {
         fe_read_host(hp, &hs, &ht);          // host controls are ignored, but the menu's Test-button pulse isn't
         test |= ht;
     }
+    if (!netplay_active()) training_dummy(p);
     // Opposite directions can't both be pressed on a real stick.
     for (auto& pl : p) {
         if (pl[UP] && pl[DOWN]) pl[UP] = pl[DOWN] = false;
