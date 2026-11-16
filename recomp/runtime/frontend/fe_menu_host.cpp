@@ -39,6 +39,15 @@ void fe_setting_set(int i, int v) {
     }
 }
 
+int g_char_pick[2] = {0, 0};
+int fe_char_pick_count(void) { return netplay_active() || jukebox_active() ? 0 : g_game.nextra_chars; }
+const char* fe_char_pick_name(int i) { return i <= 0 || i > g_game.nextra_chars ? "As chosen" : g_game.extra_chars[i - 1].name; }
+int fe_char_pick_get(int player) { return g_char_pick[player & 1]; }
+void fe_char_pick_set(int player, int v) {
+    if (netplay_active()) v = 0;
+    g_char_pick[player & 1] = v;
+    fprintf(stderr, "[options] player %d plays as %s\n", (player & 1) + 1, fe_char_pick_name(v));
+}
 int fe_training_available(void) { return g_game.training_frame != nullptr && !jukebox_active(); }
 int fe_training_get(void) { return g_training_mode; }
 void fe_training_set(int mode) {

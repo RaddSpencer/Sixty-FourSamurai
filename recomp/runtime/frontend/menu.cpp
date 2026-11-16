@@ -454,6 +454,18 @@ static std::vector<Section> build_std_sections() {
         (game_page ? game_items : rules_items).push_back(it);
     }
     for (const Item& it : k_game_std) game_items.push_back(it);
+    if (fe_char_pick_count() > 0) {
+        static int (*const count)(void) = [] { return fe_char_pick_count() + 1; };
+        static int (*const g1)(void) = [] { return fe_char_pick_get(0); };
+        static void (*const s1)(int) = [](int v) { fe_char_pick_set(0, v); };
+        static int (*const g2)(void) = [] { return fe_char_pick_get(1); };
+        static void (*const s2)(int) = [](int v) { fe_char_pick_set(1, v); };
+        game_items.push_back(DCHOICE("Player 1 plays as", "A character the select screen doesn't offer, in place of player 1's pick. "
+                                     "Takes effect when the game next sets player 1's character (after the select screen). Not kept after quitting.",
+                                     g1, s1, count, fe_char_pick_name, offline));
+        game_items.push_back(DCHOICE("Player 2 plays as", "The same for player 2. In a one-player game on the left, this changes the computer's "
+                                     "opponents instead.", g2, s2, count, fe_char_pick_name, offline));
+    }
     if (fe_training_available()) {
         static const char* const k_training[] = {"Off", "Opponent on the right", "Opponent on the left"};
         game_items.push_back(CHOICE("Training mode", "The opponent can't be knocked out and the clock stays full. "

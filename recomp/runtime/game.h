@@ -24,6 +24,10 @@ struct GameSetting {
     bool game_page;         // on the Game page (else the Rules page)
 };
 
+// A character the select screen doesn't offer (Warriors Rage's bosses), which the pause menu can put in a
+// player's place (GameInfo::extra_chars, g_char_pick).
+struct GameExtraCharacter { const char* name; uint8_t id; };
+
 struct GameInfo {
     const char* name;            // MAME set name, e.g. "sams64"
     const char* title;           // window title and messages
@@ -75,10 +79,15 @@ struct GameInfo {
     // of character 0x). For the themes, and for the Moves page when a version has no section of its own.
     // nullptr: the ids are the characters.
     int (*character_of)(int id);
+    // Characters the pause menu can put in a player's place ("Player 1 plays as"), and how many. The game's
+    // file applies g_char_pick in its per-frame hook (training_frame).
+    const GameExtraCharacter* extra_chars;
+    int nextra_chars;
 };
 
 extern const struct GameInfo g_game;
-extern int g_training_mode;   // set by the pause menu (hw.cpp calls g_game.training_frame with it)
+extern int g_training_mode;
+extern int g_char_pick[2];    // per player: 0 = as chosen, else 1 + an index into g_game.extra_chars (pause menu)   // set by the pause menu (hw.cpp calls g_game.training_frame with it)
 
 // Deliver the pending interrupt (hw.cpp has already checked the CPU accepts it and saved the CPU
 // state; it restores it afterwards). Each game's exception handler does this its own way.

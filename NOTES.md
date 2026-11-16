@@ -479,6 +479,39 @@ The picture's empty background (palette 0 or black, video.cpp screen_update) can
 debug menu is open: Game page "Debug menu background" (Black / Green / Magenta / Blue / White / Custom) and
 "Background colour (RRGGBB)", settings.ini `debug_background`. Checked in both renderers.
 
+### Bosses as players: Gandara and Yuga
+The user's character list (from the debug menu's model viewer) is in `tools/data/movelist_sams64_2.ini`:
+00-0A Slash, 0B Yuga (first form), 0C Gandara, 0D-0F support characters (Poppy, Shikuruu, Mamahaha),
+10-1A Bust (16 Enja Kazuki, 17 Suija Sogetsu), 1B / 1C Yuga's second and third forms, 1D / 1E special
+Nakoruru, 1F Mamahaha again, 20 / 21 Asura / Taizan, 22 / 23 their Bust versions. `wr_character` maps each
+to its Slash id for the themes (so 22 / 23 get Asura's and Taizan's songs).
+- The character id is the low byte of the word at 0x802FC860 (player 1) / 64 (player 2), gp+0x4888 / 488C.
+  Writing a boss's id there right after the select screen sets it makes that player the boss: normal health
+  bar, controls, its moves, the normal stage and story (checked: Gandara and Yuga's first and second forms
+  as player 1 in a one-player game, "BATTLE #1" to "VICTORY!!"; Gandara as player 2 in versus).
+- Pause menu, Game page: "Player 1 plays as" / "Player 2 plays as" (As chosen / Gandara / Yuga first,
+  second, third form), offline, not kept. `GameInfo::extra_chars`, `g_char_pick`; Warriors Rage's
+  `wr_pick_frame` (from the per-frame hook) puts the pick in place whenever the game writes a new id for
+  that player. In a one-player game "Player 2" changes the computer's opponents instead.
+- **Yuga 2 into Yuga 3**: func_8016FEE0 writes 1C into the player's character word when the character is 1B
+  and bit 0 of the player state's +0x98 is set. It is a handler in a table of move handlers (pointer at
+  0x801C1FA4), so a move or animation event does it. Not found yet: 81 inputs tried as Yuga 2 (button
+  combinations; 236 214 623 421 41236 63214 632146 22 2141236 6321463214 with A B C D CD AB BC) changed
+  nothing, and a computer-controlled Yuga 2 beaten in a one-player game came back as 1B. Next: find which
+  move's data refers to that handler.
+
+A Shift-JIS scan of the program finds no sentences, only the font's character lists (kanji in JIS order,
+e.g. at +936953): the game's text is stored as indexes into those lists. Capturing the story, endings and
+win quotes means finding the text routine and decoding that format (or reading the text as it is drawn).
+The scan is in `work/wr_text_sjis.txt` (not committed).
+
+Found by comparing RAM over labelled screens and watching candidates through a lost game: 1 from the
+pre-fight chapter card through the fight and the round ends (0 for 2 frames between rounds), and in the
+attract mode's tutorial; 0 on the title, select, continue and attract screens. It flips to 1 for a frame or
+two on the game-over screen, so `GameInfo::stage_flag_settle` (10 frames) makes the picture wait before going
+wide (SS64: 0, unchanged). 0x802F255B was the other candidate but is 0 for 320 frames at each round end.
+Checked in a 16:9 window (Enhanced graphics): the stage carries on past the 4:3 edges, the HUD stays.
+
 ### Text in the program ROM
 A Shift-JIS scan of the program finds no sentences, only the font's character lists (kanji in JIS order,
 e.g. at +936953): the game's text is stored as indexes into those lists. Capturing the story, endings and

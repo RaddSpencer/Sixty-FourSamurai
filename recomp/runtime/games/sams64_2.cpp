@@ -50,9 +50,11 @@ static void wr_setting_written(uint32_t nv, uint8_t value) {
 //   displays it.
 // Only while a stage scene is on (the stage flag), and only through pointers that point into main RAM.
 static void wr_themes_frame(void);
+static void wr_pick_frame(void);
 // (Also the per-frame hook for the character themes below.)
 static void wr_training_frame(int mode) {
     wr_themes_frame();
+    wr_pick_frame();
     if (!mode) return;
     if (!hw_read8(0x802FB9BFu)) return;
     const uint32_t gp = 0x802F7FD8u;
@@ -73,10 +75,19 @@ static void wr_training_frame(int mode) {
 // character themes"). Eight characters have one; the others' versus fights request no song at all, so for
 // them the player can supply a file: song 80 + the character's id in the music folder (83.mp3 for character
 // 03, ...). Without one, the arcade's track plays.
-// Ids 1x are the Rasetsu ("Bust") version of character 0x (user: 18 is Yagyu Hanma's Bust version, 08 his
-// other one); both versions share the character's theme.
+// The character ids (the user's list, from the debug menu's model viewer): 00-0A Slash versions, 0B Yuga,
+// 0C Gandara, 0D-0F support characters (Poppy, Shikuruu, Mamahaha), 10-1A Bust versions, 1B / 1C Yuga's
+// second and third forms, 1D / 1E special Nakoruru, 1F Mamahaha again, 20 / 21 Asura / Taizan (Slash),
+// 22 / 23 their Bust versions. This maps each to its character (the Slash id), which shares the theme.
 static int wr_character(int id) {
-    if (id >= 0x10 && id < 0x20) return id - 0x10;
+    switch (id) {
+    case 0x1B: case 0x1C: return 0x0B;          // Yuga's later forms
+    case 0x1D: case 0x1E: return 0x01;          // Nakoruru, special cases
+    case 0x1F: return 0x0F;                     // Mamahaha
+    case 0x22: return 0x20;                     // Asura (Bust)
+    case 0x23: return 0x21;                     // Taizan (Bust)
+    }
+    if (id >= 0x10 && id < 0x1B) return id - 0x10;   // Bust versions
     return id;
 }
 // What to play for the generic track `song` against character c: its theme, the player's file, or the track.
@@ -117,6 +128,33 @@ static void wr_themes_frame(void) {
     sound_request((uint16_t)(0x0100 | want));
 }
 
+// "Player 1 / 2 plays as" (game.h extra_chars, g_char_pick): the bosses in a player's place. The game keeps
+// each player's character id in the word at 0x802FC860 / 64 (low byte at +3); writing a boss's id there just
+// after the select screen sets it makes that player the boss, with normal health and controls (checked:
+// Gandara and Yuga as player 1 through a one-player fight). So each frame, when the game has just written a
+// new id for a player with a pick, the pick goes in its place. 1B / 1C are Yuga's later forms; 1B turns into
+// 1C through a move (func_8016FEE0, a handler of the moves' table at 0x801C1FA4).
+static const GameExtraCharacter k_extra_chars[] = {
+    {"Gandara", 0x0C}, {"Yuga (first form)", 0x0B}, {"Yuga (second form)", 0x1B}, {"Yuga (third form)", 0x1C},
+};
+static void wr_pick_frame(void) {
+    static int last[2] = {-1, -1};
+    for (int p = 0; p < 2; p++) {
+        const uint32_t a = 0x802FC863u + 4u * p;
+        const int cur = hw_read8(a);
+        const int pick = g_char_pick[p];
+        if (pick > 0 && pick <= (int)(sizeof k_extra_chars / sizeof k_extra_chars[0]) && cur != last[p]) {
+            const int id = k_extra_chars[pick - 1].id;
+            // a new character from the game (not the boss's later forms turning into one another)
+            if (cur != id && !(id == 0x0B && (cur == 0x1B || cur == 0x1C)) && !(id == 0x1B && cur == 0x1C)) {
+                hw_write8(a, (uint8_t)id);
+                fprintf(stderr, "[options] player %d: character %02X -> %02X (%s)\n", p + 1, cur, id, k_extra_chars[pick - 1].name);
+            }
+        }
+        last[p] = hw_read8(a);
+    }
+}
+
 // Region layouts from MAME's ROM_START( sams64_2 ) (mame -listxml sams64_2).
 const GameInfo g_game = {
     "sams64_2", "Samurai Shodown 64: Warriors Rage", "sams64_2",
@@ -151,6 +189,7 @@ const GameInfo g_game = {
     {0x802FC863, 0x802FC867},
     wr_remap_song,
     wr_character,
+    k_extra_chars, (int)(sizeof k_extra_chars / sizeof k_extra_chars[0]),
 };
 
 void game_irq_dispatch(uint8_t* rdram, recomp_context* ctx) { sams_irq_dispatch(rdram, ctx); }

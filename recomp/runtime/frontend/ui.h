@@ -95,6 +95,10 @@ int  fe_movelist_count(void);
 const char* fe_movelist_name(int i);
 const char* fe_movelist_input(int i);
 const char* fe_movelist_note(int i);
+int  fe_char_pick_count(void);        // characters the game doesn't offer (game.h extra_chars); 0: no rows
+const char* fe_char_pick_name(int i); // 0 = "As chosen"
+int  fe_char_pick_get(int player);
+void fe_char_pick_set(int player, int v);
 int  fe_training_available(void);     // the game has a training mode (game.h training_frame)
 int  fe_training_get(void);
 void fe_training_set(int mode);
