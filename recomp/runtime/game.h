@@ -103,6 +103,12 @@ struct GameInfo {
     uint8_t viewer_bit;
     // Called every frame (hw.cpp), for games that need it without a training mode (SS64's "plays as").
     void (*frame_hook)(void);
+    // The frame by which the start-up (BIOS tests, warning screen) is over: the "Skip the start-up" setting
+    // runs up to here unseen (video.cpp video_set_turbo). 0: no skipping.
+    uint32_t boot_frames;
+    // --start-viewer: schedule what gets the game into its animation viewer (input.h input_schedule_*) and
+    // return the frame by which it is there (run up to it unseen). nullptr: no such shortcut.
+    uint32_t (*start_viewer)(void);
 };
 
 extern const struct GameInfo g_game;

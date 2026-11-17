@@ -179,6 +179,8 @@ void scan_frame(uint32_t f) {
 
 } // namespace
 
+uint32_t jukebox_ready_frame(void) { return TAKE_BOARD_AT + 60; }
+
 void jukebox_set_mode(bool on, const char* scan_file) {
     g_on = on || scan_file;
     if (scan_file) g_scan_file = scan_file;

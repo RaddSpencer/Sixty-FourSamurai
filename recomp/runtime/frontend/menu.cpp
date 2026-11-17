@@ -90,6 +90,7 @@ ACCESS(arranged, arranged)
 ACCESS(arranged_volume, arranged_volume)
 static int arranged_on(void) { return g_settings.arranged; }
 ACCESS(char_themes, char_themes)
+ACCESS(skip_boot, skip_boot)
 static int char_themes_vis(void) { return g_game.remap_song != nullptr; }
 // The debug menu's background: presets, or any colour typed as RRGGBB (Custom).
 static const int k_bg_rgb[] = {0x000000, 0x00FF00, 0xFF00FF, 0x0000FF, 0xFFFFFF};
@@ -341,6 +342,7 @@ static const Item k_online[] = {
 };
 static void act_jukebox(void) { fe_jukebox_enter(); }
 static const Item k_system[] = {
+    TOGGLE("Skip the start-up", "Runs the board's start-up (its tests and the warning screen) unseen, in a few seconds, straight to the attract mode. Applies from the next start.", get_skip_boot, set_skip_boot),
     ACTION("Resume", "Back to the game.", act_resume, nullptr),
     ACTION("Arcade operator menu", "The cabinet's own test menu (the Test button, F2): settings, input and sound tests.", act_operator, offline),
     ACTION("Jukebox", "Restarts into the jukebox: the game's songs, effects and voices, played by its own sound board. Names come from tracks.ini next to the game.", act_jukebox, offline),

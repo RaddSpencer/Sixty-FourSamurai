@@ -11,6 +11,7 @@
 //                           "600=coin1;604=;700=p1start;704=" (see input.cpp)
 //     --wav FILE            also record the audio to a WAV file
 //     --jukebox             jukebox mode: play the game's songs, effects and voices (jukebox.h)
+//     --start-viewer        start straight in the game's animation viewer (the start-up runs unseen)
 //     --jukebox-scan FILE   find every sound the game's sound driver plays, write FILE (tracks.ini), quit
 //     --no-sound            don't play audio
 //     --ticks-per-frame N   virtual time per frame (default 50000)
@@ -52,6 +53,7 @@
 #include "game.h"
 #include "jukebox.h"
 #include "savestate.h"
+#include "frontend/settings.h"
 #include "netplay.h"
 #include "video.h"
 #include "input.h"
@@ -172,6 +174,7 @@ static void start_profiler() {
 #endif
 
 int main(int argc, char** argv) {
+    bool start_viewer = false;
 #ifdef _WIN32
     log_to_file_if_no_console();
     g_fatal_hook = fatal_box;
@@ -207,6 +210,7 @@ int main(int argc, char** argv) {
         else if (arg("--input-script")) input_set_script(argv[++i]);
         else if (arg("--wav")) cfg.wav_path = argv[++i];
         else if (!strcmp(argv[i], "--jukebox")) jukebox_set_mode(true, nullptr);
+        else if (!strcmp(argv[i], "--start-viewer")) start_viewer = true;
         else if (arg("--jukebox-scan")) jukebox_set_mode(true, argv[++i]);
         else if (arg("--bios")) { cfg.bios_file = argv[++i]; bios_given = true; }
         else if (arg("--nvram")) nvram = argv[++i];
@@ -277,6 +281,15 @@ int main(int argc, char** argv) {
         }
     }
     hw_boot(&g_ctx);
+    // Running the start-up unseen (video_set_turbo): jukebox mode up to the board being ready, --start-viewer up
+    // to the viewer, otherwise the "Skip the start-up" setting. Only with a window and not in scripted tests.
+    if (!g_video_cfg.headless && !fe.test_keys && !fe.menu_test && !input_scripted()) {
+        uint32_t until = 0;
+        if (jukebox_active()) until = jukebox_ready_frame();
+        else if (start_viewer && g_game.start_viewer) until = g_game.start_viewer();
+        else if (g_settings.skip_boot) until = g_game.boot_frames;
+        if (until) video_set_turbo(until);
+    }
 
     // Watchdog: if no recompiled function or loop label is reached for 3 s, the game is
     // stuck somewhere time can't advance. Report where.

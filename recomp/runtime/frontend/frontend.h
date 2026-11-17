@@ -58,7 +58,8 @@ void fe_toast(const char* text);
 // Start the program again with the online-play options replaced by `netplay_args` ("" = ordinary play), and
 // end this copy.
 [[noreturn]] void fe_relaunch(const char* netplay_args);
-[[noreturn]] void fe_board_reset(void);   // the game jumped to the BIOS reset address: reboot (headless: save, quit)
+[[noreturn]] void fe_board_reset(void);
+void fe_turbo_tick(void);                 // while the start-up runs unseen: window messages and a plain frame   // the game jumped to the BIOS reset address: reboot (headless: save, quit)
 
 // Arcade save memory (the 16 KB nvram at physical 0x1F800000): loaded after hw_init, saved when it changes
 // (at most once a second) and at exit. path = nullptr disables it.

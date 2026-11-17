@@ -107,13 +107,32 @@ uint16_t input_read_local(void) {
     return bits;
 }
 
-static int g_press_player = 0, g_press_button = 0, g_press_frames = 0;
-void input_press(int player, int button, int frames) {
-    g_press_player = player & 1; g_press_button = button; g_press_frames = frames;
+struct Held { int player, button, frames; };
+static std::vector<Held> g_held;
+struct Step { uint32_t frame; int player, button, frames; void (*fn)(void); };
+static std::vector<Step> g_steps;
+void input_press(int player, int button, int frames) { g_held.push_back({player & 1, button, frames}); }
+void input_schedule_press(uint32_t frame, int player, int button, int frames) { g_steps.push_back({frame, player & 1, button, frames, nullptr}); }
+void input_schedule_call(uint32_t frame, void (*fn)(void)) { g_steps.push_back({frame, 0, 0, 0, fn}); }
+static void scheduled_input(bool p[2][NUM_BTN]) {
+    const uint32_t f = hw_frame_number();
+    for (size_t i = 0; i < g_steps.size();) {
+        if (g_steps[i].frame <= f) {
+            const Step st = g_steps[i];
+            g_steps.erase(g_steps.begin() + (long)i);
+            if (st.fn) st.fn(); else g_held.push_back({st.player, st.button, st.frames});
+        } else i++;
+    }
+    for (size_t i = 0; i < g_held.size();) {
+        Held& h = g_held[i];
+        if (h.button >= 0 && h.button < NUM_BTN) p[h.player][h.button] = true;
+        if (--h.frames <= 0) g_held.erase(g_held.begin() + (long)i); else i++;
+    }
 }
 // Training mode "versus dummy": frames since player 2's coin and Start began, or -1.
 static int g_dummy_join = -1;
 void input_dummy_join(void) { g_dummy_join = 0; }
+bool input_scripted(void) { return g_use_script; }
 // Player 2 as a training dummy: joins on request (a coin, then Start, as a second player would; the game shows
 // its challenger screen), picks a character with player 2's own controls or the select screen's timer, and in
 // fights (the game's stage flag set) presses nothing, so it doesn't fight back.
@@ -161,10 +180,7 @@ void input_sample_frame(void) {
         test |= ht;
     }
     if (!netplay_active()) training_dummy(p);
-    if (g_press_frames > 0 && g_press_button >= 0 && g_press_button < NUM_BTN) {
-        p[g_press_player][g_press_button] = true;
-        g_press_frames--;
-    }
+    if (!netplay_active()) scheduled_input(p);
     // Opposite directions can't both be pressed on a real stick.
     for (auto& pl : p) {
         if (pl[UP] && pl[DOWN]) pl[UP] = pl[DOWN] = false;

@@ -4,6 +4,8 @@
 // "Warriors Rage").
 #include "sams_common.h"
 #include "../frontend/settings.h"
+#include "../frontend/ui.h"
+#include "../input.h"
 #include "../music.h"
 
 extern "C" {
@@ -164,6 +166,26 @@ static void wr_pick_frame(void) {
     }
 }
 
+// --start-viewer (game.h start_viewer): the debug menu, then GUSO TOOL (18th entry) > MOTION (8th) > DISP on,
+// the model viewer showing Haohmaru. The same steps as by hand (A enters, B goes back), timed as tested.
+static void wr_viewer_open_menu(void) { fe_debug_menu_open(); }
+static uint32_t wr_start_viewer(void) {
+    enum { DOWN = 1, A = 4, B = 5 };
+    uint32_t f = 1350;
+    input_schedule_call(f, wr_viewer_open_menu);
+    f = 1600;
+    for (int i = 0; i < 17; i++, f += 16) input_schedule_press(f, 0, DOWN, 6);   // to GUSO TOOL
+    input_schedule_press(f + 20, 0, A, 6);
+    f += 100;
+    for (int i = 0; i < 7; i++, f += 16) input_schedule_press(f, 0, DOWN, 6);    // to MOTION
+    input_schedule_press(f + 20, 0, A, 6);
+    f += 100;
+    input_schedule_press(f, 0, DOWN, 6);                                          // DISP
+    input_schedule_press(f + 30, 0, A, 6);                                        // on
+    input_schedule_press(f + 60, 0, B, 6);                                        // back to choosing rows
+    return f + 100;
+}
+
 // Region layouts from MAME's ROM_START( sams64_2 ) (mame -listxml sams64_2).
 const GameInfo g_game = {
     "sams64_2", "Samurai Shodown 64: Warriors Rage", "sams64_2",
@@ -200,6 +222,12 @@ const GameInfo g_game = {
     wr_keep_music,
     wr_character,
     k_extra_chars, (int)(sizeof k_extra_chars / sizeof k_extra_chars[0]),
+    0, nullptr,                 // "plays as" for both players; the usual help
+    nullptr, 0, 0, 0,           // the debug menu opens through debug_menu_ram
+    0, 0,                       // no viewer switch (the debug menu's GUSO TOOL has it)
+    nullptr,                    // frame_hook
+    1200,                       // start-up over: BIOS tests and warning, before the HNG64 logo
+    wr_start_viewer,
 };
 
 void game_irq_dispatch(uint8_t* rdram, recomp_context* ctx) { sams_irq_dispatch(rdram, ctx); }

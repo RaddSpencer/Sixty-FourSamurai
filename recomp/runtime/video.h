@@ -1,5 +1,10 @@
 // HNG64 video output for the Buriki One recomp (video.cpp).
 #pragma once
+#include <cstdint>
+// Run the frames before `until_frame` without building or showing the picture and without pacing (the window
+// shows a "Starting..." card and stays responsive): start-up skipping, jukebox mode, --start-viewer.
+void video_set_turbo(uint32_t until_frame);
+bool video_turbo_active(void);
 #include <stdint.h>
 #include <vector>
 

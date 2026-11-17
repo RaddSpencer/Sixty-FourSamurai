@@ -407,6 +407,22 @@ played them. A song alone measures ~200-500 RMS, under the in-game figures, but 
 and voices; sending the stage set-up requests (30/32/33 with 80 / 5B) first changed nothing, so it isn't
 that. Not checked: how it sounds, Japanese names in the menu font, a controller.
 
+## Quick starts (2026-11-16): skip the start-up, jukebox, straight into the viewer
+
+True save states can't skip the start-up: the recompiled game runs on the host's stack, so a state only loads
+where the code was when it was taken (savestate.h). Instead the start-up runs **unseen**: `video_set_turbo`
+(video.cpp) skips building and showing the picture and the frame pacing up to a frame (the vblank's 3D clear
+still happens; `fe_turbo_tick` keeps the window answering every 20 frames with a "Starting..." card; sound is
+paused meanwhile). Only with a window, and never with --test-keys, --menu-test or an --input-script, so tests and
+headless runs are unchanged (SS64's fingerprint too).
+- "Skip the start-up" (System page, settings.ini `skip_startup`, on by default): to `GameInfo::boot_frames`, SS64
+  1350 (just before PRESENTED BY), WR 1200 (before the HNG64 logo). SS64: 23.4 s to 2.7 s.
+- Jukebox mode always runs to the board being the jukebox's (frame 760, `jukebox_ready_frame`): 2.2 s.
+- `--start-viewer` (`GameInfo::start_viewer`): scripted inputs (`input_schedule_press` / `input_schedule_call`,
+  input.cpp, on top of the player's own controls) up to the viewer, run unseen. WR: the debug menu, GUSO TOOL >
+  MOTION > DISP on (5.5 s). SS64: the viewer switch on (off again at exit), a coin, Start, the select screens,
+  the first fight with SEQUENCE DATA CHECK MODE (6.6 s). Checked in a window.
+
 ## SS64 debug menu, animation viewer and the bosses (2026-11-16): research
 
 - **Debug menu.** SS64 has the developers' SYSTEM MENU too (SOFT DIP, DEBUG DIP1-8, LEVER TEST, CROSS

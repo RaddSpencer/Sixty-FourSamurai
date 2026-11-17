@@ -7,6 +7,7 @@
 //
 // The 3D layer is composited here too (see draw_3d_layer); its renderer lives in video3d.cpp.
 #include "video.h"
+#include "audio_out.h"
 #include "hw.h"
 #include "game.h"
 #include "jukebox.h"
@@ -1141,7 +1142,31 @@ bool video_hd_layers(HdLayers* out) {
     return true;
 }
 
+static uint32_t g_turbo_until = 0;
+static bool g_turbo_on = false;
+void video_set_turbo(uint32_t until_frame) {
+    g_turbo_until = until_frame;
+    if (until_frame > hw_frame_number() && !g_turbo_on && !g_video_cfg.headless) {
+        g_turbo_on = true;
+        audio_out_pause(true);
+        fe_toast("Starting...");
+        fprintf(stderr, "[video] running to frame %u unseen\n", until_frame);
+    }
+}
+bool video_turbo_active(void) { return g_turbo_on; }
+
 extern "C" void video_frame(void) {
+    if (g_turbo_on) {
+        if (hw_frame_number() < g_turbo_until) {
+            // the vblank's 3D clear still happens, so the first frame shown has only its own triangles
+            if ((m_tcram[0x50 / 4] >> 16) & 1) video3d_clear();
+            if (hw_frame_number() % 20 == 0) fe_turbo_tick();   // window messages, the "Starting..." card
+            return;
+        }
+        g_turbo_on = false;
+        audio_out_pause(false);
+        fprintf(stderr, "[video] frame %u: shown again\n", hw_frame_number());
+    }
     // The high-resolution renderer needs the picture split around the 3D layer, plus this
     // frame's 3D triangles (taken before the vblank clear below). Rendering only: game state
     // and the 512x448 picture are unchanged either way.

@@ -17,6 +17,7 @@ void settings_defaults(Settings* s) {
     s->arranged = 1;               // only does anything when there are files in music/
     s->arranged_volume = 60;
     s->debug_background = 0x000000;
+    s->skip_boot = 1;
     s->char_themes = 0;            // off: as the arcade
     s->unlock_silber = 1;         // like ReLayer's "unlock all characters": on unless the player wants to earn him
     s->region = REGION_USA;        // English by default; Japanese stays selectable
@@ -54,6 +55,7 @@ static const struct { const char* key; size_t ofs; int lo, hi; } k_fields[] = {
     {"arranged_soundtrack", offsetof(Settings, arranged), 0, 1},
     {"arranged_volume", offsetof(Settings, arranged_volume), 0, 100},
     {"single_player_themes", offsetof(Settings, char_themes), 0, 1},
+    {"skip_startup", offsetof(Settings, skip_boot), 0, 1},
     {"debug_background", offsetof(Settings, debug_background), 0, 0xFFFFFF},
     {"unlock_silber", offsetof(Settings, unlock_silber), 0, 1},
     {"region", offsetof(Settings, region), 0, REGION_COUNT - 1},

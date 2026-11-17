@@ -567,6 +567,18 @@ void fe_stall_end(void) {
 
 void fe_toast(const char* text) { ui_toast(text); }
 
+// While frames run unseen (video_set_turbo): keep the window answering and show a plain frame with the
+// "Starting..." toast. No pacing, no menu.
+void fe_turbo_tick(void) {
+    g_activity++;
+    MSG msg;
+    while (PeekMessageA(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageA(&msg); }
+    if (g_closing) fe_quit();
+    if (!g_wnd) return;
+    static uint32_t black[512 * 448];
+    present(black, 512, 448);
+}
+
 void fe_present_frame(const uint32_t* rgb, int w, int h) {
     g_last_rgb = rgb; g_last_w = w; g_last_h = h;
     one_frame(rgb, w, h);

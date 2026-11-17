@@ -2,6 +2,8 @@
 // can't translate (listed as "ignored" in recomp/sams64.toml). Each one mirrors the original MIPS
 // code, described in the comments. Addresses are from NOTES.md, "The loaders" and "First recompile".
 #include "sams_common.h"
+#include "../frontend/ui.h"
+#include "../input.h"
 #include "../trace.h"
 #include "../video.h"
 #include "../frontend/hd_hook.h"
@@ -72,6 +74,19 @@ static void ss_frame(void) {
     s_ss_pick_applied = true;
 }
 
+// --start-viewer (game.h start_viewer): the animation viewer switch on (put back off at exit, before the save
+// memory is written), then a coin, Start and the select screens, into the first fight, where the viewer shows.
+static void ss_viewer_off(void) { fe_viewer_set(0); }
+static void ss_viewer_on(void) { fe_viewer_set(1); atexit(ss_viewer_off); }
+static uint32_t ss_start_viewer(void) {
+    enum { A = 4, START = 8, COIN = 9 };
+    input_schedule_call(1350, ss_viewer_on);
+    input_schedule_press(1360, 0, COIN, 6);
+    input_schedule_press(1460, 0, START, 6);
+    for (uint32_t f = 1760; f <= 2360; f += 200) input_schedule_press(f, 0, A, 6);
+    return 2700;
+}
+
 // Region layouts from MAME's ROM_START( sams64 ).
 const GameInfo g_game = {
     "sams64", "Samurai Shodown 64", "sams64",
@@ -109,6 +124,8 @@ const GameInfo g_game = {
     ss_debug_menu_request, 1, 6 /* player 2's C */, 0x8006A387,
     0x2011, 0x80,   // the animation viewer: debug DIP 2's SEQ TOOL
     ss_frame,
+    1350,           // start-up over: BIOS tests and warning, just before "PRESENTED BY"
+    ss_start_viewer,
 };
 
 // The engine's shared pieces are in sams_common.h; these map SS64's addresses onto them.

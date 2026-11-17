@@ -6,6 +6,8 @@
 // Track names come from tracks.ini next to the game (English and Japanese, filled in by the player);
 // --jukebox-scan writes that file with every code that makes a sound and empty names.
 #pragma once
+#include <cstdint>
+uint32_t jukebox_ready_frame(void);   // the frame by which the board is the jukebox's (the start-up can run unseen)
 #include <stdint.h>
 #include <string>
 #include <vector>

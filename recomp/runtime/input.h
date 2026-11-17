@@ -21,8 +21,13 @@ void input_dummy_join(void);
 // Hold one control of a player (0 / 1; button as input.cpp's Btn: 0 up .. 4-7 buttons A-D, 8 start) for some
 // frames, on top of the player's own controls (the pause menu's "Close the debug menu" on SS64).
 void input_press(int player, int button, int frames);
+// Scripted steps on top of the player's own controls, by emulated frame: hold a control (button as input.cpp's
+// Btn: 0 up, 1 down, 2 left, 3 right, 4-7 A-D, 8 start, 9 coin) for some frames, or call a function then.
+void input_schedule_press(uint32_t frame, int player, int button, int frames);
+void input_schedule_call(uint32_t frame, void (*fn)(void));
 const InputFrame& input_current(void);
 void input_print_help(void);
 
 // Replace host input with a script: "frame=control,control;frame=..." (see input.cpp).
 void input_set_script(const char* script);
+bool input_scripted(void);   // an --input-script is driving the controls (tests)
