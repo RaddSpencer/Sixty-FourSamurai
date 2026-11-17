@@ -73,7 +73,8 @@ through k0), clears BSS and calls main. No compression. The layouts are in `tool
 
 ## Runtime boot, Samurai Shodown 64 (2026-11-13): boots to attract mode
 
-Build and run (ROMs unpacked into `roms/sams64` and `roms/hng64`, git-ignored):
+Build and run (ROMs unpacked into `recomp/roms/sams64`, `recomp/roms/sams64_2` and `recomp/roms/hng64`, beside the
+exes; git-ignored. Moved there from `roms/` at the top on 2026-11-16; the exes still look one folder up too):
 
     powershell -ExecutionPolicy Bypass -File tools\recomp_sams.ps1 -Game sams64
     recomp\sams64.exe --headless --no-sound --frames 3000 --dump-dir frames --dump-every 250

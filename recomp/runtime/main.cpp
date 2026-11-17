@@ -16,8 +16,9 @@
 //     --ticks-per-frame N   virtual time per frame (default 50000)
 //     --io-log N            print the first N distinct hardware accesses (default 300)
 //     --trace-io            print every hardware access
-//     --roms DIR            folder with buriki/ and hng64/ (default: "roms" next to the exe, as
-//                           installed, or one folder up, as in the source tree)
+//     --roms DIR            folder with the game's folder (sams64/, sams64_2/) and hng64/ (default:
+//                           "roms" next to the exe, as in the source tree's recomp\ and when installed,
+//                           else one folder up)
 //     --bios FILE           BIOS in hng64/ (default: the menu's region, USA; headless: brom1.bin, Japan)
 //     --nvram FILE          keep the arcade's save memory in FILE (default: nvram.bin next to the exe
 //                           with a window; off when headless)
@@ -114,7 +115,7 @@ static void log_to_file_if_no_console() {
     freopen("NUL", "w", stdout);
 }
 
-// "roms" next to the exe (installed), else one folder up (the source tree: recomp\buriki.exe, roms\).
+// "roms" next to the exe (recomp\roms in the source tree, and installed), else one folder up (the older layout).
 static std::string default_rom_dir() {
     for (const char* rel : {"roms", "..\\roms"}) {
         const std::string d = exe_dir() + rel;
