@@ -3,6 +3,7 @@
 // interrupt dispatch, TLB and cache functions, word for word, at other addresses (sams_common.h; NOTES.md,
 // "Warriors Rage").
 #include "sams_common.h"
+#include <algorithm>
 #include "../frontend/settings.h"
 #include "../frontend/ui.h"
 #include "../input.h"
@@ -116,24 +117,54 @@ static int wr_theme_for(int c, int song) {
 // opponent's id is written, so the theme also follows the id when it changes just after.
 static int s_generic = -1, s_playing = -1;      // the generic track swapped, and what plays instead
 static bool s_theme_on = false;                 // a theme (or the player's file) is playing in its place
+// A fade as a fight ends is the game ending the music: for a fatality's cinematic (00 81, ~110 frames after the
+// killing blow, when the stage flag 0x802FB9BF has gone off) or at the end of a match, and the hardware goes
+// quiet. Those are let through: a fade within AFTER_FIGHT frames of a fight (the flag on for FIGHT frames or
+// more) ending, while the opponent is still the one fought. The fades as the first stage's fight starts come
+// long after any fight, and those between stages after the next opponent's theme has started: both stay
+// ignored. After one, the theme is silent until a song is asked for or the opponent changes.
+constexpr int FIGHT = 120, AFTER_FIGHT = 200;
+static int s_stage_frames = 0;                  // frames the stage flag has been on
+static int s_since_fight = 100000;              // frames since a fight was in progress
+static bool s_faded = false;                    // a fade got through: the theme isn't playing
+static int s_opp = -1;                          // the opponent whose theme it was
 static int wr_remap_song(int song) {
     const bool generic = song == 0x11 || song == 0x12 || song == 0x14 || song == 0x17 || song == 0x1A;
     if (!g_settings.char_themes || !generic) { s_generic = -1; s_theme_on = false; return -1; }
     const int theme = wr_theme_for(wr_character(hw_read8(0x802FC867u)), song);
-    if (s_theme_on && theme == s_playing) { s_generic = song; return -2; }   // already playing: don't restart it
+    if (s_theme_on && theme == s_playing && !s_faded) { s_generic = song; return -2; }   // already playing: don't restart it
+    s_faded = false;
+    s_opp = hw_read8(0x802FC867u);
     s_generic = song;
     s_playing = theme;
     s_theme_on = s_playing != song;
     return s_theme_on ? s_playing : -1;
 }
-static bool wr_keep_music(void) { return s_theme_on && g_settings.char_themes; }
+static bool wr_keep_music(void) {
+    if (!s_theme_on || !g_settings.char_themes) return false;
+    if (s_since_fight <= AFTER_FIGHT) {        // a fight just ended (or goes on): the game ends the music
+        fprintf(stderr, "[sound] fade in a fight: the theme stops (a fight just ended)\n");
+        s_faded = true;
+        return false;
+    }
+    return true;
+}
 static void wr_themes_frame(void) {
+    s_stage_frames = hw_read8(0x802FB9BFu) ? std::min(s_stage_frames + 1, 100000) : 0;
+    s_since_fight = s_stage_frames >= FIGHT ? 0 : std::min(s_since_fight + 1, 100000);
     if (s_generic < 0) return;
+    if (s_faded) {                              // silent after a fight's fade, until the opponent changes
+        if (hw_read8(0x802FC867u) == s_opp) return;
+        s_faded = false;
+        s_playing = -1;
+    }
     if (!g_settings.char_themes) { s_generic = -1; s_theme_on = false; return; }
     const int want = wr_theme_for(wr_character(hw_read8(0x802FC867u)), s_generic);
     if (want == s_playing) return;
+    s_since_fight = 100000;                     // a new opponent: the last fight's fades are over
     fprintf(stderr, "[sound] opponent changed: song %02X -> %02X\n", s_playing, want);
     s_playing = want;
+    s_opp = hw_read8(0x802FC867u);
     s_theme_on = want != s_generic;
     sound_request(0x0081);                      // fade what plays, then the theme (as the jukebox does)
     sound_request((uint16_t)(0x0100 | want));

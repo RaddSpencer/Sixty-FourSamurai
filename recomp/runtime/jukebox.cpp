@@ -208,8 +208,17 @@ extern "C" void jukebox_frame(void) {
     if (!g_scan_file.empty()) { scan_frame(f); return; }
     // Tests (env SAMS_JUKEBOX_PLAY=0105, a request code in hex): play it once the board is ready, e.g. with
     // --headless --wav to record a song for comparing with a hardware recording.
+    // A comma-separated list plays one request every 300 frames (e.g. 0101,8840,8800).
     static const char* autoplay = getenv("SAMS_JUKEBOX_PLAY");
-    if (autoplay && f == TAKE_BOARD_AT + 60) jukebox_play((uint16_t)strtoul(autoplay, nullptr, 16));
+    if (autoplay && f >= TAKE_BOARD_AT + 60 && (f - TAKE_BOARD_AT - 60) % 300 == 0) {
+        const char* p = autoplay;
+        for (uint32_t k = (f - TAKE_BOARD_AT - 60) / 300; k && p; k--) { p = strchr(p, ','); if (p) p++; }
+        if (p && *p) {
+            const uint16_t code = (uint16_t)strtoul(p, nullptr, 16);
+            if ((code >> 8) == 0x01) jukebox_play(code); else sound_request(code);   // songs fade the last one first
+            fprintf(stderr, "[jukebox] test request %04X at frame %u\n", code, f);
+        }
+    }
     std::vector<uint16_t> q;
     { std::lock_guard<std::mutex> lk(g_mu); q.swap(g_queue); }
     for (uint16_t code : q) {

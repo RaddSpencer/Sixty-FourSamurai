@@ -765,6 +765,20 @@ character's. Select-wheel order from Asura going right:
   player picks the Bust version (which button at the select screen; not checked).
 - Leaving the debug menu with the game's own button.
 
+#### Fatalities end the music (2026-11-18)
+User: at a fatality the music should stop, but with MP3s it played on. Cause: with "Character themes in
+1-player" on, every fade the game sends while a theme plays was ignored, the fatality's included. Logged with
+`SAMS_LOGREQ=1` (every request the game sends the board, with its frame) over scripted fights (player 2's health
+held low with `BURIKI_POKE=...:8021174C=00000400`, player 1 walking in with heavy slashes): the killing blow turns
+the stage flag 0x802FB9BF off, and ~108 frames later, as the cinematic of the opponent cut through starts, the
+game sends `00 81`. (The one-off `88 40` at the killing blow doesn't change the board's music; `88 BC` / `88 00`
+come at the continue screen and a fight's intro.) Now `wr_keep_music` lets a fade through within 200 frames of
+a fight (the flag on for 120 frames or more) ending, while the opponent is still the one fought; the fades as
+the first stage starts and those after the next opponent's theme has begun stay ignored. After a fade the theme
+stays silent until a song is asked for or the opponent changes. Checked: both fatalities in a 12,000-frame run
+fade the theme (an MP3, silent ~160 frames later); the stage-transition fades are still ignored. Test aid:
+`SAMS_JUKEBOX_PLAY` now takes a list (`010A,8840,8800`: one request every 300 frames).
+
 ## Music dynamics, compared with hardware recordings (2026-11-14): in progress
 
 User report: MAME's (and so the recomp's) music plays the right samples at the right pitch, but lacks
