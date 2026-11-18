@@ -30,5 +30,8 @@ void video3d_hd_snapshot(void);
 void video3d_live_tri_count(size_t* n);
 // The last snapshot, in draw order. Stays valid while the game is paused.
 const HdTri* video3d_hd_tris(size_t* count);
+// How many times wider than the arcade's 4:3 picture the last frame's 3D view was (1 = not widescreen).
+// The games' culling hooks use it to let the game send the models in the widescreen margins.
+float hd3d_wide_factor(void);
 // The 3D texture ROM (16 pages of 1024x1024 bytes) for uploading to the GPU.
 const uint8_t* video3d_texture_rom(size_t* size);

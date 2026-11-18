@@ -206,6 +206,8 @@ u32 g_below_w[WIDE_W * VIDEO_H];
 u32 g_over_w[WIDE_W * VIDEO_H];
 bool g_wide_wanted = false;    // set by the high-resolution renderer (video_set_wide_layers)
 bool g_layers_wide = false;    // this frame's layers are the wide ones
+u8 g_extend_mask = 0;          // tilemap layers whose margins mirror their edge columns (GameInfo::wide_screens)
+int g_extend_strip[4] = {};
 bool g_arena = false;          // this frame has a perspective ("floor" mode) tilemap
 // Geometry of the buffer g_draw points at: row length, the column of screen x = 0, and how many
 // columns beyond the visible area are drawn on each side.
@@ -406,6 +408,18 @@ void tilemap_draw_roz_core_line(const Rect& cliprect, int tm, const TilemapKind&
     const u32 xmask = width - 1, ymask = height - 1;
     const u32 widthshifted = width << 16, heightshifted = height << 16;
 
+    // A flat screen shown wide (GameInfo::wide_screens): this layer's margin columns sample the map at the
+    // mirrored column inside its outermost `strip` columns, back and forth, instead of the map beyond 512.
+    const bool extend = g_ext > 0 && ((g_extend_mask >> tm) & 1);
+    const u32 ex0 = startx + (u32)source_line_to_use * (u32)incyx, ey0 = starty + (u32)source_line_to_use * (u32)incyy;
+    const int estrip = std::max(1, g_extend_strip[tm]);
+    auto mirror = [&](int x) -> int {
+        if (x >= 0 && x < VIDEO_W) return x;
+        const int d = x < 0 ? -x - 1 : x - VIDEO_W, k = d % (2 * estrip);
+        const int in = k < estrip ? k : 2 * estrip - 1 - k;
+        return x < 0 ? in : VIDEO_W - 1 - in;
+    };
+
     // (unsigned: the widescreen margin makes min_x negative, and these wrap like the hardware's counters)
     startx += (u32)cliprect.min_x * (u32)incxx + (u32)source_line_to_use * (u32)incyx;
     starty += (u32)cliprect.min_x * (u32)incxy + (u32)source_line_to_use * (u32)incyy;
@@ -420,6 +434,7 @@ void tilemap_draw_roz_core_line(const Rect& cliprect, int tm, const TilemapKind&
     TileCache tc;
     for (int x = cliprect.min_x; x <= cliprect.max_x; x++, dest++, cx += incxx, cy += incxy) {
         if (x == 0 && cliprect.min_x < 0) mosaic_counter = 0;   // on screen: exactly as without the margin
+        if (extend) { const u32 xm = (u32)mirror(x); cx = ex0 + xm * (u32)incxx; cy = ey0 + xm * (u32)incxy; }
         u32 sx, sy;
         if (wraparound) { sx = (cx >> 16) & xmask; sy = (cy >> 16) & ymask; }
         else {
@@ -480,7 +495,7 @@ void get_tile_details(bool chain, u16 spritenum, u8 xtile, u8 ytile, u8 xsize, u
 
 void zoom_transpen(int gfxn, u32 code, u32 color, int flipx, int flipy, s32 xpos, s32 ypos, s32 dx, u32 dstwidth,
                    u32 zval, bool zrev, bool blend, u16 group, bool checkerboard, u8 mosaic, u8& mosaic_count_x,
-                   int curyy, u16& srcpix) {
+                   int curyy, u16& srcpix, int fill_edges = 0) {
     const Gfx& g = g_gfx[gfxn];
     code %= g.elements;
     color = g.granularity * (color % g.colors);
@@ -509,11 +524,19 @@ void zoom_transpen(int gfxn, u32 code, u32 color, int flipx, int flipy, s32 xpos
         if (zrev ? (zval >= destzptr[xdrawpos]) : (zval < destzptr[xdrawpos])) {
             if (pix != 0) { destzptr[xdrawpos] = (u16)zval; destptr[xdrawpos] = (u16)(color + pix); }
         }
+        // A screen fill in widescreen (draw_sprites_buffer): carry the outermost pixels across the margins.
+        if (fill_edges && pix != 0 && ((fill_edges & 1 && curx == 0) || (fill_edges & 2 && curx == (s32)dstwidth - 1))) {
+            const int a = (fill_edges & 1 && curx == 0) ? g_visarea.min_x - g_spr_ext : xdrawpos + 1;
+            const int b = (fill_edges & 1 && curx == 0) ? xdrawpos - 1 : g_visarea.max_x + g_spr_ext;
+            for (int xx = a; xx <= b; xx++)
+                if (zrev ? (zval >= destzptr[xx]) : (zval < destzptr[xx])) { destzptr[xx] = (u16)zval; destptr[xx] = (u16)(color + pix); }
+        }
     }
 }
 
 void draw_sprite_line(s32 curyy, s16 ypos, s16 xpos, int chainx, s32 dx, int ytileblock, int chaini, int currentsprite,
-                      int chainy, int xflip, int yflip, u16 zval, bool zsort, bool blend, u16 group, bool checkerboard, u8 mosaic) {
+                      int chainy, int xflip, int yflip, u16 zval, bool zsort, bool blend, u16 group, bool checkerboard, u8 mosaic,
+                      bool fill = false) {
     u32 srcpix_x = 0;
     u16 srcpix = 0;
     u8 mosaic_count_x = 0;
@@ -523,8 +546,9 @@ void draw_sprite_line(s32 curyy, s16 ypos, s16 xpos, int chainx, s32 dx, int yti
         srcpix_x &= 0x0fffff;
         u32 tileno; u16 pal; u8 gfxregion;
         get_tile_details(chaini, currentsprite, xdrw, ytileblock, chainx, chainy, xflip, yflip, tileno, pal, gfxregion);
+        const int fe = fill ? ((xdrw == 0 ? 1 : 0) | (xdrw == chainx ? 2 : 0)) : 0;
         zoom_transpen(gfxregion, tileno, pal, xflip, yflip, xpos, ypos, dx, dstwidth, zval, zsort, blend, group,
-                      checkerboard, mosaic, mosaic_count_x, curyy, srcpix);
+                      checkerboard, mosaic, mosaic_count_x, curyy, srcpix, fe);
         xpos += dstwidth;
     }
 }
@@ -544,6 +568,7 @@ struct SpriteJob {
     u16 group;
     bool checkerboard;
     u8 mosaic;
+    bool fill;          // a screen fill in widescreen: its edge pixels are carried across the margins
 };
 std::vector<SpriteJob> g_sprite_jobs;
 bool g_sprite_zsort = false;
@@ -559,7 +584,7 @@ void draw_sprites_line(int y) {
         const int used_ysource_pos = full_srcpix_y2 >> 16;
         draw_sprite_line(used_ysource_pos & 0xf, (s16)y, (s16)j.xpos, j.chainx, j.dx, used_ysource_pos / 0x10, j.chaini,
                          j.currentsprite, j.chainy, j.xflip, j.yflip, j.zval, g_sprite_zsort, j.blend, j.group,
-                         j.checkerboard, j.mosaic);
+                         j.checkerboard, j.mosaic, j.fill);
     }
 }
 
@@ -631,8 +656,16 @@ void draw_sprites_buffer(int hud_shift = 0) {
             const int width = (int)(((int64_t)(chainx + 1) * 0x100000 + dx - 1) / dx);
             xpos = (s16)(xpos + hud_shift_for(xpos, ypos, width, (int)full_dstheight, hud_shift));
         }
+        // Widescreen: a sprite magnified at least 4x that spans the whole 4:3 width is a screen fill (Warriors
+        // Rage's black chapter-card cover, 2 sprites of one tile at zoom 0x12 x 0x08): without this the stage
+        // shows in the margins beside it. Full-screen pictures (portraits, title) aren't magnified like that.
+        bool fill = false;
+        if (g_spr_ext > 0 && dx <= 0x4000 && !checkerboard && !mosaic) {   // dx 0x10000 = 1:1
+            const int width = (int)(((int64_t)(chainx + 1) * 0x100000 + dx - 1) / dx);
+            fill = xpos <= g_visarea.min_x && xpos + width > g_visarea.max_x;
+        }
         g_sprite_jobs.push_back({currentsprite, ypos, xpos, (int)full_dstheight, dx, dy, chainx, chainy, chaini,
-                                 xflip, yflip, zval, blend, group, checkerboard, mosaic});
+                                 xflip, yflip, zval, blend, group, checkerboard, mosaic, fill});
         currentsprite = nextsprite;
     }
     run_lines(g_visarea.min_y, g_visarea.max_y, draw_sprites_line);
@@ -894,7 +927,7 @@ void screen_update(bool split) {
         zero_frames = on ? 0 : std::min(zero_frames + 1, 1000);
         on_frames = on ? std::min(on_frames + 1, 1000) : 0;
         if (on_frames > g_game.stage_flag_settle) wide_now = true;
-        if (zero_frames >= 30) wide_now = false;
+        if (zero_frames >= (g_game.stage_flag_off ? g_game.stage_flag_off : 30)) wide_now = false;
         g_arena = wide_now;
     } else
     for (int j = 0; j < 4; j++) {
@@ -902,6 +935,25 @@ void screen_update(bool split) {
         if (!((r >> 6) & 1) || ((r >> 11) & 1) || (m_videoregs[0x00] & 0x00010000)) continue;
         const u32* clut = tilemap_clut(j);
         for (int i = 0; i < 0x1000 && !g_arena; i++) if (clut[i]) g_arena = true;
+    }
+
+    // Flat screens shown wide (GameInfo::wide_screens): which enabled layers are one of the listed pictures.
+    g_extend_mask = 0;
+    if (g_wide_wanted && g_game.n_wide_screens > 0) {
+        bool primary = false;
+        u8 mask = 0;
+        for (int tm = 0; tm < 4; tm++) {
+            if (!((get_tileregs(tm) >> 6) & 1)) continue;
+            uint64_t h = 0xcbf29ce484222325ull;
+            const u32* w = &m_videoram[tm << 14];
+            for (int i = 0; i < 0x4000; i++) h = (h ^ w[i]) * 0x100000001b3ull;
+            for (int i = 0; i < g_game.n_wide_screens; i++)
+                if (g_game.wide_screens[i].layer == tm && g_game.wide_screens[i].hash == h) {
+                    mask |= (u8)(1 << tm); g_extend_strip[tm] = g_game.wide_screens[i].strip;
+                    primary = primary || g_game.wide_screens[i].primary;
+                }
+        }
+        if (primary) g_extend_mask = mask;      // helper entries alone never make a screen wide
     }
 
     draw_sprites_buffer();
@@ -1136,6 +1188,7 @@ bool video_hd_layers(HdLayers* out) {
     out->width = g_layers_wide ? WIDE_W : VIDEO_W;
     out->margin = g_layers_wide ? WIDE_M : 0;
     out->arena = g_arena;
+    out->wide2d = g_extend_mask != 0;
     out->below = g_layers_wide ? g_below_w : g_below;
     out->over = g_layers_wide ? g_over_w : g_over;
     out->pal_3d = pal_3d;

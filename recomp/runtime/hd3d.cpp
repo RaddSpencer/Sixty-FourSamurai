@@ -6,6 +6,7 @@
 // depth test, the same "colour 0 is see-through" rule and the same 50% blend against the 2D
 // picture behind. Only the resolution changes, plus optional texture smoothing and anti-aliasing.
 #include "hd3d.h"
+#include "hw.h"
 #include "video_layers.h"
 #include "frontend/hd_hook.h"
 
@@ -43,6 +44,8 @@ ID3D11Buffer* g_vb = nullptr; size_t g_vb_cap = 0;
 ID3D11Buffer* g_cb = nullptr;
 ID3D11RasterizerState* g_rs = nullptr;
 ID3D11DepthStencilState* g_dss_3d = nullptr;  ID3D11DepthStencilState* g_dss_off = nullptr;
+ID3D11DepthStencilState* g_dss_3d_blend = nullptr;   // translucent triangles: depth test, no depth write (video3d.cpp)
+float g_hd_wide = 1.0f;   // the last frame's widescreen factor (hd3d_wide_factor)
 ID3D11BlendState* g_bs_off = nullptr;
 ID3D11SamplerState* g_samp_point = nullptr;  ID3D11SamplerState* g_samp_linear = nullptr;
 ID3D11SamplerState* g_samp_linear_clamp = nullptr;
@@ -220,7 +223,7 @@ void release_all() {
     release(g_rtv_ms); release(g_rt_ms); release(g_dsv_ms); release(g_ds_ms); release(g_srv_res); release(g_rt_res);
     g_rt_w = g_rt_h = g_rt_samples = 0;
     release(g_vs3d); release(g_ps3d); release(g_il3d); release(g_vsfs); release(g_pscomp);
-    release(g_vb); g_vb_cap = 0; release(g_cb); release(g_rs); release(g_dss_3d); release(g_dss_off);
+    release(g_vb); g_vb_cap = 0; release(g_cb); release(g_rs); release(g_dss_3d); release(g_dss_off); release(g_dss_3d_blend);
     release(g_bs_off); release(g_samp_point); release(g_samp_linear); release(g_samp_linear_clamp);
     g_dev = nullptr; g_ctx = nullptr;
 }
@@ -281,6 +284,10 @@ bool init_once() {
     D3D11_DEPTH_STENCIL_DESC dd = {};
     dd.DepthEnable = TRUE; dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL; dd.DepthFunc = D3D11_COMPARISON_LESS;
     if (FAILED(g_dev->CreateDepthStencilState(&dd, &g_dss_3d))) return false;
+    // As the software renderer: a 50%-blended pixel doesn't write depth unless BURIKI_MAME_BLEND_DEPTH is set
+    if (!getenv("BURIKI_MAME_BLEND_DEPTH")) dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+    if (FAILED(g_dev->CreateDepthStencilState(&dd, &g_dss_3d_blend))) return false;
+    dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
     dd.DepthEnable = FALSE;
     if (FAILED(g_dev->CreateDepthStencilState(&dd, &g_dss_off))) return false;
     D3D11_BLEND_DESC bd = {};
@@ -309,9 +316,29 @@ bool init_once() {
 bool wide_scene(const HdLayers& L, const HdTri* tris, size_t ntri) {
     static const bool force = getenv("BURIKI_WIDE_ALWAYS") != nullptr;
     if (force) return true;
-    if (!L.arena) return false;
+    // An arena scene stays wide for 30 frames after its last fully-wide frame: a few frames of polygons
+    // with a smaller window (an effect) otherwise dropped the picture to 4:3 for a moment, with black bars
+    // at the sides (user report, SS64). Flat screens never have the arena flag, so they still stay 4:3.
+    static int hold = 0;
+    static const bool log = getenv("SAMS_WIDE_LOG") != nullptr;   // diagnostics: why a frame stays 4:3
+    if (L.wide2d) {                               // a listed flat screen: wide unless 3D draws in a smaller window
+        for (size_t i = 0; i < ntri; i++) if (tris[i].clip_l > 0 || tris[i].clip_r < 512) return false;
+        return true;
+    }
+    if (!L.arena) { if (log && hold) fprintf(stderr, "[wide] frame %u: no arena flag\n", hw_frame_number()); hold = 0; return false; }
     for (size_t i = 0; i < ntri; i++)
-        if (tris[i].clip_l > 0 || tris[i].clip_r < 512) return false;
+        if (tris[i].clip_l > 0 || tris[i].clip_r < 512) {
+            if (log) {
+                size_t n = 0;
+                for (size_t j = 0; j < ntri; j++) n += tris[j].clip_l > 0 || tris[j].clip_r < 512;
+                fprintf(stderr, "[wide] frame %u: %zu of %zu triangles in window x %d..%d y %d..%d (tex %X pal %03X), hold %d\n",
+                        hw_frame_number(), n, ntri, tris[i].clip_l, tris[i].clip_r, tris[i].clip_t, tris[i].clip_b,
+                        tris[i].texIndex, tris[i].palOffset & 0x7ff, hold);
+            }
+            if (hold > 0) { hold--; return true; }
+            return false;
+        }
+    hold = 30;
     return true;
 }
 
@@ -361,6 +388,7 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
     // so the display isn't pushed out of a 4:3 picture.
     {
         const bool widescreen = fe_setting_aspect() == 3;
+        g_hd_wide = wide;
         const int shift = (widescreen && wide > 1.001f && fe_setting_hud_edges()) ? (int)((wide - 1.0f) * 256.0f + 0.5f) : 0;
         video_set_wide_layers(widescreen, shift);
     }
@@ -441,7 +469,7 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
         g_ctx->PSSetConstantBuffers(0, 1, &g_cb);
         g_ctx->VSSetConstantBuffers(0, 1, &g_cb);
 
-        // Draw in order, one call per run of triangles sharing a clip rectangle.
+        // Draw in order, one call per run of triangles sharing a clip rectangle and blend mode.
         // buffer x 256 is the middle of the target; 512 buffer pixels span rw / wide
         const float sx = rw / (512.0f * wide), sy = rh / 512.0f, x0 = rw * 0.5f - 256.0f * sx;
         size_t start = 0;
@@ -449,7 +477,8 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
             size_t end = start + 1;
             const HdTri& a = tris[start];
             while (end < ntri && tris[end].clip_l == a.clip_l && tris[end].clip_r == a.clip_r &&
-                   tris[end].clip_t == a.clip_t && tris[end].clip_b == a.clip_b) end++;
+                   tris[end].clip_t == a.clip_t && tris[end].clip_b == a.clip_b && tris[end].blend == a.blend) end++;
+            g_ctx->OMSetDepthStencilState(a.blend ? g_dss_3d_blend : g_dss_3d, 0);
             D3D11_RECT r = {(LONG)(x0 + a.clip_l * sx), (LONG)(a.clip_t * sy), (LONG)(x0 + (a.clip_r + 1) * sx), (LONG)((a.clip_b + 1) * sy)};
             if (a.clip_l <= 0 && a.clip_r >= 512) { r.left = 0; r.right = rw; }   // full-screen view: the whole width
             g_ctx->RSSetScissorRects(1, &r);
@@ -485,5 +514,7 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
 }
 
 } // namespace
+
+float hd3d_wide_factor(void) { return g_hd_wide; }
 
 void hd3d_install(void) { fe_set_hd_draw(hd_draw); }

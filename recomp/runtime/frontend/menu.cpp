@@ -64,6 +64,8 @@ struct Item {
     void (*text_set)(const char*);
     int (*visible)(void);            // rows that are only there some of the time (the Controls page's three views)
     int selectable;                  // IT_INFO rows that can still be chosen (a long list that scrolls: the Moves page)
+    int (*move_depth)(void);         // a Moves page move: its input is drawn with button badges; > 0 a follow-up, indented
+    int (*move_up)(void);            // a follow-up: rows up to the move it follows (its hook line reaches there)
 };
 
 static const UiHost* H;
@@ -283,7 +285,7 @@ static const Item k_audio[] = {
      get_char_themes, set_char_themes, nullptr, 0, 0, 1, 1, nullptr, 0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, char_themes_vis},
 };
 static const Item k_controls[] = {
-    INFO("Controllers", "Xbox controllers: the first one connected is player 1, the second is player 2.", info_controllers),
+    INFO("Controllers", "Xbox, PlayStation, Switch and other controllers and arcade sticks: the first one connected is player 1, the second is player 2.", info_controllers),
     CHOICE("Player", "Whose keys and buttons to change. Each row shows the keyboard key, then the controller buttons.", get_player, set_player, k_player, nullptr),
     CHOICE("Control scheme", "Ready-made controller layouts. Change any control and this becomes Custom, which is kept for you.", get_scheme, set_scheme, k_scheme, nullptr),
     CHOICE("Show", "The controls come in three groups. Choose a control and press Enter to change its key and buttons.", get_view, set_view, k_view, nullptr),
@@ -375,7 +377,7 @@ static void set_lstick_std(int v) { H->set_stick(g_ctl_player * 2, v ? 2 : 1); }
 static int get_rstick_std(void) { return H->get_stick(g_ctl_player * 2 + 1) == 2 ? 1 : 0; }
 static void set_rstick_std(int v) { H->set_stick(g_ctl_player * 2 + 1, v ? 2 : 1); }
 static const Item k_controls_std[] = {
-    INFO("Controllers", "Xbox controllers: the first one connected is player 1, the second is player 2.", info_controllers),
+    INFO("Controllers", "Xbox, PlayStation, Switch and other controllers and arcade sticks: the first one connected is player 1, the second is player 2.", info_controllers),
     CHOICE("Player", "Whose keys and buttons to change. Each row shows the keyboard key, then the controller buttons.", get_player, set_player, k_player, nullptr),
     CHOICE("Control scheme", "Standard: D-pad or left stick moves, A B X Y are the arcade's A B C D. Change any control and this becomes Custom, which is kept for you.", get_scheme, set_scheme, k_scheme_std, nullptr),
     BIND("Stick up", "The arcade stick.", 0),
@@ -440,10 +442,12 @@ template <int N> static int mv_vis(void) {
     return 1;
 }
 template <int N> static const char* mv_info(void) { return fe_movelist_input(N); }
+template <int N> static int mv_depth(void) { return fe_movelist_depth(N); }
+template <int N> static int mv_up(void) { return fe_movelist_parent_rows(N); }
 template <int... I> static std::vector<Item> mv_rows(std::integer_sequence<int, I...>) {
     std::vector<Item> v;
     (v.push_back(Item{IT_INFO, g_mv_label[I], g_mv_help[I], nullptr, nullptr, nullptr, 0, 0, 0, 0, nullptr, 0, nullptr,
-                      mv_info<I>, nullptr, nullptr, nullptr, nullptr, mv_vis<I>, 1}), ...);
+                      mv_info<I>, nullptr, nullptr, nullptr, nullptr, mv_vis<I>, 1, mv_depth<I>, mv_up<I>}), ...);
     return v;
 }
 static std::vector<Section> build_std_sections() {
@@ -742,6 +746,53 @@ static float button_glyph(float x, float cy, const char* name, float a, int righ
     return w;
 }
 
+// A move's input (movelist.cpp: arrows, "+", and the arcade's buttons as capitals), right-aligned at rx:
+// each A B C D S that isn't part of a longer word is a round badge in the Neo Geo colours.
+static int move_button(const char* s, size_t i) {
+    auto letter = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
+    if (!strchr("ABCDS", s[i]) || !s[i]) return 0;
+    size_t a = i, b = i;
+    while (a > 0 && letter(s[a - 1])) a--;
+    while (s[b + 1] && letter(s[b + 1])) b++;
+    for (size_t k = a; k <= b; k++) if (!strchr("ABCDS", s[k])) return 0;
+    return 1;
+}
+static void move_input(float rx, float cy, const char* s, uint32_t col, float a) {
+    const float bh = 28, bgap = 4;
+    float total = 0;
+    std::string run;
+    auto flush_w = [&]() { if (!run.empty()) total += uip_text_w(UI_FONT_VALUE, run.c_str()); run.clear(); };
+    for (size_t i = 0; s[i]; i++) {
+        if (move_button(s, i)) { flush_w(); total += bh + bgap; }
+        else run += s[i];
+    }
+    flush_w();
+    float x = rx - total;
+    auto flush = [&]() {
+        if (run.empty()) return;
+        uip_text(x, cy - uip_line_h(UI_FONT_VALUE) / 2, UI_FONT_VALUE, col, run.c_str());
+        x += uip_text_w(UI_FONT_VALUE, run.c_str());
+        run.clear();
+    };
+    for (size_t i = 0; s[i]; i++) {
+        if (!move_button(s, i)) { run += s[i]; continue; }
+        flush();
+        uint32_t face, ink = 0x101114FFu;
+        switch (s[i]) {
+        case 'A': face = 0xE0473FFFu; ink = 0xFFFFFFFFu; break;   // red
+        case 'B': face = 0xF0C232FFu; break;                      // yellow
+        case 'C': face = 0x4DB352FFu; break;                      // green
+        case 'D': face = 0x3B7FE0FFu; ink = 0xFFFFFFFFu; break;   // blue
+        default:  face = 0x9AA0AEFFu; break;                      // S: any slash
+        }
+        const char l[2] = {s[i], 0};
+        uip_rect(x + bgap / 2, cy - bh / 2, bh, bh, bh / 2, fade(face, a), fade(mix(face, 0x000000FFu, 0.25f), a), 1, fade(0xFFFFFF30u, a), 0);
+        text_c(x + bgap / 2 + bh / 2, vcenter(cy - bh / 2, bh, UI_FONT_SMALL), UI_FONT_SMALL, fade(ink, a), l);
+        x += bh + bgap;
+    }
+    flush();
+}
+
 static float key_glyph_w(const char* name) {
     float h = 30, w = uip_text_w(UI_FONT_SMALL, name) + 20;
     return w < h ? h : w;
@@ -872,7 +923,18 @@ static void draw_menu(float vw, float vh) {
         const char* label = it->label;
         bool quit_row = it->action == act_quit;
         if (quit_row && g_quit_armed) label = "Press again to quit";
-        uip_text(px + 62, vcenter(y, row_h, UI_FONT_BODY), UI_FONT_BODY, fade(quit_row && g_quit_armed ? COL_RED : lc, a), label);
+        float lx = px + 62;
+        if (it->move_depth && it->move_depth() > 0) {   // a follow-up: indented, hooked to the move above
+            const int d = it->move_depth();
+            const float hx = lx + (float)(d - 1) * 34 + 10;
+            lx += (float)d * 34;
+            const int up = it->move_up ? it->move_up() : 1;
+            float top_y = y - (float)(up - 1) * (row_h + gap) - gap - row_h * 0.18f;
+            if (top_y < y0) top_y = y0;                  // the move it follows has scrolled off the top
+            uip_rect(hx, top_y, 2, y + row_h / 2 + 1 - top_y, 1, fade(0xFFFFFF40u, a), fade(0xFFFFFF40u, a), 0, 0, 0);
+            uip_rect(hx, y + row_h / 2 - 1, lx - hx - 10, 2, 1, fade(0xFFFFFF40u, a), fade(0xFFFFFF40u, a), 0, 0, 0);
+        }
+        uip_text(lx, vcenter(y, row_h, UI_FONT_BODY), UI_FONT_BODY, fade(quit_row && g_quit_armed ? COL_RED : lc, a), label);
         float rx = px + W - 66, cy = y + row_h / 2;
         switch (it->type) {
         case IT_CHOICE: {
@@ -955,6 +1017,8 @@ static void draw_menu(float vw, float vh) {
                     uip_text(bx + 32, vcenter(cy - bh / 2, bh, UI_FONT_SMALL), UI_FONT_SMALL, fade(on ? COL_TEXT : COL_TEXT_DIM, a), lbl);
                     bx -= 10;
                 }
+            } else if (it->move_depth) {
+                move_input(rx, cy, it->info(), fade(sel ? COL_TEXT : COL_TEXT_DIM, a), a);
             } else {
                 text_r(rx, vcenter(y, row_h, UI_FONT_VALUE), UI_FONT_VALUE, fade(COL_TEXT_DIM, a), it->info());
             }

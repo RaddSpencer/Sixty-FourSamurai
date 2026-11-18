@@ -28,6 +28,10 @@ struct GameSetting {
 // player's place (GameInfo::extra_chars, g_char_pick).
 struct GameExtraCharacter { const char* name; uint8_t id; };
 
+// GameInfo::wide_screens. A primary entry decides that the screen is shown wide; a helper entry (primary = false)
+// only mirrors its layer's margins on a screen a primary entry matched (e.g. an empty or common layer).
+struct WideScreen { int layer; uint64_t hash; int strip; bool primary; };
+
 struct GameInfo {
     const char* name;            // MAME set name, e.g. "sams64"
     const char* title;           // window title and messages
@@ -115,6 +119,16 @@ struct GameInfo {
     // What of the picture to draw while a developers' tool is up (video.cpp): 0 everything, 1 only tilemap 0
     // (the debug menu's text) on the backdrop, 2 tilemap 0 and the 3D layer (the animation viewer).
     int (*debug_view)(void);
+    // How many frames stage_flag_ram must stay 0 before a widescreen picture goes back to 4:3 (video.cpp);
+    // 0 = 30. SS64's flag is 0 for ~100 frames at a time while the camera turns with the fighters
+    // sidestepping (D held), which dropped the picture to 4:3 mid-fight.
+    int stage_flag_off;
+    // Widescreen for flat 2D screens (menus, select screens): when an enabled tilemap layer's 16K tile words
+    // hash (FNV-1a 64 over the big-endian words, video.cpp) to one of these, the screen is shown wide and that
+    // layer's margins are filled by mirroring its outermost `strip` columns back and forth. Other layers draw
+    // their own map in the margins as usual (wrapping panoramas fill in by themselves).
+    const WideScreen* wide_screens;
+    int n_wide_screens;
 };
 
 extern const struct GameInfo g_game;

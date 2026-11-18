@@ -9,6 +9,7 @@ struct HdLayers {
     int width, margin;        // the layers are `width` x 448; the arcade's 512 columns start at `margin`
                               // (512 and 0 normally; HD_LAYER_MAX_W and HD_WIDE_MARGIN for widescreen)
     bool arena;               // a perspective floor is on screen (fights and the style intros)
+    bool wide2d;              // a flat screen listed for widescreen (GameInfo::wide_screens)
     const uint32_t* below;    // 0x00RRGGBB: everything the hardware draws before the 3D
     const uint32_t* over;     // 0xAARRGGBB: everything drawn after the 3D. A = how it combines:
                               //   0xFF opaque, 0xC0 50% blend, 0x80 additive, 0x00 nothing

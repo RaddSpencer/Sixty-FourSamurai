@@ -186,8 +186,9 @@ void stats3d_frame() {
     static uint32_t last = 0;
     const uint32_t f = hw_frame_number();
     if (!g_stats3d_on || f == last) return;
+    const bool due = f / 250 != last / 250;   // the first 3D frame of each 250 (WR draws 3D on odd frames only)
     last = f;
-    if (f % 250) return;
+    if (!due) return;
     Stats3d& s = g_stats3d;
     fprintf(stderr, "[3dstats] to frame %u: polys flat %llu textured %llu (4bpp %llu); texels set %llu clear %llu; pages",
             f, (unsigned long long)s.flat, (unsigned long long)s.textured, (unsigned long long)s.tex4,
@@ -198,8 +199,50 @@ void stats3d_frame() {
     s = {};
 }
 
+const bool g_mame_blend_depth = getenv("BURIKI_MAME_BLEND_DEPTH") != nullptr;
+
+// Diagnostic (env SAMS_TEXLOG=dir, off by default), for exporting the textures in the game's colours:
+// which texels the rasteriser reads, per texture page, palette offset and bit depth, and the 3D palette's
+// colours the first time each combination is used. Written at exit as dir/texlog_<page>_<pal>_<bpp>.bin:
+// a 1024x1024 coverage bitmap (128 KB, bit si*1024+ti, row si) then 256 palette words (00RRGGBB, big-endian).
+struct TexLogEntry { std::vector<u8> bits; u32 pal[256]; };
+std::vector<std::pair<u32, TexLogEntry>>* g_texlog = nullptr;
+std::string g_texlog_dir;
+bool g_texlog_on = [] {
+    if (const char* e = getenv("SAMS_TEXLOG")) { g_texlog_dir = e; g_texlog = new std::vector<std::pair<u32, TexLogEntry>>; }
+    return g_texlog != nullptr;
+}();
+void texlog_write() {
+    for (auto& kv : *g_texlog) {
+        char name[64];
+        snprintf(name, sizeof name, "/texlog_%X_%03X_%d.bin", kv.first >> 16, (kv.first >> 1) & 0x7ff, (kv.first & 1) ? 4 : 8);
+        if (FILE* f = fopen((g_texlog_dir + name).c_str(), "wb")) {
+            fwrite(kv.second.bits.data(), 1, kv.second.bits.size(), f);
+            for (u32 w : kv.second.pal) { const u8 be[4] = {(u8)(w >> 24), (u8)(w >> 16), (u8)(w >> 8), (u8)w}; fwrite(be, 1, 4, f); }
+            fclose(f);
+        }
+    }
+}
+TexLogEntry& texlog_entry(const RenderData& rd) {
+    static size_t last = 0;
+    const u32 key = ((u32)rd.texIndex << 16) | ((rd.palOffset & 0x7ff) << 1) | (rd.tex4bpp ? 1 : 0);
+    if (last < g_texlog->size() && (*g_texlog)[last].first == key) return (*g_texlog)[last].second;
+    for (size_t i = 0; i < g_texlog->size(); i++)
+        if ((*g_texlog)[i].first == key) { last = i; return (*g_texlog)[i].second; }
+    if (g_texlog->empty()) atexit(texlog_write);
+    g_texlog->push_back({key, TexLogEntry{}});
+    TexLogEntry& e = g_texlog->back().second;
+    e.bits.assign(1024 * 1024 / 8, 0);
+    const u32* pram = hw_phys_words(0x20200000);
+    const u32 palbase = ((hw_phys_words(0x20208000)[0x4c / 4] >> 16) & 1) ? 0x800 : 0;
+    for (int i = 0; i < 256; i++) e.pal[i] = pram[((rd.palOffset + i) & 0x7ff) | palbase];
+    last = g_texlog->size() - 1;
+    return e;
+}
+
 void render_texture_scanline(s32 scanline, s32 startx, s32 stopx, const float* start, const float* dpdx, const RenderData& rd) {
     if (scanline > 511 || scanline < 0) return;
+    TexLogEntry* tl = g_texlog_on ? &texlog_entry(rd) : nullptr;
     float z = start[0], w = start[1], light = start[2], s = start[5], t = start[6];
     const float dz = dpdx[0], dw = dpdx[1], dlight = dpdx[2], ds = dpdx[5], dt = dpdx[6];
     u16* colorBuffer = &g_color_buffer_3d[scanline * 512];
@@ -220,6 +263,7 @@ void render_texture_scanline(s32 scanline, s32 startx, s32 stopx, const float* s
                 textureS = fmodf(textureS, (float)rd.tex_mask_y); textureS += 8.0f * texPageVertOffset;
             }
             int ti = (int)textureT & 1023, si = (int)textureS & 1023;
+            if (tl) tl->bits[(si * 1024 + ti) >> 3] |= (u8)(1 << (ti & 7));
             u8 paletteEntry;
             if (rd.tex4bpp) {
                 paletteEntry = textureOffset[si * 512 + (ti >> 1)];
@@ -231,7 +275,12 @@ void render_texture_scanline(s32 scanline, s32 startx, s32 stopx, const float* s
                 u16 color = ((rd.palOffset + paletteEntry) & 0x7ff) | (lightval << 12);
                 if (rd.blend) color |= 0x800;
                 colorBuffer[x & 511] = color;
-                depthBuffer[x & 511] = z;
+                // DEVIATION FROM MAME: a 50%-blended (translucent) pixel doesn't write the depth buffer, so a
+                // surface drawn after it at the same depth still shows. Warriors Rage draws a translucent black
+                // shadow mesh of the bridge on the ground *before* the ground, at the same depth: with MAME's
+                // rule the ground then fails the depth test there and the shadow shows the dark backdrop behind
+                // it, a dark band between the ground and the backdrop. Env BURIKI_MAME_BLEND_DEPTH=1 restores MAME.
+                if (!rd.blend || g_mame_blend_depth) depthBuffer[x & 511] = z;
             }
         }
         z += dz; w += dw; light += dlight; s += ds; t += dt;

@@ -95,7 +95,7 @@ try {
 
     $objs = @(Get-ChildItem $obj -Filter gen_*.o | ForEach-Object FullName) + @($files | ForEach-Object { & $objOf $_ })
     # d3d11/dxgi: presentation; ole32: menu art (WIC). The shader compiler (d3dcompiler_47.dll) is loaded at run time.
-    & clang++ $objs -o "$Game.exe" -static -luser32 -lgdi32 -lwinmm -ld3d11 -ldxgi -lole32 -lws2_32 -lshell32 -lmfplat -lmfreadwrite -lmfuuid 2>&1 | Select-Object -First 30
+    & clang++ $objs -o "$Game.exe" -static -luser32 -lgdi32 -lwinmm -ld3d11 -ldxgi -lole32 -ldinput8 -ldxguid -lws2_32 -lshell32 -lmfplat -lmfreadwrite -lmfuuid 2>&1 | Select-Object -First 30
     if ($LASTEXITCODE) { throw "link failed" }
     "built recomp\$Game.exe"
     # The jukebox's track list: the starter (codes, empty names) when there's no tracks.ini yet. Never

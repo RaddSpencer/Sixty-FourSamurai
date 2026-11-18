@@ -95,6 +95,8 @@ int  fe_movelist_count(void);
 const char* fe_movelist_name(int i);
 const char* fe_movelist_input(int i);
 const char* fe_movelist_note(int i);
+int  fe_movelist_depth(int i);           // 0, or how many levels the move is a follow-up of the one above
+int  fe_movelist_parent_rows(int i);     // a follow-up: how many rows up the move it follows is
 int  fe_viewer_available(void);       // the game's animation viewer switch (game.h viewer_nv)
 int  fe_viewer_get(void);
 void fe_viewer_set(int on);

@@ -7,6 +7,8 @@
 #include "../trace.h"
 #include "../video.h"
 #include "../frontend/hd_hook.h"
+#include "../hd3d.h"
+#include <cstring>
 
 extern "C" {
 
@@ -101,6 +103,12 @@ static bool ss_p1_drives_p2(void) { return hw_read8(0x8006A387u) != 0 || ss_view
 static int ss_debug_view(void) { return hw_read8(0x8006A387u) ? 1 : ss_viewer_in_fight() ? 2 : 0; }
 
 // Region layouts from MAME's ROM_START( sams64 ).
+// Flat screens shown wide in widescreen (game.h WideScreen): the character select's Yuga picture (layer 3);
+// its two scrolling panoramas (layers 1, 2) wrap and fill the margins by themselves.
+static const WideScreen k_wide_screens[] = {
+    {3, 0x59942C27BE67F22Dull, 64, true},
+};
+
 const GameInfo g_game = {
     "sams64", "Samurai Shodown 64", "sams64",
     {{"002-pro1a.81", 0x0000002}, {"002-pro2a.82", 0x0000000}, {"002-pro3a.83", 0x0800002}, {"002-pro4a.84", 0x0800000}},
@@ -141,6 +149,8 @@ const GameInfo g_game = {
     ss_start_viewer,
     ss_p1_drives_p2,
     ss_debug_view,
+    150,            // stage_flag_off: stay wide through the ~100-frame zeros of the flag while the camera turns
+    k_wide_screens, (int)(sizeof k_wide_screens / sizeof k_wide_screens[0]),
 };
 
 // The engine's shared pieces are in sams_common.h; these map SS64's addresses onto them.
@@ -150,6 +160,26 @@ void game_irq_dispatch(uint8_t* rdram, recomp_context* ctx) { sams_irq_dispatch(
 // window (func_800C2D08: [gp+0xF24] + 0x4050..0x4056) and a 2D offset (func_800C13E4) from them.
 float game_view_widen(void) { return s_view_widen; }
 void game_view_hook(recomp_context* ctx) { sams_view_hook(ctx); }
+
+// End of func_800C6F08 (hook before its return, recomp/sams64.toml): it stores, every frame, the screen bounds
+// the game culls stage pieces against (func_800CD1CC -> func_800C709C projects each piece's box and drops it
+// when it falls outside x [gp+0xF50]+0x15C .. +0x160, from the view edges at 0x8000DF74 / DF5C). In widescreen
+// they are widened by the picture's extra width (hd3d_wide_factor: 1 in 4:3, so nothing changes), so the
+// ground and the stage objects in the margins are drawn. Only these bounds change: the camera, the projection
+// and the game are as the arcade has them. NOTES.md, "Culling in widescreen".
+void game_cull_hook(recomp_context* ctx) {
+    static const char* force = getenv("SAMS_CULL_WIDEN");   // tests (headless has no widescreen): a factor
+    const float k = force ? (float)atof(force) : hd3d_wide_factor();
+    if (!(k > 1.001f)) return;
+    const gpr base = ctx->r2;                     // v0 = [gp+0xF50]
+    for (int off = 0x15C; off <= 0x160; off += 4) {
+        uint32_t bits = (uint32_t)MEM_W(off, base);
+        float f; memcpy(&f, &bits, 4);
+        f *= k;
+        memcpy(&bits, &f, 4);
+        MEM_W(off, base) = (int32_t)bits;
+    }
+}
 
 // 80000800: the exception handler (crash screen at 0x800C0840 for a real exception).
 void func_80000800(uint8_t* rdram, recomp_context* ctx) { (void)rdram; sams_exception_entered("func_80000800", ctx); }

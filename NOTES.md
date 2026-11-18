@@ -285,7 +285,78 @@ the 3D target by output / (4/3) and divides x by the same factor).
   and off for other games.
 - The full-size shifted 3D window (see "Floor gap") passes the renderer's full-screen-window test.
 
-## Culling in widescreen (2026-11-13): found, not fixed yet
+## Culling in widescreen (2026-11-13, fixed 2026-11-17)
+
+**Fix (2026-11-17):** the per-piece test is found and only it is widened.
+- Stage pieces (ground tiles, rocks, trees: 0x54-byte structs from 0x80032870 on the autumn stage, made from
+  a layout in the program ROM, e.g. +0x320A00: count, then {id, model index, x, y, z, box size}) are drawn by
+  the loop at `func_800CCEEC` / `func_800CCF70`: `func_800CD1CC` drops a piece further than its +0x2C (615.0)
+  from the camera, then `func_800C709C` projects its box corners (x' = [gp+0xF50]+0x14C * x / z) and drops it
+  when they all fall outside the screen bounds **[gp+0xF50]+0x154 / +0x158 (y) and +0x15C / +0x160 (x)**;
+  `func_800CD2D4` picks the near / far model and sends it.
+- Those bounds are recomputed every game frame by `func_800C6F08` (from the view edges 0x8000DF74 / DF5C,
+  called by the camera update `func_800CCEA0`), and nothing else reads them: the camera and the projection
+  window are separate. A hook before its return ([[patches.hook]] `before_vram = 0x800C6F98` in
+  `recomp/sams64.toml`; `game_cull_hook` in `games/sams64.cpp`) multiplies the two x bounds by the last
+  frame's widescreen factor (`hd3d_wide_factor()`, 1 in 4:3, so nothing changes there).
+- Checked (headless, `SAMS_CULL_WIDEN=1.75` to force the factor): blocks wholly outside the 4:3 area per 250
+  frames 1-506 -> 2,100-2,700, blocks inside / across the edge identical, the 4:3 picture pixel-identical at
+  three fight frames, attract fingerprint unchanged (AEA96BFD898AFBC4). In a widescreen window the autumn
+  stage's ground and trees now reach both edges.
+- **Black bars at some moments** (user report): `wide_scene()` (hd3d.cpp) dropped a whole frame to 4:3 when
+  any polygon used a window smaller than the screen (effects). An arena scene now stays wide for 30 frames
+  after its last fully-wide frame. Not reproduced here (the windowed test runs opened at 640x480, 4:3):
+  **check in a widescreen window**.
+- **Warriors Rage: no culling fix needed.** It has no `func_800C1014`-style view setter or +0x15C/+0x160
+  bounds, and already sends 3,000-4,300 blocks per 250 frames wholly outside the 4:3 area (SS64 sent 1-500
+  before its fix). Checked in a 16:9 window (`--set picture_shape=3`, not saved) through a 1P game, 5 stages:
+  ground and backdrops reach both edges. (`SAMS_3DSTATS` now reports on the first 3D frame of each 250,
+  so it also works for WR, which draws 3D on odd frames.)
+- **WR episode cards in widescreen**: the black cover is two sprites of one tile magnified ~14x, exactly
+  512 wide, so the stage showed in the margins beside the card. `draw_sprites_buffer` (video.cpp) now treats
+  a sprite magnified at least 4x (dx <= 0x4000) that spans the whole 4:3 width as a screen fill and carries
+  its edge pixels across the margins (widescreen only). Checked: cards black edge to edge, fights unchanged.
+- **Flat 2D screens shown wide** (user request, 2026-11-18): `GameInfo::wide_screens` (game.h) lists tilemap
+  pictures by layer and the FNV-1a 64 hash of the layer's 16K tile words. When an enabled layer matches a
+  *primary* entry, the screen is wide (`HdLayers::wide2d`, hd3d.cpp `wide_scene`), and each matched layer's
+  margin columns sample its map at the column mirrored back and forth inside its outermost `strip` columns
+  (`tilemap_draw_roz_core_line`), so the picture's edge continues instead of the map beyond 512. Other layers
+  draw their own map in the margins (wrapping panoramas fill in). *Helper* entries (primary = false) only
+  mirror on a screen a primary matched: needed for WR's layer 2, whose hash is that of an all-zero layer.
+  - SS64 character select: Yuga picture (layer 3, strip 64); the flame / landscape panoramas (layers 1, 2,
+    2048 wide, wrapping) scroll across the full width.
+  - WR character select: gold frame on purple (layer 3, strip 40: stops before the frame ~43 columns in),
+    layer 2 (helper, strip 32: its side ornaments otherwise repeated in the margins), the JA / US logo
+    (layer 1, strip 64, during the transition into the screen).
+  - Checked in a 16:9 window: both selects fill the width (WR matches the user's mock-up); WR's attract
+    screens (title, logos, story) stay 4:3; headless picture and SS64 attract fingerprint unchanged.
+  - Adding a screen: `SAMS_PALDUMP=dir:frames` on it, `tools/render_tilemaps_hng64.py` to see the layers,
+    `tools/layer_hashes.py dir` for the hashes, then an entry in the game's `k_wide_screens`.
+- **Drops to 4:3 while the camera turns** (user, Galford's stage): caused by the stage flag, not by
+  small 3D windows. With both fighters sidestepping (D held; P1 D+Up, P2 D+Down in versus turns the camera
+  all the way round) 0x8000DF28 goes 0 for ~90-130 frames at a time, and the picture went 4:3 after 30.
+  `GameInfo::stage_flag_off` (SS64: 150) sets how long it must be 0 first (`video.cpp`). Checked in a
+  widescreen window on Hanma's stage: no drop during the fight (env `SAMS_WIDE_LOG=1` prints why a frame
+  goes 4:3, from `wide_scene()` in hd3d.cpp). Rounds still end in 4:3 after 150 frames, as before.
+- **Black triangles where Hanma's floor meets the railing** (user screenshots, 4:3 and wide; texture shimmer
+  next to them): **not culling, a texture-coordinate problem**, open. Reproduced in the software picture too
+  (versus Ukyo vs Hanma, P1 cursor 4 Right, P2 Down + 2 Right, frame 2160, JA BIOS: black wedge x 0-40,
+  y 256-268). A pixel probe showed the only polygon there is the low wood skirting along the railing (meshes
+  2A6F2A / 2A6F31 / 2A6F38, page D, 4 bpp, palette 5E0, sub-page word **0x4000**), and its texel coordinates
+  reach rows ~418-430 of page D, which hold the railing's dark bands instead of the wood strip (rows 400-414,
+  cols 736-863). The renderer (after MAME) only handles sub-page mode bit 15 (0x8000: wrap to the page mask
+  plus an offset); bit 14 alone is ignored. Wrapping bit-14 polygons the same way breaks the whole floor, so
+  the meaning of 0x4000 is still unknown (maybe a smaller wrap, e.g. 16 rows from the polygon's base). Ruled
+  out with test switches: the game's piece culling (bounds x10, distance limits raised), back-face culling,
+  the behind-camera test, far-plane clipping, MAME's skipped "weird" chunks, the translucent-depth change.
+  Next: compare the same scene in MAME, and look at other polygons using 0x4000 to infer the rule.
+- **Missing floor on Hanma's stage** (earlier, from the description alone): not reproduced. Rotation test in a 16:9 window (versus,
+  Hanma vs Hanma, P2 cursor Down then 2 Right): the picture with the widened bounds matches a run with the
+  bounds x10 and every stage piece's distance limit (+0x2C) raised to 10,000 (a few stray pixels per
+  frame). So neither cull test drops anything there. Needs a screenshot or the conditions (mode, window
+  shape, which part).
+
+Original notes:
 
 **Symptom** (user): in widescreen, pieces of the 3D floor are missing in the margins (seen on the right
 of the autumn stage).
@@ -633,6 +704,13 @@ inputs drawn as arrows (frontend/movelist.cpp). From `movelist_sams64_2.ini` nex
 build copies the starter `tools/data/movelist_sams64_2.ini` when there is none): one `[character XX]` section
 per character id, `en` / `ja` names, `move = English | Japanese | input | note`, inputs in numpad notation
 (236A is drawn ↓↘→ + A). Arrows are all drawn from the Japanese UI font so ↓ and ↘ match.
+- Buttons: a run of the capitals A B C D S not touching another letter is drawn as round badges in the Neo Geo
+  colours (A red, B yellow, C green, D blue, S = any slash grey; menu.cpp `move_input`); "Close" or "N" stay
+  text, and a lower-case letter is always text.
+- Follow-ups: a leading `>` on the name (one per level: `move = > Second hit | | 236S`, `>> Third hit`), or
+  `followup = ...` for one level, draws the move indented under the one above with a hook line
+  (`fe_movelist_depth`, `Item::move_depth`). A follow-up is at most one level deeper than the move above it.
+  Leading spaces can't indent (lines are trimmed).
 - Character ids: 0x802FC863 (player 1) and 0x802FC867 (player 2), `GameInfo::char_id_ram`. The select wheel's
   14 slots give 20 21 03 06 05 0A 00 09 02 01 04 07 08 (and 09 again); the computer's opponents also used
   14 and 18. Haohmaru is 00 and Asura 20 (matched by picture); the rest are not named yet. With the USA BIOS
@@ -867,9 +945,176 @@ The format (details in the tool's docstring):
 - Bank 14 is also offered as bank 128 (players route channel 10 there).
 - **Running four game instances at once plus a Python renderer exhausted the user's RAM**: one at a time.
 
+## Controllers other than Xbox: DirectInput (2026-11-17)
+
+PlayStation and Switch controllers, arcade sticks and other USB / Bluetooth pads now work alongside Xbox
+(XInput) pads, for both players and the pause menu (`frontend/fe_input.cpp`). Plain Win32: DirectInput 8,
+linked `-ldinput8 -ldxguid` (both static libraries in llvm-mingw; the exe still needs only Windows' DLLs).
+- **Finding pads:** a thread of its own with a hidden top-level window enumerates game controllers at the
+  start and again 0.5 s after Windows broadcasts `WM_DEVICECHANGE` (enumerating can be slow on some PCs, so
+  it never runs on the game's thread). Up to four DirectInput pads. `pad_poll` reads them on the game's
+  thread (`Poll` + `GetDeviceState`, under an SRW lock).
+- **No pad twice:** XInput pads also appear in DirectInput. A device whose path has `IG_` is XInput's, and so
+  is every other device with the same vendor:product: the GameSir pad here brings three more HID interfaces
+  (`mi_01&col03`, `mi_01&col04`, `mi_02`) that DirectInput lists as game controllers. Microsoft's own
+  pads (vendor 045E) are also left to XInput, and devices with no buttons, or no stick and no hat, are
+  skipped. Steam Input or DS4Windows making a virtual Xbox pad for a PlayStation pad still gives two pads
+  (hide the real one with HidHide, or turn the tool off).
+- **Players:** XInput pads first (slot order), then DirectInput pads in the order they were found; the first
+  connected is player 1, the second player 2, as before.
+- **Buttons:** each pad's buttons are put onto the Xbox names by position, so bindings, the ready-made
+  scheme, controls.ini and the menu's Controls page (remap by pressing a button) work unchanged for any pad:
+  bottom face button = A, right = B, left = X, top = Y. PlayStation pads (vendor 054C) number theirs
+  Square Cross Circle Triangle L1 R1 L2 R2 Share Options L3 R3 PS Touchpad; Switch pads (057E) and others
+  B A Y X / 1 2 3 4, L R ZL ZR, - +, stick clicks, Home Capture. Buttons 13-18 are new sources EX1-EX6
+  (`ex1`... in controls.ini). The hat is the D-pad, X/Y the left stick, Z/Rz (or Rx/Ry when there is no
+  Z/Rz) the right stick. The menu and its toasts show the buttons in the player's own pad's names (Cross,
+  Circle...; B A Y X ZL ZR on Switch; #1 #2 ... on other pads); the Controls page badges show the pad's name.
+- **Not checked with a real non-Xbox pad yet** (none here). Checked: the GameSir XInput pad is no longer
+  doubled; read through DirectInput instead (`SAMS_DINPUT_ALL=1`) it opens, is polled, the right stick is
+  found on Rx/Ry and the sticks rest at 0. SS64's 3,000-frame fingerprint is still AEA96BFD898AFBC4; both
+  games build.
+- Switches: `SAMS_NO_DINPUT=1` (XInput only), `SAMS_DINPUT_ALL=1` (every pad through DirectInput, XInput not
+  used: for trying the DirectInput path with an Xbox pad), `SAMS_PADLOG=1` (log each pad's buttons and
+  sticks when they change: the way to check a new pad's numbering).
+
+## GGPO: assessment (2026-11-17): not worth replacing the netplay with
+
+The runtime has its own rollback netplay from ReBuriki (`netplay.cpp`, `savestate.cpp`, `pagestate.cpp`;
+`docs/ReBuriki-NOTES.md`, "Online play"). [GGPO](https://github.com/pond3r/ggpo) (MIT) was looked at as a
+replacement or wrapper. Conclusion: it would not gain enough for the work, and it does not touch the part
+that stops online play on SS64 and Warriors Rage today.
+- **What blocks online play here is not the netcode.** States can only be saved and put back at a frame
+  boundary where the game waits in its main loop with the same host stack (savestate.h). `netplay.cpp`
+  still has Buriki One's wait point (`WAIT_SP` 0x803FFFC0 in `func_800080B0`); each game needs its own
+  found and checked, plus the save-memory and sound-board checks. GGPO needs exactly the same.
+- **GGPO's model does not fit a recompiled game.** GGPO drives the frame loop: on a rollback it calls
+  `load_game_state` and then the game's `advance_frame` callback, which must run one whole frame and return.
+  Here the frame is the recompiled game's own native code running on the thread's stack; the runtime only
+  gets control at the frame boundary hook, and a rollback is "put the state back, return into the game,
+  and let it reach the next boundaries". Running a frame from inside a callback would need the game moved
+  onto a fiber (switch to it for a frame, switch back at the boundary), a large change touching hw_events,
+  the save-state rules and the stack checks.
+- **GGPO assumes every frame can be saved.** It saves each frame in `ggpo_advance_frame` and may roll back to
+  any frame in its window, with a fixed maximum prediction. Start-up and scene changes here are not wait
+  points, so the netplay already plays them in lockstep and only guesses where a state is kept. GGPO has
+  no "this frame cannot be saved" or "wait for confirmed input now"; it would have to be patched.
+- **Sound:** the sound board runs forward only and the netplay drops / delivers late the sound commands of
+  replayed frames. GGPO knows nothing of this; that code stays either way.
+- **What GGPO has that the netplay lacks:** spectators, more than two players, a well-used time-sync
+  (frame advantage) scheme, and a sync-test mode. The netplay already has the rest: UDP link, input delay,
+  up to 8 frames guessed, resent unacknowledged inputs, memory fingerprints every 60 frames ("OUT OF STEP"),
+  build and ROM checks, the host's save memory sent at the start, a simulated bad connection and
+  `tools\netplay_test.py`. Its pacing (`pace`) is marked not tuned; GGPO's frame-advantage averaging could be
+  copied into it as an idea without the library. Neither does NAT traversal, and GGPO's protocol does not
+  link to anything else (Fightcade uses its own fork inside its own emulators), so no outside network to join.
+- **Building it:** MSVC/CMake-first C++; a mingw build needs small patches. Not hard, not the issue.
+- **If done anyway**, the smallest sound route is a wrapper that leaves GGPO only the input exchange and
+  timing and keeps our own states and rollback; that is most of GGPO thrown away.
+- **Recommended instead:** find SS64's and Warriors Rage's main-loop wait points (`WAIT_SP` and the function
+  per game in `GameInfo`), run `tools\netplay_test.py` on each, then show the Online page for them; later,
+  tune `pace` with frame-advantage averaging and add spectators if wanted.
+
+## SS64 win quotes and 2D pictures (2026-11-17): extracted
+
+Output (ROM-derived, git-ignored): `work/ss_winquotes/out/quotes/` (46 PNGs, Japanese left and English right
+at their screen positions, in-game colours; `quotes.txt` transcribes both languages; `index.txt` gives layout
+addresses and picture ids) and `work/ss_winquotes/out/pictures/` (every sprite picture, see below). Scripts are
+in `work/ss_winquotes/` (`frames.py`, `quotes.py`, `final_quotes.py`, `export_all.py`, `runchar.sh`).
+
+### When a quote shows
+After the KO, instead of the win pose, the camera spirals in on the winner, the picture fades to an ink
+portrait on paper and the quote is written over it. The game decides at the KO (around 0x800D749C): the
+winner's +0x2A4 (character struct, halfword) is set to 1 only when
+- the winner's health (+0x204, 0x10000 = full) is **at most 0x8000** (half) and the loser's is 0;
+- the loser is not character 0x0B or 0x0D-0x0F, and the winner is not 0x0D;
+- func_80158EFC returns 0 and [gp-0x2640], [gp-0x2200] are 0; the winner's +0x52 bit 1 is clear.
+FUN_800D76E8 then calls FUN_80141894(+0x2A4 - 1): 0 starts task 0x8A (the quote portrait,
+func_80140CE0), 1 task 0x59 (0x5A when debug DIP 4 bit 0x02 is set), 2 task 0x5A. **Any button press skips the
+portrait** (scripted runs that kept attacking never saw one). Tasks: table of functions at 0x8006BDE0, slots
+at 0x8005C080 (0x68 bytes, id at +4), FUN_80119ACC allocates one.
+- Character structs: player 1 at 0x8003DBD0, player 2 at 0x8003DEA8 (stride 0x2D8); +0x2 character id,
+  +0x204 health. (0x8005E208 / 20C are only the health-bar copies.)
+- Reproduce: `BURIKI_POKE=0-99999:1F80204B=00;3100-3100:8003E0AC=00000100;2400-99999:8003DDD4=00008000`
+  (1-round matches, player 2 one hit from death once, player 1 held at half health), attack until just before
+  the KO, then no input (`work/ss_winquotes/runchar.sh`, with each character's KO frame).
+
+### Which quote
+FUN_80140204(character, variant, opponent's character) picks the layout: Japan region (settings +0x60 = 0)
+uses the table at **0x802C00D8**, others at **0x802C0258** (program +1E3F38 / +1E40B8); entry =
+table + character*24 + variant*12 + random(0-2)*4 (a few character/opponent pairs force a pick). 16 rows:
+0 Haohmaru, 1 Nakoruru, 2 Genjuro, 3 Ukyo, 4 Galford, 5 Hanzo, 6 Kazuki, 7 Sogetsu, 8 Hanma, 9 Shiki,
+10 Rimururu, 11-15 filler (Rimururu's Japanese layouts). Each row holds 4 distinct quotes (Shiki 6, Ukyo 2),
+and the Japanese and English entries at the same position are the same quote. A layout is a list of
+{x, y, picture id} (32-bit each) ending with {0, 0} and 0xFFFFFFFF; the text task is 0x91 (0x90 for Galford
+in Japan). Colours: the text uses 8 bpp sprite palette bank 0x0A, loaded per quote.
+
+### Both languages are pictures
+The quotes are not text: the English and the Japanese lines are brush-lettered sprite pictures (that is why
+searching the ROM for the English line finds nothing at any encoding).
+- **Picture records**: index at program **+0x3C0000** (2,366 32-bit offsets from 0x3C0000); a record is
+  `01 05 w-1 h-1`, the high 16 bits of the tile number, then w*h low 16-bit words (0 = empty cell), or
+  `02 05 w-1 h-1 hi lo` for w*h consecutive tiles. Tile numbers step by 2 (8 bpp); the sprite8 character is
+  tile >> 1, cells are 16x16, row-major. The same bank holds the HUD, names, endings (English and Japanese
+  text pages), the ink portraits and the quote lines.
+- The whole bank, coloured where captured, is in the 2D asset export below (`work/ss_assets_out/pictures/`).
+
+## 2D assets and textures of both games, in the game's colours (2026-11-17)
+
+User request: every 2D picture and texture, in the palettes the game uses. All output is ROM-derived and
+git-ignored: `work/ss_assets_out/` (SS64) and `work/wr_assets_out/` (Warriors Rage), each with an `index.txt`
+per folder. Palettes are the raw palette RAM (fades are written into it by the game, so faded copies exist).
+
+| Folder | SS64 | Warriors Rage |
+| --- | --- | --- |
+| `pictures/` (sprite picture records, whole) | 2,366: 838 in captured colours (`colour/`), 1,528 grey (`grey/`) | not decoded (see below) |
+| `sprites/` (as drawn, `SAMS_GFXEXPORT`) | - | 2,062 (one per tile / palette / chain size, brightest copy) |
+| `backgrounds/` (tilemap layers, whole map) | 1,183 + 1,456 colour variants (`variants/`) | 193 + 1,702 variants |
+| `textures/` (3D, drawn texels only) | 150 page / palette combinations | 60 |
+| quotes | `work/ss_winquotes/out/quotes/` (46, Japanese + English) | WR session's `work/wr_winquotes/` |
+
+How they were captured: per game, a full one-player game with every character (SS64: 11, WR: 13, both
+BIOSes; P1 held at full health, P2 one hit from death, 1-round matches) plus the attract mode, logging every
+30 frames the sprite list (`BURIKI_SPRITES`), palette RAM + tilemap RAM (`SAMS_PALDUMP`), and the texture log.
+Scripts: `work/ss_assets/charrun2.sh`, `endrun.sh`, `work/wr_assets/wrrun.sh`; merging:
+`work/ss_winquotes/export_all.py` (pictures), `merge_tilemaps.py`, `merge_gfxexport.py`.
+- **Tools** (`tools/`): `render_tilemaps_hng64.py` draws each enabled tilemap layer whole from `vram_*.bin` +
+  `pal_*.bin` (decoding as video.cpp's `tilemap_pixel`), dedupes, and counts how many dumps each picture was
+  on screen; `merge_tilemaps.py` groups pictures with the same tile words and keeps the most-seen colours as
+  the main one. `export_textures_hng64.py` writes each (page, palette offset, bpp) seen in `SAMS_TEXLOG`
+  captures, only the texels drawn (holes up to 6 texels closed), cropped.
+- **`SAMS_TEXLOG=dir`** (video3d.cpp, off by default): per texture page / palette offset / depth, a bitmap of
+  the texels the rasteriser read and the 256 palette colours at first use, written at exit.
+- **Backgrounds**: SS64 draws 3D on even frames, WR on odd (OBJDUMP frames must match). Fade and flash
+  variants (red KO flash, white-outs) are in `variants/`; the main picture is the one on screen longest.
+- **SS64 pictures still grey**: mostly the endings, staff roll, GAME OVER / draw screens. No story ending was
+  reached: after Yuga the runs go to the ranking / name entry and back to the attract mode, whatever frame the
+  input stops (cut points every 300 frames tried); probably the 1-round setting or the health pokes. Not
+  pursued.
+- **WR picture records**: the same `01 05 w h` format, index at program **+0x800000** (3,251 entries), but
+  type-2 records are 12 bytes (an extra word, e.g. 0x0010ED5C) and their tile numbers (0x400E0) are not the
+  ones drawn (0x276AE for the same picture, a different offset per picture): WR maps them through something
+  not decoded. So WR's sprites are the captured ones, in hardware chains (at most 16 tiles wide: wide
+  pictures come in pieces).
+
+## Warriors Rage: dark band between the ground and the backdrop (2026-11-17): fixed
+
+**Symptom** (user): a dark strip between the ground and the 2D backdrop (e.g. under the bridge stage's wall).
+**Cause:** the stage has a translucent (chunk bit 0x4000) black shadow mesh (polygon ROM 0x707D, palette 0x410,
+4 bpp) lying on the ground plane, drawn *before* the ground (0xD080, palette 0x420) at the same depth. With
+MAME's rule a translucent pixel writes depth like any other, so the ground then fails the depth test there,
+and the shadow is blended over the dark backdrop instead of over the ground.
+**Fix** (video3d.cpp `render_texture_scanline`, hd3d.cpp: a depth state without depth write for runs of
+blended triangles): 50%-blended pixels test depth but don't write it, so the ground drawn after them shows.
+Env `BURIKI_MAME_BLEND_DEPTH=1` restores MAME's rule. Checked in the software picture (frame 3600 of the 1P
+script): the floor reaches the backdrop in its own colour; the HD path uses the same rule (not checked in a
+window). Side effect to watch: a translucent effect drawn before an opaque object behind it is now hidden
+by it (none seen).
+
 ## Next
 
-1. Find SS64's per-model cull test and widen only it in widescreen (see above).
+1. Check the widescreen fixes in a window: SS64 stage culling and the black-bar hold; apply the culling
+   fix to Warriors Rage (see "Culling in widescreen").
 2. Arranged soundtrack: try real files in a window; a list of every song number.
 3. Real SS64 artwork for the menu picture. Resource export: Warriors Rage 2D and text done (see "Resource export"); Japanese ending text decoding, other characters' endings, glTF models/animations; SS64 not tried with the tools yet.
 4. Warriors Rage: culling; character names and moves for the move list (see "Not done yet for Warriors Rage").

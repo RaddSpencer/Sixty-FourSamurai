@@ -9,6 +9,18 @@
 // A move is "English name | Japanese name | input | note" (the last three may be empty). Inputs use numpad
 // notation, drawn as arrows: 1 ↙ 2 ↓ 3 ↘ 4 ← 6 → 7 ↖ 8 ↑ 9 ↗ (5 = neutral); the buttons are the arcade's
 // A B C D (S = any slash, A, B or C). "+" and spaces are kept, e.g. "236A", "41236 + C", "AB", "[4] 6A".
+// The buttons are drawn as round badges in the Neo Geo colours (A red, B yellow, C green, D blue, S grey):
+// any run of the capitals A B C D S that doesn't touch another letter ("AB", "236S", "C, C, C"); other words
+// stay text ("Close", "hold", "N"). To keep such a capital as a letter, write it in lower case.
+//
+// A follow-up (a move done after the one above it: a rekka's second and third hits, a throw's extra input) is
+// marked with ">" at the start of its name, one ">" per level, and is drawn indented under its parent:
+//
+//   move = Rekka | | 236S
+//   move = > Second hit | | 236S
+//   move = >> Third hit | | 236S
+//
+// "followup = ..." is the same as "move = > ...". (Leading spaces can't indent a line: they are trimmed.)
 #include "ui.h"
 #include "frontend.h"
 #include "../game.h"
@@ -22,7 +34,7 @@
 
 namespace {
 
-struct Move { std::string en, ja, input, note; };
+struct Move { std::string en, ja, input, note; int depth = 0; };
 struct Character { int id = -1; std::string en, ja; std::vector<Move> moves; };
 
 std::vector<Character> g_chars;
@@ -33,6 +45,7 @@ const Character* g_cur = nullptr;
 std::vector<std::string> g_rows;           // per move: its name in the chosen language
 std::vector<std::string> g_inputs;         // per move: the input, drawn with arrows
 std::vector<std::string> g_notes;
+std::vector<int> g_depths;                 // per move: 0, or how many levels it is a follow-up
 std::string g_title;
 
 std::string trim(const std::string& s) {
@@ -77,10 +90,16 @@ void load() {
         const std::string k = trim(l.substr(0, eq)), v = trim(l.substr(eq + 1));
         if (k == "en") cur->en = v;
         else if (k == "ja") cur->ja = v;
-        else if (k == "move") {
+        else if (k == "move" || k == "followup") {
             std::vector<std::string> p = split_bar(v);
             p.resize(4);
-            cur->moves.push_back({p[0], p[1], p[2], p[3]});
+            int depth = k == "followup";
+            size_t n = 0;
+            while (n < p[0].size() && (p[0][n] == '>' || p[0][n] == ' ' || p[0][n] == '	')) depth += p[0][n++] == '>';
+            p[0] = p[0].substr(n);
+            // a follow-up needs a move above it, at most one level further in
+            const int most = cur->moves.empty() ? 0 : cur->moves.back().depth + 1;
+            cur->moves.push_back({p[0], p[1], p[2], p[3], depth < most ? depth : most});
         }
     }
     fclose(f);
@@ -124,7 +143,7 @@ void refresh(void) {
     for (const Character& c : g_chars) if (c.id == id) g_cur = &c;
     if (!g_cur && g_game.character_of && id >= 0)
         for (const Character& c : g_chars) if (c.id == g_game.character_of(id)) g_cur = &c;
-    g_rows.clear(); g_inputs.clear(); g_notes.clear();
+    g_rows.clear(); g_inputs.clear(); g_notes.clear(); g_depths.clear();
     char t[160];
     if (!g_cur) {
         snprintf(t, sizeof t, "Character %02X: no moves listed yet", id & 0xFF);
@@ -138,6 +157,7 @@ void refresh(void) {
         g_rows.push_back(g_japanese && !m.ja.empty() ? m.ja : (!m.en.empty() ? m.en : m.ja));
         g_inputs.push_back(arrows(m.input));
         g_notes.push_back(m.note);
+        g_depths.push_back(m.depth);
     }
 }
 
@@ -154,3 +174,9 @@ int fe_movelist_count(void) { refresh(); return (int)g_rows.size(); }
 const char* fe_movelist_name(int i) { return i < (int)g_rows.size() ? g_rows[i].c_str() : ""; }
 const char* fe_movelist_input(int i) { return i < (int)g_inputs.size() ? g_inputs[i].c_str() : ""; }
 const char* fe_movelist_note(int i) { return i < (int)g_notes.size() ? g_notes[i].c_str() : ""; }
+int fe_movelist_depth(int i) { return i < (int)g_depths.size() ? g_depths[i] : 0; }
+int fe_movelist_parent_rows(int i) {
+    const int d = fe_movelist_depth(i);
+    for (int j = i - 1; j >= 0; j--) if (g_depths[j] < d) return i - j;
+    return 0;
+}

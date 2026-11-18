@@ -244,7 +244,7 @@ static void apply(int save) {
 }
 
 static void host_settings_changed(void) { apply(1); }
-static const char* host_controller_name(int i) { return pad_player_connected(i) ? "Xbox controller" : nullptr; }
+static const char* host_controller_name(int i) { return pad_player_name(i); }
 static void host_start_capture(int action) { g_capture = action; g_capture_t = 0; }
 static int host_capturing(void) { return g_capture; }
 static void host_reset_bindings(void) { bind_defaults(); }
@@ -475,8 +475,8 @@ static void controller(float dt) {
             while (!(p & (1u << src))) src++;
             const int r = bind_toggle_pad(g_capture, src);
             char b[96];
-            if (r > 0) snprintf(b, sizeof b, "%s added", pad_src_name(src));
-            else if (r == 0) snprintf(b, sizeof b, "%s taken off", pad_src_name(src));
+            if (r > 0) snprintf(b, sizeof b, "%s added", bind_src_name(g_capture, src));
+            else if (r == 0) snprintf(b, sizeof b, "%s taken off", bind_src_name(g_capture, src));
             else snprintf(b, sizeof b, "Three buttons at most: press one of them to take it off");
             if (r < 0) ui_toast(b);
             g_capture_t = 0;                      // the box stays open for more

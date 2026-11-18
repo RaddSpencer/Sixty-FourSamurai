@@ -83,10 +83,16 @@ bool video_focused(void);
 enum { FB_UP, FB_DOWN, FB_LEFT, FB_RIGHT, FB_B1, FB_B2, FB_B3, FB_B4, FB_START, FB_COIN,
        FB_SELECT, FB_OTHER, FB_GUARD, FB_COUNT, FB_ARCADE = FB_SELECT };
 enum { SRC_NONE = 0, SRC_DUP, SRC_DDOWN, SRC_DLEFT, SRC_DRIGHT, SRC_START, SRC_BACK, SRC_LS, SRC_RS,
-       SRC_LB, SRC_RB, SRC_A, SRC_B, SRC_X, SRC_Y, SRC_LT, SRC_RT, SRC_COUNT };
+       SRC_LB, SRC_RB, SRC_A, SRC_B, SRC_X, SRC_Y, SRC_LT, SRC_RT,
+       SRC_EX1, SRC_EX2, SRC_EX3, SRC_EX4, SRC_EX5, SRC_EX6,   // DirectInput pads' buttons past the twelfth (PS, Home, ...)
+       SRC_COUNT };
+// Controllers are XInput pads and DirectInput ones (PlayStation, Switch, arcade sticks, other USB pads). A
+// DirectInput pad's buttons are put on the Xbox names by position (fe_input.cpp), so one binding works on
+// any controller; the menu shows them in that controller's own names.
 void pad_init(void);
 void pad_poll(void);                       // once per displayed frame
 int  pad_player_connected(int player);
+const char* pad_player_name(int player);   // "Xbox controller", the pad's product name, or NULL
 uint32_t pad_held_all(void);               // SRC_* bits held on any connected pad
 int  pad_stick_dir(void);                  // left stick on any pad: bit0 up, 1 down, 2 left, 3 right
 // remappable actions: player * 16 + FB_*
@@ -105,7 +111,8 @@ void bind_defaults(void);
 int  bind_deadzone_percent(void);
 void bind_set_deadzone_percent(int p);
 void bind_save(void);
-const char* pad_src_name(int src);
+const char* pad_src_name(int src);         // Xbox names
+const char* bind_src_name(int action, int src);   // in the names of that player's controller
 bool keys_bound_held(void);                // any key a player uses is held (for the after-menu block)
 
 // ---- menu host (fe_menu_host.cpp) ----

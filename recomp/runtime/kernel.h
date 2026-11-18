@@ -15,6 +15,7 @@
 extern "C" {
 #endif
 void game_view_hook(recomp_context* ctx);
+void game_cull_hook(recomp_context* ctx);
 #ifdef __cplusplus
 }
 #endif

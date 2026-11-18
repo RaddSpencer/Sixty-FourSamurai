@@ -187,6 +187,17 @@ static uint32_t wr_start_viewer(void) {
 }
 
 // Region layouts from MAME's ROM_START( sams64_2 ) (mame -listxml sams64_2).
+// Flat screens shown wide in widescreen (game.h WideScreen; hashes from SAMS_PALDUMP vram dumps): the
+// character select's gold frame on purple (layer 3; the strip stops before the frame, ~43 columns in), its side
+// ornaments (layer 2: repeats past 512, so its margins mirror its own edge instead) and the Japanese / English
+// logo over it (layer 1).
+static const WideScreen k_wide_screens[] = {
+    {3, 0xDAFB3EB31F111925ull, 40, true},
+    {2, 0x9C1BDA7F8C872325ull, 32, false},   // (this is the hash of an all-zero layer: helper only)
+    {1, 0x24CB65817CB0FD65ull, 64, true},
+    {1, 0xED5F72E228EBC26Dull, 64, true},
+};
+
 const GameInfo g_game = {
     "sams64_2", "Samurai Shodown 64: Warriors Rage", "sams64_2",
     {{"005pr01a.81", 0x0000002}, {"005pr02a.82", 0x0000000}, {"005pr03a.83", 0x0800002}, {"005pr04a.84", 0x0800000},
@@ -228,6 +239,10 @@ const GameInfo g_game = {
     nullptr,                    // frame_hook
     1200,                       // start-up over: BIOS tests and warning, before the HNG64 logo
     wr_start_viewer,
+    nullptr,                    // p1_drives_p2
+    nullptr,                    // debug_view
+    0,                          // stage_flag_off: the usual 30 frames
+    k_wide_screens, (int)(sizeof k_wide_screens / sizeof k_wide_screens[0]),
 };
 
 void game_irq_dispatch(uint8_t* rdram, recomp_context* ctx) { sams_irq_dispatch(rdram, ctx); }
