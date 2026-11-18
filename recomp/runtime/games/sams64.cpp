@@ -87,6 +87,19 @@ static uint32_t ss_start_viewer(void) {
     return 2700;
 }
 
+// The developers' tools read player 2's buttons (the debug menu: player 2's A enters, C returns; the viewer:
+// player 2's Up / Down, A, B, C ...), so with one controller they seemed dead. While the debug menu is up
+// (its byte 0x8006A387) or a fight runs with the viewer switch on (save memory +2011 bit 0x80, stage flag
+// 0x8000DF28), player 1's controls drive player 2 too (game.h p1_drives_p2), and the picture shows only the
+// tool: the debug menu's text layer alone, the viewer's text and the 3D characters (game.h debug_view).
+static bool ss_viewer_in_fight(void) {
+    const uint32_t* w = hw_phys_words(0x1F802010u);
+    const bool on = w && ((uint8_t*)w)[(0x2011 & 3) ^ 3] & 0x80;
+    return on && hw_read8(0x8000DF28u) != 0;
+}
+static bool ss_p1_drives_p2(void) { return hw_read8(0x8006A387u) != 0 || ss_viewer_in_fight(); }
+static int ss_debug_view(void) { return hw_read8(0x8006A387u) ? 1 : ss_viewer_in_fight() ? 2 : 0; }
+
 // Region layouts from MAME's ROM_START( sams64 ).
 const GameInfo g_game = {
     "sams64", "Samurai Shodown 64", "sams64",
@@ -126,6 +139,8 @@ const GameInfo g_game = {
     ss_frame,
     1350,           // start-up over: BIOS tests and warning, just before "PRESENTED BY"
     ss_start_viewer,
+    ss_p1_drives_p2,
+    ss_debug_view,
 };
 
 // The engine's shared pieces are in sams_common.h; these map SS64's addresses onto them.

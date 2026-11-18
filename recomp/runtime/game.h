@@ -109,6 +109,12 @@ struct GameInfo {
     // --start-viewer: schedule what gets the game into its animation viewer (input.h input_schedule_*) and
     // return the frame by which it is there (run up to it unseen). nullptr: no such shortcut.
     uint32_t (*start_viewer)(void);
+    // The developers' tools read player 2's buttons (SS64): while this returns true, player 1's directions and
+    // buttons (not Start or coin) are copied to player 2, so one controller works them (input.cpp).
+    bool (*p1_drives_p2)(void);
+    // What of the picture to draw while a developers' tool is up (video.cpp): 0 everything, 1 only tilemap 0
+    // (the debug menu's text) on the backdrop, 2 tilemap 0 and the 3D layer (the animation viewer).
+    int (*debug_view)(void);
 };
 
 extern const struct GameInfo g_game;

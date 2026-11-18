@@ -28,6 +28,7 @@
 #include <string>
 #include <thread>
 extern int g_backdrop_override;   // hw.cpp: 0xRRGGBB for the picture's empty background (debug menu), or -1
+static int g_debug_view = 0;      // game.h debug_view, for this frame
 
 VideoConfig g_video_cfg;
 
@@ -447,6 +448,7 @@ void draw_tilemap(int tm, int line) {
     // Diagnostics: env BURIKI_HIDE_TM = bit mask of tilemap layers (0-3) to skip.
     static const int hide = getenv("BURIKI_HIDE_TM") ? atoi(getenv("BURIKI_HIDE_TM")) : 0;
     if (hide & (1 << tm)) return;
+    if (g_debug_view && tm != 0) return;      // a developers' tool is up: only its text layer (game.h debug_view)
 
     const TilemapKind& k = global_dimensions == 0 ? (big ? TM_16x16 : TM_8x8) : (big ? TM_16x16_ALT : TM_8x8);
     Rect clip = g_visarea;
@@ -582,6 +584,7 @@ int hud_shift_for(int x, int y, int w, int h, int shift) {
 
 void draw_sprites_buffer(int hud_shift = 0) {
     memset(m_sprite_bitmap, 0, sizeof(m_sprite_bitmap));
+    if (g_debug_view) { g_sprite_jobs.clear(); return; }   // (no sprites behind a developers' tool)
     const int spriteoffsx = (m_spriteregs[1] >> 0) & 0xffff;
     const int spriteoffsy = (m_spriteregs[1] >> 16) & 0xffff;
     const bool zsort = !((m_spriteregs[0] >> 24) & 1);
@@ -745,6 +748,7 @@ void mixsprites_test(u16 priority, int y) {
 u32 m_fbscroll0() { return hw_phys_words(0x30000008)[0]; }
 
 void draw_3d_layer() {
+    if (g_debug_view == 1) return;            // the debug menu: no 3D behind it
     const u16 palbase = ((m_tcram[0x4c / 4] >> 16) & 1) ? 0x800 : 0x000;
     const int ysize = g_visarea.max_y - g_visarea.min_y;
     if (!ysize || (fbcontrol(0) & 0x01)) return;
@@ -862,6 +866,7 @@ void draw_to_picture() { g_draw = g_bitmap; g_stride = VIDEO_W; g_xoff = 0; g_ex
 
 void screen_update(bool split) {
     g_layers_ok = false;
+    g_debug_view = g_game.debug_view ? g_game.debug_view() : 0;
     update_visarea();
     update_all_palettes();
     u32 fill = (fbcontrol(0) & 0x01) ? pal_main[0] : BLACK;
@@ -1138,7 +1143,7 @@ bool video_hd_layers(HdLayers* out) {
     int xscroll = (m_fbscroll0() >> 21);
     if (xscroll & 0x400) xscroll -= 0x800;
     out->xscroll = xscroll + 256;
-    out->enable3d = !(fbcontrol(0) & 0x01) && (g_visarea.max_y - g_visarea.min_y) > 0;
+    out->enable3d = !(fbcontrol(0) & 0x01) && (g_visarea.max_y - g_visarea.min_y) > 0 && g_debug_view != 1;
     return true;
 }
 

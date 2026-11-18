@@ -181,6 +181,8 @@ void input_sample_frame(void) {
     }
     if (!netplay_active()) training_dummy(p);
     if (!netplay_active()) scheduled_input(p);
+    if (!netplay_active() && g_game.p1_drives_p2 && g_game.p1_drives_p2())   // game.h p1_drives_p2
+        for (int i = UP; i <= B4; i++) p[1][i] = p[1][i] || p[0][i];
     // Opposite directions can't both be pressed on a real stick.
     for (auto& pl : p) {
         if (pl[UP] && pl[DOWN]) pl[UP] = pl[DOWN] = false;

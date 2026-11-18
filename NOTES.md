@@ -469,6 +469,17 @@ headless runs are unchanged (SS64's fingerprint too).
   switch sets route 0 or 1 by a held button (func_8010EFBC). COM CHARA = 3 only sets stage 8, so it gives the
   route's Deku. "Player 2 plays as" now has Deku and Dekuina separately: COM CHARA 3 with the route held at 0
   or 1 while picked (checked in a window: each comes up as picked, under player 2's controls).
+- **One controller (2026-11-17, user: "completely unresponsive")**: the developers' tools read **player 2's**
+  controls (the viewer: player 2's Up/Down changed CHARACTER, player 1's did nothing; the debug menu: player 2's
+  A enters, C returns). Now, while the debug menu is up (0x8006A387) or a fight runs with the viewer switch on,
+  player 1's directions and buttons (not Start or coin) also drive player 2 (`GameInfo::p1_drives_p2`,
+  input.cpp). Checked headless with player 1 alone: the menu's Down / A (enters DEBUG DIP 1) / C, the viewer's
+  Up (CHARACTER HAOHMARU) and Right (SEQUENCE 001).
+- **Blank screen**: `GameInfo::debug_view` (video.cpp): the debug menu shows only tilemap 0 (its text; found by
+  hiding layers with BURIKI_HIDE_TM) on the backdrop, no sprites, no 3D; the viewer shows tilemap 0 and the 3D
+  layer, no sprites (HUD) or 2D background. SS64's stages are 3D models, so the viewer still shows the stage's
+  trees and floor with the fighters (separating them would mean telling the stage's polygons from the
+  characters'). 3,000-frame fingerprint unchanged.
 - **Into Warriors Rage**: WR's program has no DEKU name anywhere (its character table ends 20-23 Asura /
   Taizan) and, presumably, no Deku model, textures or move data in its ROMs. Bringing them over means
   converting SS64's polygon, texture and sequence data into WR's formats and adding WR table entries
