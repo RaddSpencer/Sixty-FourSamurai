@@ -1097,19 +1097,28 @@ Scripts: `work/ss_assets/charrun2.sh`, `endrun.sh`, `work/wr_assets/wrrun.sh`; m
   not decoded. So WR's sprites are the captured ones, in hardware chains (at most 16 tiles wide: wide
   pictures come in pieces).
 
-## Warriors Rage: dark band between the ground and the backdrop (2026-11-17): fixed
+## Warriors Rage: dark band between the ground and the backdrop (fixed 2026-11-18)
 
-**Symptom** (user): a dark strip between the ground and the 2D backdrop (e.g. under the bridge stage's wall).
-**Cause:** the stage has a translucent (chunk bit 0x4000) black shadow mesh (polygon ROM 0x707D, palette 0x410,
-4 bpp) lying on the ground plane, drawn *before* the ground (0xD080, palette 0x420) at the same depth. With
-MAME's rule a translucent pixel writes depth like any other, so the ground then fails the depth test there,
-and the shadow is blended over the dark backdrop instead of over the ground.
-**Fix** (video3d.cpp `render_texture_scanline`, hd3d.cpp: a depth state without depth write for runs of
-blended triangles): 50%-blended pixels test depth but don't write it, so the ground drawn after them shows.
-Env `BURIKI_MAME_BLEND_DEPTH=1` restores MAME's rule. Checked in the software picture (frame 3600 of the 1P
-script): the floor reaches the backdrop in its own colour; the HD path uses the same rule (not checked in a
-window). Side effect to watch: a translucent effect drawn before an opaque object behind it is now hidden
-by it (none seen).
+**Symptom** (user): a dark strip where the 3D floor meets the 2D backdrop (the bridge stage's wall, in HD and
+software, 4:3 and wide). Hardware footage (user) shows no darkening on any stage: the colours match at the join.
+**Cause:** the stage draws a translucent (chunk bit 0x4000) black shadow mesh (models 0x71BF-0x72FA, palette
+0x410 = all black, 4 bpp) before the ground. It reaches past the ground's far edge. MAME's rule blends a
+translucent 3D pixel with the *final picture*, so where no ground is drawn the mesh darkened the 2D backdrop.
+Found with a pixel probe (`SAMS_PROBE=x,y,frame`, 3D-buffer coordinates: buffer row = screen row x 512/448,
+column = screen x + 256 + scroll): at the band's rows only the two shadow polygons reach the pixel, no ground.
+(The first attempt, 2026-11-17, only stopped translucent pixels writing depth; the band stayed.)
+**Fix:** translucent 3D pixels blend into the 3D already drawn there and draw nothing over empty 3D.
+- Software: `g_blend_buffer_3d` holds the translucent colour over each 3D pixel; the composite (`video.cpp`)
+  shows the 3D pixel, then 50% of the translucent colour over it. An opaque pixel drawn later clears it.
+- HD (`hd3d.cpp`): the shader outputs half the colour; blend state `g_bs_3dblend` adds it times the target's
+  alpha to half of what's there, keeping alpha, so an empty target stays empty.
+- Translucent pixels still don't write depth. Env `BURIKI_MAME_BLEND_DEPTH=1` restores MAME's rule (both).
+- `SAMS_BLENDSTATS=1` prints, every 600 frames, translucent pixels by palette and model, shown (over 3D) and
+  dropped (over nothing). WR fight and attract: only palette 0x410, all dropped (it's always drawn before the
+  ground). SS64 attract and fight: no translucent 3D at all, so SS64 is unchanged. Not yet checked: WR's other
+  stages and effects; a translucent effect drawn over plain backdrop would now be hidden.
+- Checked: software frame 3600 and an HD 4:3 window (same frame) against `BURIKI_MAME_BLEND_DEPTH=1`: the band
+  under the wall is gone and the ground meets the wall in its own colour.
 
 ## Next
 

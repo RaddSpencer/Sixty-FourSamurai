@@ -17,9 +17,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <map>
 #include <vector>
 
 extern uint16_t g_color_buffer_3d[512 * 512];
+extern uint16_t g_blend_buffer_3d[512 * 512];   // translucent colour over each 3D pixel (0: none), video.cpp
 
 namespace {
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef int16_t s16; typedef int32_t s32;
@@ -240,12 +242,48 @@ TexLogEntry& texlog_entry(const RenderData& rd) {
     return e;
 }
 
+// Diagnostics (env SAMS_PROBE=x,y,frame): print every polygon that reaches pixel (x, y) of the 512x448 3D
+// picture on that frame, with its model (ROM offset), texture, texel and whether it passed the depth test.
+u32 g_probe_rom;
+// Diagnostics (env SAMS_BLENDSTATS): every 600 frames, translucent pixels by palette and model: how many landed
+// on 3D (shown) and on empty 3D (dropped).
+const bool g_blendstats_on = getenv("SAMS_BLENDSTATS") != nullptr;
+void blendstats_add(u32 pal, u32 rom, bool on3d) {
+    static std::map<std::pair<u32, u32>, std::pair<uint64_t, uint64_t>> m;
+    static u32 last = 0;
+    const u32 f = hw_frame_number();
+    if (f / 600 != last / 600 && !m.empty()) {
+        for (auto& [k, v] : m) fprintf(stderr, "[blend] frames %u-: pal %03X rom %06X shown %llu dropped %llu\n", last / 600 * 600, k.first, k.second,
+                                        (unsigned long long)v.first, (unsigned long long)v.second);
+        m.clear();
+    }
+    last = f;
+    auto& v = m[{pal, rom}];
+    (on3d ? v.first : v.second)++;
+}
+struct Probe { int x = -1, y = -1; u32 frame = 0; };
+const Probe& probe_cfg() {
+    static const Probe p = [] { Probe q; if (const char* e = getenv("SAMS_PROBE")) sscanf(e, "%d,%d,%u", &q.x, &q.y, &q.frame); return q; }();
+    return p;
+}
+inline bool probe_hit(s32 scanline, int x) {
+    const Probe& p = probe_cfg();
+    if (p.x != x) return false;
+    const u32 f = hw_frame_number();
+    if (f < p.frame || f > p.frame + 2) return false;
+    static int lo = 9999, hi = -1; static u32 lf = 0;
+    if (f != lf) { if (hi >= 0) fprintf(stderr, "[probe] frame %u: rows %d-%d reached at x %d\n", lf, lo, hi, x); lo = 9999; hi = -1; lf = f; }
+    lo = std::min(lo, (int)scanline); hi = std::max(hi, (int)scanline);
+    return p.y == scanline;
+}
+
 void render_texture_scanline(s32 scanline, s32 startx, s32 stopx, const float* start, const float* dpdx, const RenderData& rd) {
     if (scanline > 511 || scanline < 0) return;
     TexLogEntry* tl = g_texlog_on ? &texlog_entry(rd) : nullptr;
     float z = start[0], w = start[1], light = start[2], s = start[5], t = start[6];
     const float dz = dpdx[0], dw = dpdx[1], dlight = dpdx[2], ds = dpdx[5], dt = dpdx[6];
     u16* colorBuffer = &g_color_buffer_3d[scanline * 512];
+    u16* blendBuffer = &g_blend_buffer_3d[scanline * 512];
     float* depthBuffer = &g_depth_buffer_3d[scanline * 512];
     const u8* textureOffset = &m_texturerom[(size_t)rd.texIndex * 1024 * 1024];
     const int textPageSub = (rd.texPageSmall & 0xc000) >> 14;
@@ -253,6 +291,19 @@ void render_texture_scanline(s32 scanline, s32 startx, s32 stopx, const float* s
     const int texPageVertOffset = rd.texPageSmall & 0x007f;
 
     for (int x = startx; x < stopx; x++) {
+        if (probe_hit(scanline, x)) {
+            const float sc = s / w * 1024.0f, tc = t / w * 1024.0f;
+            int pe = -1;
+            {
+                float S = sc + ((rd.texscrolly & 0x3fff) >> 5), T = tc + ((rd.texscrollx & 0x3fff) >> 5);
+                if (textPageSub & 2) { T = fmodf(T, (float)rd.tex_mask_x) + 8.0f * texPageHorizOffset; S = fmodf(S, (float)rd.tex_mask_y) + 8.0f * texPageVertOffset; }
+                const int ti = (int)T & 1023, si = (int)S & 1023;
+                pe = rd.tex4bpp ? ((textureOffset[si * 512 + (ti >> 1)] >> ((ti & 1) * 4)) & 15) : textureOffset[si * 1024 + ti];
+                fprintf(stderr, "[probe] tex rom %06X page %X %dbpp sub %04X mask %ux%u pal %03X blend %d texel row %d col %d (raw %.1f %.1f) entry %d z %g depth %s\n",
+                        g_probe_rom, rd.texIndex, rd.tex4bpp ? 4 : 8, rd.texPageSmall, rd.tex_mask_x, rd.tex_mask_y, rd.palOffset & 0x7ff, rd.blend,
+                        si, ti, sc, tc, pe, z, z < depthBuffer[x & 511] ? "pass" : "FAIL");
+            }
+        }
         if (z < depthBuffer[x & 511]) {
             const float sCorrect = s / w, tCorrect = t / w, rCorrect = light / w;
             float textureS = sCorrect * 1024.0f, textureT = tCorrect * 1024.0f;
@@ -273,14 +324,20 @@ void render_texture_scanline(s32 scanline, s32 startx, s32 stopx, const float* s
             if (paletteEntry != 0) {
                 const u8 lightval = (u8)(rCorrect / 16.0f);
                 u16 color = ((rd.palOffset + paletteEntry) & 0x7ff) | (lightval << 12);
-                if (rd.blend) color |= 0x800;
-                colorBuffer[x & 511] = color;
-                // DEVIATION FROM MAME: a 50%-blended (translucent) pixel doesn't write the depth buffer, so a
-                // surface drawn after it at the same depth still shows. Warriors Rage draws a translucent black
-                // shadow mesh of the bridge on the ground *before* the ground, at the same depth: with MAME's
-                // rule the ground then fails the depth test there and the shadow shows the dark backdrop behind
-                // it, a dark band between the ground and the backdrop. Env BURIKI_MAME_BLEND_DEPTH=1 restores MAME.
-                if (!rd.blend || g_mame_blend_depth) depthBuffer[x & 511] = z;
+                // DEVIATION FROM MAME (env BURIKI_MAME_BLEND_DEPTH=1 restores MAME's rule): a 50%-blended
+                // (translucent) pixel blends with the 3D already drawn there, not with the 2D picture, and
+                // doesn't write depth. Over no 3D it draws nothing. Warriors Rage draws translucent black shadow
+                // meshes that reach past the ground's far edge: blended with the 2D backdrop (MAME) they made a
+                // dark band where the floor meets the backdrop, which hardware footage doesn't show (NOTES.md).
+                if (rd.blend && !g_mame_blend_depth) {
+                    if (g_blendstats_on) blendstats_add(rd.palOffset & 0x7ff, g_probe_rom, (colorBuffer[x & 511] & 0x07ff) != 0);
+                    if (colorBuffer[x & 511] & 0x07ff) blendBuffer[x & 511] = color;
+                } else {
+                    if (rd.blend) color |= 0x800;
+                    colorBuffer[x & 511] = color;
+                    blendBuffer[x & 511] = 0;
+                    depthBuffer[x & 511] = z;
+                }
             }
         }
         z += dz; w += dw; light += dlight; s += ds; t += dt;
@@ -294,8 +351,12 @@ void render_flat_scanline(s32 scanline, s32 startx, s32 stopx, const float* star
     u16* colorBuffer = &g_color_buffer_3d[scanline * 512];
     float* depthBuffer = &g_depth_buffer_3d[scanline * 512];
     for (int x = startx; x < stopx; x++) {
+        if (probe_hit(scanline, x))
+            fprintf(stderr, "[probe] flat rom %06X colour %03X z %g depth %s\n", g_probe_rom, (rd.palOffset + rd.colorIndex) & 0x7ff, z,
+                    z < depthBuffer[x & 511] ? "pass" : "FAIL");
         if (z < depthBuffer[x & 511]) {
             colorBuffer[x & 511] = (u16)(rd.palOffset + rd.colorIndex);
+            g_blend_buffer_3d[scanline * 512 + (x & 511)] = 0;
             depthBuffer[x & 511] = z;
         }
         z += dz;
@@ -571,6 +632,7 @@ void recoverPolygonBlock(const u16* packet, int& numPolys) {
     objectMatrix[12] = uToF(packet[4]); objectMatrix[13] = uToF(packet[5]); objectMatrix[14] = uToF(packet[6]); objectMatrix[15] = 1.0f;
 
     const u32 threeDOffset = (u32(packet[2]) << 16) | u32(packet[3]);
+    g_probe_rom = threeDOffset;
     if ((uint64_t)threeDOffset * 3 + 21 > m_vertsrom.size()) { g_bad_geometry++; return; }
     const u16* threeDPointer = &m_vertsrom[(size_t)threeDOffset * 3];
 
@@ -856,7 +918,7 @@ extern "C" void video3d_dl_upload(uint32_t data) {
 
 // MAME clear3d (called at vblank when tcram 0x50 bit 16 is set).
 extern "C" void video3d_clear(void) {
-    for (int i = 0; i < 512 * 512; i++) { g_depth_buffer_3d[i] = 100.0f; g_color_buffer_3d[i] = 0; }
+    for (int i = 0; i < 512 * 512; i++) { g_depth_buffer_3d[i] = 100.0f; g_color_buffer_3d[i] = 0; g_blend_buffer_3d[i] = 0; }
     m_paletteState3d = 0;
     setIdentity(m_projectionMatrix); setIdentity(m_modelViewMatrix); setIdentity(m_cameraMatrix);
     g_view_left = 0; g_view_right = 512; g_view_top = 0; g_view_bottom = 512;

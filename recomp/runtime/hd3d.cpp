@@ -3,8 +3,9 @@
 //
 // It follows the software renderer's rules exactly: the same texture page/wrap/scroll maths, the
 // same 16-bit colour value (palette offset + texel, 16 brightness palettes, blend bit), the same
-// depth test, the same "colour 0 is see-through" rule and the same 50% blend against the 2D
-// picture behind. Only the resolution changes, plus optional texture smoothing and anti-aliasing.
+// depth test, the same "colour 0 is see-through" rule and the same 50% blend of translucent pixels into
+// the 3D drawn before them (nothing over empty 3D; video3d.cpp). Only the resolution changes, plus optional
+// texture smoothing and anti-aliasing.
 #include "hd3d.h"
 #include "hw.h"
 #include "video_layers.h"
@@ -47,6 +48,8 @@ ID3D11DepthStencilState* g_dss_3d = nullptr;  ID3D11DepthStencilState* g_dss_off
 ID3D11DepthStencilState* g_dss_3d_blend = nullptr;   // translucent triangles: depth test, no depth write (video3d.cpp)
 float g_hd_wide = 1.0f;   // the last frame's widescreen factor (hd3d_wide_factor)
 ID3D11BlendState* g_bs_off = nullptr;
+ID3D11BlendState* g_bs_3dblend = nullptr;   // translucent triangles: half of the 3D drawn there, none over empty
+bool mame_blend() { static const bool on = getenv("BURIKI_MAME_BLEND_DEPTH") != nullptr; return on; }
 ID3D11SamplerState* g_samp_point = nullptr;  ID3D11SamplerState* g_samp_linear = nullptr;
 ID3D11SamplerState* g_samp_linear_clamp = nullptr;
 
@@ -60,13 +63,14 @@ struct Consts {
     float out_w, out_h, xscroll, enable3d;
     uint32_t palbase, smooth_tex, smooth_2d;
     float wide;                // 1 = the arcade's 4:3 view; 4/3 = 16:9 (more of the scene at the sides)
-    float lay_m, lay_w, pad0, pad1;   // 2D layer textures: column of screen x = 0, texture width
+    float lay_m, lay_w;        // 2D layer textures: column of screen x = 0, texture width
+    float mame_blend, pad1;    // 1: MAME's translucency (env BURIKI_MAME_BLEND_DEPTH), blended with the 2D picture
 };
 
 const char* kShader3D = R"(
 Texture2DArray<uint> rom : register(t0);
 Texture2D<float4> pal : register(t1);
-cbuffer C : register(b0) { float out_w, out_h, xscroll, enable3d; uint palbase, smooth_tex, smooth_2d; float wide; float lay_m, lay_w, cpad0, cpad1; };
+cbuffer C : register(b0) { float out_w, out_h, xscroll, enable3d; uint palbase, smooth_tex, smooth_2d; float wide; float lay_m, lay_w, mame_blend, cpad1; };
 struct VI { float4 p : POS; float4 a : ATTR; uint4 q : PARAMS; };
 struct VO { float4 pos : SV_Position; float3 a : ATTR; nointerpolation uint4 q : PARAMS; };
 VO vs(VI i) {
@@ -134,6 +138,10 @@ float4 ps(VO i) : SV_Target {
         }
     }
     if (cov < 0.5) discard;
+    // Translucent: 50% of this colour, blended into the 3D target by g_bs_3dblend (half of what's there, and
+    // nothing where the target is empty), as the software renderer. MAME's rule (env BURIKI_MAME_BLEND_DEPTH):
+    // alpha 0.5, blended with the 2D picture in the composite.
+    if (blend && mame_blend < 0.5) return float4(acc.rgb / cov * 0.5, 0.5);
     return float4(acc.rgb / cov, blend ? 0.5 : 1.0);
 }
 )";
@@ -145,7 +153,7 @@ Texture2D<float4> hd : register(t2);
 SamplerState sp : register(s0);
 SamplerState sl : register(s1);
 SamplerState slc : register(s2);
-cbuffer C : register(b0) { float out_w, out_h, xscroll, enable3d; uint palbase, smooth_tex, smooth_2d; float wide; float lay_m, lay_w, cpad0, cpad1; };
+cbuffer C : register(b0) { float out_w, out_h, xscroll, enable3d; uint palbase, smooth_tex, smooth_2d; float wide; float lay_m, lay_w, mame_blend, cpad1; };
 struct VO { float4 pos : SV_Position; float2 uv : UV; };
 VO vs(uint id : SV_VertexID) {
     VO o;
@@ -224,7 +232,7 @@ void release_all() {
     g_rt_w = g_rt_h = g_rt_samples = 0;
     release(g_vs3d); release(g_ps3d); release(g_il3d); release(g_vsfs); release(g_pscomp);
     release(g_vb); g_vb_cap = 0; release(g_cb); release(g_rs); release(g_dss_3d); release(g_dss_off); release(g_dss_3d_blend);
-    release(g_bs_off); release(g_samp_point); release(g_samp_linear); release(g_samp_linear_clamp);
+    release(g_bs_off); release(g_bs_3dblend); release(g_samp_point); release(g_samp_linear); release(g_samp_linear_clamp);
     g_dev = nullptr; g_ctx = nullptr;
 }
 
@@ -293,6 +301,14 @@ bool init_once() {
     D3D11_BLEND_DESC bd = {};
     bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     if (FAILED(g_dev->CreateBlendState(&bd, &g_bs_off))) return false;
+    // The shader outputs half the colour, alpha 0.5: colour = src * dst.a + dst * 0.5, alpha kept. Where the 3D
+    // target is empty (dst = 0) it stays empty, as in the software renderer.
+    bd.RenderTarget[0].BlendEnable = TRUE;
+    bd.RenderTarget[0].SrcBlend = D3D11_BLEND_DEST_ALPHA; bd.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+    bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+    bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO; bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+    bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    if (FAILED(g_dev->CreateBlendState(&bd, &g_bs_3dblend))) return false;
     D3D11_SAMPLER_DESC sd = {};
     sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -419,7 +435,7 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
 
     // Enhanced mode smooths 3D textures; the 2D layers follow the screen filter (Smooth = bilinear).
     Consts c = {(float)vw, (float)vh, (float)L.xscroll, L.enable3d ? 1.0f : 0.0f, L.palbase, 1u, (uint32_t)(fe_setting_filter() == 1), wide,
-                (float)L.margin, (float)HD_LAYER_MAX_W, 0, 0};
+                (float)L.margin, (float)HD_LAYER_MAX_W, mame_blend() ? 1.0f : 0.0f, 0};
     D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(g_ctx->Map(g_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { memcpy(m.pData, &c, sizeof(c)); g_ctx->Unmap(g_cb, 0); }
 
@@ -479,6 +495,7 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
             while (end < ntri && tris[end].clip_l == a.clip_l && tris[end].clip_r == a.clip_r &&
                    tris[end].clip_t == a.clip_t && tris[end].clip_b == a.clip_b && tris[end].blend == a.blend) end++;
             g_ctx->OMSetDepthStencilState(a.blend ? g_dss_3d_blend : g_dss_3d, 0);
+            g_ctx->OMSetBlendState(a.blend && !mame_blend() ? g_bs_3dblend : g_bs_off, nullptr, 0xffffffff);
             D3D11_RECT r = {(LONG)(x0 + a.clip_l * sx), (LONG)(a.clip_t * sy), (LONG)(x0 + (a.clip_r + 1) * sx), (LONG)((a.clip_b + 1) * sy)};
             if (a.clip_l <= 0 && a.clip_r >= 512) { r.left = 0; r.right = rw; }   // full-screen view: the whole width
             g_ctx->RSSetScissorRects(1, &r);

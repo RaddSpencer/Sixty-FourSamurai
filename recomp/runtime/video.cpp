@@ -34,6 +34,8 @@ VideoConfig g_video_cfg;
 
 // 3D colour buffer (512x512, MAME format llll appp pppp pppp), filled by video3d.cpp.
 extern uint16_t g_color_buffer_3d[512 * 512];
+extern uint16_t g_blend_buffer_3d[512 * 512];
+uint16_t g_blend_buffer_3d[512 * 512];   // translucent colour over each 3D pixel (video3d.cpp)
 
 namespace {
 
@@ -792,12 +794,16 @@ void draw_3d_layer() {
     for (int y = g_visarea.min_y; y <= g_visarea.max_y; y++) {
         const int realy = ((y - g_visarea.min_y) * yinc) >> 16;
         const u16* src = &g_color_buffer_3d[(realy & 0x1ff) * 512];
+        const u16* over = &g_blend_buffer_3d[(realy & 0x1ff) * 512];
         u32* dst = &g_bitmap[y * VIDEO_W + g_visarea.min_x];
         for (int x = g_visarea.min_x; x <= g_visarea.max_x; x++, dst++) {
-            const u16 srcpix = src[((g_visarea.min_x + x) + xscroll) & 0x1ff];
+            const int bx = ((g_visarea.min_x + x) + xscroll) & 0x1ff;
+            const u16 srcpix = src[bx];
             if (srcpix & 0x07ff) {
                 if (srcpix & 0x0800) *dst = alpha_blend_r32(*dst, pal_3d[(srcpix & 0xf7ff) | palbase], 0x80);
                 else *dst = pal_3d[(srcpix & 0xf7ff) | palbase];
+                // a translucent 3D pixel over it: 50% of each (video3d.cpp)
+                if (over[bx]) *dst = alpha_blend_r32(*dst, pal_3d[(over[bx] & 0xf7ff) | palbase], 0x80);
             }
         }
     }
