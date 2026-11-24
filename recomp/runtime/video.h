@@ -5,6 +5,9 @@
 // shows a "Starting..." card and stays responsive): start-up skipping, jukebox mode, --start-viewer.
 void video_set_turbo(uint32_t until_frame);
 bool video_turbo_active(void);
+// The game drew a stage this frame (games/<game>.cpp, from its stage-drawing code): widescreen treats the frame as
+// a stage scene even when GameInfo::stage_flag_ram reads 0 (video.cpp).
+void video_stage_drawn(void);
 #include <stdint.h>
 #include <vector>
 

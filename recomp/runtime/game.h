@@ -29,8 +29,10 @@ struct GameSetting {
 struct GameExtraCharacter { const char* name; uint8_t id; };
 
 // GameInfo::wide_screens. A primary entry decides that the screen is shown wide; a helper entry (primary = false)
-// only mirrors its layer's margins on a screen a primary entry matched (e.g. an empty or common layer).
-struct WideScreen { int layer; uint64_t hash; int strip; bool primary; };
+// only mirrors its layer's margins on a screen a primary entry matched (e.g. an empty or common layer). A helper
+// with hash 0 matches whatever its layer shows. group: a helper in a group (not 0) applies only when a primary entry
+// of the same group matched.
+struct WideScreen { int layer; uint64_t hash; int strip; bool primary; int group = 0; };
 
 struct GameInfo {
     const char* name;            // MAME set name, e.g. "sams64"

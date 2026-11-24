@@ -278,7 +278,9 @@ the 3D target by output / (4/3) and divides x by the same factor).
   over labelled screens and confirmed frame by frame through a lost game and back to attract mode:
   **0x8000DF28** is 0 on the title, select, continue, warning and white screens; 3 in a player's
   fight, 2 in the demo and tutorial, 5 at a round's end. It drops to 0 for 6 frames between rounds,
-  so the picture only goes back to 4:3 after 30 frames at 0 (`video.cpp`).
+  so the picture only goes back to 4:3 after 30 frames at 0 (`video.cpp`). **Not enough alone** (2026-11-24): it
+  stays 0 after a fight moves to another area; a frame in which the game draws a stage counts too (see "Black bars
+  mid-fight" below).
   (Rejected on the way: 0x800041C2 stays 1 after the first stage, it means "stage system started";
   0x800041C9 is 1 in a player's game, 3 in attract mode.)
 - **HUD at the screen edges** ("Widescreen display") is laid out for Buriki's fight display: hidden
@@ -338,6 +340,36 @@ the 3D target by output / (4/3) and divides x by the same factor).
   `GameInfo::stage_flag_off` (SS64: 150) sets how long it must be 0 first (`video.cpp`). Checked in a
   widescreen window on Hanma's stage: no drop during the fight (env `SAMS_WIDE_LOG=1` prints why a frame
   goes 4:3, from `wide_scene()` in hd3d.cpp). Rounds still end in 4:3 after 150 frames, as before.
+- **Black bars mid-fight after the fight moves to another area, and in later battles** (user, 2026-11-24: Nakoruru vs
+  Galford, around an Issen): the stage flag is a camera / director state, not "a stage is on screen". Logged per
+  frame (scripted 1P game, `work/flag1.script`: P1 holds Right and presses B / C): after the knock into another area
+  (forest -> village, frame 5589) it stayed **0 for the rest of the round** (4:3 from 5738); in the second battle it
+  went 2, then 0 within a minute of fighting; in the attract tutorial it is 0 for long stretches. **Fix:** the game's
+  stage culling setup `func_800C6F08` (already hooked: `game_cull_hook`) runs exactly when a stage is drawn; it now
+  calls `video_stage_drawn()`, and `video.cpp` counts a frame as a stage scene when the flag says so (as before) **or**
+  the stage was drawn in the last 10 frames (the KO slow motion draws it every 4th frame). Logged over a game and
+  12,000 frames of attract: on through fights, area changes, win poses, the tutorial and the demo; off on the title,
+  select, stage map, win-quote card, ranking tables and story pictures. Checked in a 16:9 window: the area-change
+  fight wide from its start to the win card (before: 4:3 from 4080 and 5738), the next battle wide from its intro.
+  WR never calls it: unchanged. `SAMS_WIDE_LOG` also prints the flag and the stage-drawn state as they change.
+- **The "flicker every other frame"** in the same report: not reproduced. Checked in a window, frame by frame (every
+  odd and even frame logged, shots every 3 frames): a fight after an area change, forced 4:3, the KO slow motion and
+  a whole Issen; the 3D triangle lists and the wide decision stay steady. The grey frames at an Issen's start are the
+  game's own (same in the software picture). Most likely it was the picture switching shape (the flag going 1 / 0
+  around the Issen while the 4:3 hold ran out), which the fix above removes: **check in a window**.
+- **Issen in widescreen: paper across the whole width** (user request). The Issen is three tilemap layers (render
+  of `SAMS_PALDUMP` dumps): layer 3 a plain sheet of white paper (hash 0x80A5AA386403B125, the same in every Issen,
+  also in the user's live6 one), layer 2 the victim's picture on paper and layer 1 the attacker's (752 wide,
+  transparent at the left), each at map x 512, so the margins showed the empty map: black. `k_wide_screens` now lists
+  the paper (primary, group 1) and layer 2 as a helper with **hash 0 = any content** (game.h `WideScreen::group`: a
+  group's helpers apply only with that group's primary, so the select's layer-2 panorama still wraps). Halfway
+  through, the game empties layer 3 (0x9C1BDA7F8C872325 is an empty layer's hash: not usable), so a hash-0 helper
+  stays on while its layer is unchanged since the primary last matched. Also `wide_scene()`: a listed screen with 3D
+  in a smaller window falls back to the stage rule when a stage is up, instead of going 4:3. Checked in a 16:9 window
+  (Haohmaru on Nakoruru, `work/issen.script`, `SAMS_PRACTICE=g1=1`: MAX, A+B+C for the rage explosion at 2700,
+  B+C+D at 2870): white then grey paper edge to edge through the Issen. Left as is: for ~30 frames while the
+  attacker's picture slides in from the right, the right margin shows the rest of its map (bits of other tiles).
+  Character select, stage map: unchanged; Arcade 4:3: unchanged; attract fingerprint unchanged (AEA96BFD898AFBC4).
 - **Black triangles where Hanma's floor meets the railing** (user screenshots, 4:3 and wide; texture shimmer
   next to them): **not culling, a texture-coordinate problem**, open. Reproduced in the software picture too
   (versus Ukyo vs Hanma, P1 cursor 4 Right, P2 Down + 2 Right, frame 2160, JA BIOS: black wedge x 0-40,

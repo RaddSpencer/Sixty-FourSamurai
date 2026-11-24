@@ -37,6 +37,10 @@ extern uint16_t g_color_buffer_3d[512 * 512];
 extern uint16_t g_blend_buffer_3d[512 * 512];
 uint16_t g_blend_buffer_3d[512 * 512];   // translucent colour over each 3D pixel (video3d.cpp)
 
+// The last frame in which the game drew a stage (video_stage_drawn; 0 = never, or the game doesn't say).
+static uint32_t g_stage_drawn_frame = 0;
+void video_stage_drawn(void) { g_stage_drawn_frame = hw_frame_number(); }
+
 namespace {
 
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef int16_t s16; typedef int32_t s32;
@@ -934,7 +938,20 @@ void screen_update(bool split) {
         on_frames = on ? std::min(on_frames + 1, 1000) : 0;
         if (on_frames > g_game.stage_flag_settle) wide_now = true;
         if (zero_frames >= (g_game.stage_flag_off ? g_game.stage_flag_off : 30)) wide_now = false;
-        g_arena = wide_now;
+        // The flag isn't the whole story in SS64: it stays 0 after a fight moves to another area of the stage and
+        // can drop to 0 early in a fight (2 then 0 in a second battle), so the picture went 4:3 mid-fight. A frame
+        // in which the game ran its stage-drawing loop (video_stage_drawn, games/sams64.cpp) is a stage scene too;
+        // 10 frames' grace covers the KO slow motion, which draws the stage every 4th frame. NOTES.md, "Widescreen".
+        const bool stage = g_stage_drawn_frame && hw_frame_number() - g_stage_drawn_frame <= 10;
+        g_arena = wide_now || stage;
+        static const bool wlog = getenv("SAMS_WIDE_LOG") != nullptr;   // diagnostics (with hd3d.cpp's)
+        if (wlog) {
+            static int last_v = -1, last_s = -1;
+            const int v = ram[(g_game.stage_flag_ram & 0x00FFFFFFu) ^ 3];
+            if (v != last_v || (int)stage != last_s)
+                fprintf(stderr, "[wide] frame %u: stage flag %d, stage drawn %d\n", hw_frame_number(), v, (int)stage);
+            last_v = v; last_s = stage;
+        }
     } else
     for (int j = 0; j < 4; j++) {
         const u16 r = get_tileregs(j);
@@ -946,18 +963,49 @@ void screen_update(bool split) {
     // Flat screens shown wide (GameInfo::wide_screens): which enabled layers are one of the listed pictures.
     g_extend_mask = 0;
     if (g_wide_wanted && g_game.n_wide_screens > 0) {
-        bool primary = false;
-        u8 mask = 0;
+        uint64_t hash[4] = {};
+        bool on[4] = {};
         for (int tm = 0; tm < 4; tm++) {
             if (!((get_tileregs(tm) >> 6) & 1)) continue;
+            on[tm] = true;
             uint64_t h = 0xcbf29ce484222325ull;
             const u32* w = &m_videoram[tm << 14];
             for (int i = 0; i < 0x4000; i++) h = (h ^ w[i]) * 0x100000001b3ull;
-            for (int i = 0; i < g_game.n_wide_screens; i++)
-                if (g_game.wide_screens[i].layer == tm && g_game.wide_screens[i].hash == h) {
-                    mask |= (u8)(1 << tm); g_extend_strip[tm] = g_game.wide_screens[i].strip;
-                    primary = primary || g_game.wide_screens[i].primary;
-                }
+            hash[tm] = h;
+        }
+        // Primary entries first (they decide, and say which groups' helpers apply), then the helpers.
+        bool primary = false;
+        uint32_t groups = 0;
+        u8 mask = 0;
+        for (int pass = 0; pass < 2; pass++)
+            for (int i = 0; i < g_game.n_wide_screens; i++) {
+                const WideScreen& e = g_game.wide_screens[i];
+                if (e.primary != (pass == 0) || e.layer < 0 || e.layer > 3 || !on[e.layer]) continue;
+                if (!(e.hash == hash[e.layer] || (!e.primary && !e.hash))) continue;
+                if (!e.primary && e.group && !((groups >> (e.group & 31)) & 1)) continue;
+                mask |= (u8)(1 << e.layer); g_extend_strip[e.layer] = e.strip;
+                if (e.primary) { primary = true; groups |= 1u << (e.group & 31); }
+            }
+        // A helper that matches any content (hash 0) stays on, as if its screen's primary still matched, while its
+        // layer shows what it showed when the primary last matched: SS64's Issen empties its paper layer (the
+        // primary) halfway through, while the victim's picture (the helper) stays up.
+        static uint64_t kept_hash[4];
+        static u8 kept = 0;
+        const u8 any_helpers = [&] {
+            u8 m = 0;
+            for (int i = 0; i < g_game.n_wide_screens; i++) {
+                const WideScreen& e = g_game.wide_screens[i];
+                if (!e.primary && !e.hash && e.layer >= 0 && e.layer < 4) m |= (u8)(1 << e.layer);
+            }
+            return m;
+        }();
+        if (primary) {
+            kept = mask & any_helpers;
+            for (int tm = 0; tm < 4; tm++) kept_hash[tm] = hash[tm];
+        } else if (kept) {
+            for (int tm = 0; tm < 4; tm++)
+                if (((kept >> tm) & 1) && (!on[tm] || hash[tm] != kept_hash[tm])) kept = 0;
+            if (kept) { mask = kept; primary = true; }
         }
         if (primary) g_extend_mask = mask;      // helper entries alone never make a screen wide
     }

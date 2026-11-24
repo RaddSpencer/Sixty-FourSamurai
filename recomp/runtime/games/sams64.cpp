@@ -105,8 +105,15 @@ static int ss_debug_view(void) { return hw_read8(0x8006A387u) ? 1 : ss_viewer_in
 // Region layouts from MAME's ROM_START( sams64 ).
 // Flat screens shown wide in widescreen (game.h WideScreen): the character select's Yuga picture (layer 3);
 // its two scrolling panoramas (layers 1, 2) wrap and fill the margins by themselves.
+// The Issen's ink pictures: layer 3 is a plain sheet of white paper (the same for every character; later in the
+// Issen it is emptied: 0x9C1BDA7F8C872325 is an empty layer's hash, not usable), layer 2 the victim's picture on
+// paper (any content: one per character), both 512 wide, so their
+// margins carry the paper's edge instead of the empty map beyond it (black at the sides). Layer 1, the attacker's
+// picture (752 wide, transparent at the left), slides in over them and keeps its own map.
 static const WideScreen k_wide_screens[] = {
     {3, 0x59942C27BE67F22Dull, 64, true},
+    {3, 0x80A5AA386403B125ull, 16, true, 1},
+    {2, 0, 8, false, 1},
 };
 
 const GameInfo g_game = {
@@ -168,6 +175,7 @@ void game_view_hook(recomp_context* ctx) { sams_view_hook(ctx); }
 // ground and the stage objects in the margins are drawn. Only these bounds change: the camera, the projection
 // and the game are as the arcade has them. NOTES.md, "Culling in widescreen".
 void game_cull_hook(recomp_context* ctx) {
+    video_stage_drawn();                          // a stage is on screen this frame (widescreen, video.cpp)
     static const char* force = getenv("SAMS_CULL_WIDEN");   // tests (headless has no widescreen): a factor
     const float k = force ? (float)atof(force) : hd3d_wide_factor();
     if (!(k > 1.001f)) return;

@@ -338,8 +338,10 @@ bool wide_scene(const HdLayers& L, const HdTri* tris, size_t ntri) {
     static int hold = 0;
     static const bool log = getenv("SAMS_WIDE_LOG") != nullptr;   // diagnostics: why a frame stays 4:3
     if (L.wide2d) {                               // a listed flat screen: wide unless 3D draws in a smaller window
-        for (size_t i = 0; i < ntri; i++) if (tris[i].clip_l > 0 || tris[i].clip_r < 512) return false;
-        return true;
+        bool small = false;
+        for (size_t i = 0; i < ntri && !small; i++) small = tris[i].clip_l > 0 || tris[i].clip_r < 512;
+        if (!small) return true;
+        if (!L.arena) return false;               // (over a stage, e.g. SS64's Issen pictures: as any stage frame)
     }
     if (!L.arena) { if (log && hold) fprintf(stderr, "[wide] frame %u: no arena flag\n", hw_frame_number()); hold = 0; return false; }
     for (size_t i = 0; i < ntri; i++)
@@ -405,6 +407,12 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
     {
         const bool widescreen = fe_setting_aspect() == 3;
         g_hd_wide = wide;
+        {   // diagnostics (SAMS_WIDE_LOG): each change of the picture's shape
+            static const bool wlog = getenv("SAMS_WIDE_LOG") != nullptr;
+            static float last = -1;
+            if (wlog && wide != last) fprintf(stderr, "[wide] frame %u: wide %.3f arena %d ntri %zu\n", hw_frame_number(), wide, (int)L.arena, ntri);
+            last = wide;
+        }
         const int shift = (widescreen && wide > 1.001f && fe_setting_hud_edges()) ? (int)((wide - 1.0f) * 256.0f + 0.5f) : 0;
         video_set_wide_layers(widescreen, shift);
     }
