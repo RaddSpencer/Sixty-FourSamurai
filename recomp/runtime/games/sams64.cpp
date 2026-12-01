@@ -102,6 +102,174 @@ static bool ss_viewer_in_fight(void) {
 static bool ss_p1_drives_p2(void) { return hw_read8(0x8006A387u) != 0 || ss_viewer_in_fight(); }
 static int ss_debug_view(void) { return hw_read8(0x8006A387u) ? 1 : ss_viewer_in_fight() ? 2 : 0; }
 
+// Practice options (game.h practice_frame, g_practice). Found by RAM dumps over scripted fights (NOTES.md,
+// "Practice options"):
+//   fight clock: word 0x8006A48C, seconds (60 at a round's start). 0x8006A7F8 is a copy.
+//   select screens' timer: word 0x8006A87C, frames (about 600 per screen; also the next screens').
+//   character structs: player 1 0x8003DBD0, player 2 0x8003DEA8. +0x204 health (0x10000 full); the POW gauge:
+//   +0x224 its value (0x10000 = MAX), +0x228 what the bar shows (0..0xAC, follows it), +0x22C 1 while MAX,
+//   +0x234 the MAX state's time (0x167 ticks when it fills; the gauge empties when it runs out).
+//   health changes go through func_800E3618 (character, delta): hp <= 0 is a knockout, decided at once, so
+//   holding the health up after the frame is too late: game_damage_hook keeps a protected player at 1.
+static const uint32_t k_ss_char[2] = {0x8003DBD0u, 0x8003DEA8u};
+static void ss_practice_dips(void);
+static void ss_practice_frame(void) {
+    ss_practice_dips();
+    static PracticeHold clock, select;
+    static PracticeMeter hp[2], pow[2];
+    if (g_practice.timer) { practice_hold(clock, 0x8006A48Cu, 1); practice_hold(select, 0x8006A87Cu, 2); }
+    else clock.held = select.held = INT32_MIN;
+    // Only in a player's fight: from the stage flag (0x8000DF28) showing one (3, or 2 while a game is on) until a select
+    // or continue screen's countdown runs or the game ends. (The flag alone won't do: it stays 0 after the fight moves
+    // to another area.)
+    static bool fight = false;
+    static uint32_t last_select = 0;
+    const uint8_t flag = hw_read8(0x8000DF28u);
+    const uint32_t sel = hw_read32(0x8006A87Cu);
+    // (0x8006A503: a game is on, so the attract demo's fights (flag 2) don't count; in a game the flag can read 2 too:
+    // a training fight went 3, then 2 two seconds in)
+    const bool game_on = hw_read8(0x8006A503u) == 1;
+    if (game_on && (flag == 3 || flag == 2)) fight = true;
+    else if (!game_on || (sel != last_select && sel != 0)) fight = false;
+    last_select = sel;
+    if (!fight) return;
+    for (int p = 0; p < 2; p++) {
+        const uint32_t c = k_ss_char[p];
+        if (g_practice.health[p]) {
+            const int32_t v = (int32_t)hw_read32(c + 0x204), n = practice_meter(hp[p], g_practice.health[p], v, 0x10000, 0x800);
+            if (n != v && v > 0) hw_write32(c + 0x204, (uint32_t)n);
+        }
+        if (g_practice.gauge[p]) {
+            const int32_t v = (int32_t)hw_read32(c + 0x224), n = practice_meter(pow[p], g_practice.gauge[p], v, 0x10000, 0x800);
+            if (n != v) hw_write32(c + 0x224, (uint32_t)n);
+            // The game starts MAX only from the hit that fills the gauge, so a gauge filled by the option never got
+            // there (user report). Infinite: MAX on at once and its time held, so it stays on. Recover: MAX on once
+            // the gauge is back to full; its time then runs out as in the game, the gauge empties and refills.
+            const bool full = (int32_t)hw_read32(c + 0x224) >= 0x10000;
+            if ((g_practice.gauge[p] == 1 || full) && !hw_read32(c + 0x22C)) {
+                hw_write32(c + 0x224, 0x10000); hw_write32(c + 0x22C, 1); hw_write32(c + 0x234, 0x167);
+            } else if (g_practice.gauge[p] == 1 && (int32_t)hw_read32(c + 0x234) < 0x100) hw_write32(c + 0x234, 0x167);
+        }
+    }
+}
+// Hit spheres and readouts: SS64's debug DIP switches are save-memory bytes +0x2010 + n - 1 (DEBUG DIP n; the debug
+// menu's pages: work/ssdips.png). Checked in a fight by poking them: DIP 4 (+0x2013) bits 0x18 HIT AREA draws the
+// players' collision spheres (0x10 player 1's, 0x08 player 2's, 0x18 both); DIP 5 (+0x2014) 0x04 ATTACK DATA prints, in
+// red at the bottom, ATTACK CODE, LFL, SDS DAMAGE, DAMAGE, MAX HITRANGE, ATTACK RANGE, HIT DISTANCE; DIP 2 (+0x2011)
+// 0x40 DISTANCE prints 2D / 3D DISTANCE and Y POSITION. (DIP 2 0x04 DEBUG INFO is the computer's AI panel; DIP 6 0x08
+// PRACTICE drew a broken white band: left out.) Being save memory, the bits are cleared when the options go off and at
+// exit, before the save memory is written.
+static void ss_dip(uint32_t off, uint8_t mask, uint8_t bits) {
+    if (uint8_t* b = ss_nv_byte(off)) if ((*b & mask) != bits) *b = (uint8_t)((*b & ~mask) | bits);
+}
+static void ss_dips_clear(void) { ss_dip(0x2013, 0x18, 0); ss_dip(0x2014, 0x04, 0); ss_dip(0x2011, 0x40, 0); }
+static void ss_practice_dips(void) {
+    static int last_hit = 0, last_read = 0;
+    static const uint8_t k_hit[4] = {0, 0x10, 0x08, 0x18};
+    const int h = g_practice.hitbox & 3, r = g_practice.readouts;
+    static bool exit_set = false;
+    if ((h || r) && !exit_set) { exit_set = true; atexit(ss_dips_clear); }
+    if (h || last_hit) ss_dip(0x2013, 0x18, k_hit[h]);
+    if (r || last_read) { ss_dip(0x2014, 0x04, r & 1 ? 0x04 : 0); ss_dip(0x2011, 0x40, r & 2 ? 0x40 : 0); }
+    last_hit = h; last_read = r;
+}
+static const PracticeReadout k_readouts[] = {
+    {"Attack data", "The developers' numbers for the last attack (debug switch ATTACK DATA), in red at the bottom: attack "
+                    "code, damage, hit range, distance. Offline only; not kept."},
+    // (Distance, bit 1, debug switch DISTANCE: taken out of the menu 2026-11-28 at the user's request.)
+};
+
+// func_800E3618, before its "hp > 0" branch (recomp/sams64.toml): v1 = the new health, a0 = the character.
+void game_damage_hook(recomp_context* ctx) {
+    const uint32_t c = (uint32_t)ctx->r4;
+    const int p = c == k_ss_char[0] ? 0 : c == k_ss_char[1] ? 1 : -1;
+    if (p >= 0 && (g_practice.health[p] || g_training_mode) && (int32_t)ctx->r3 <= 0) ctx->r3 = 1;
+}
+
+// ---------------------------------------------------------------- training mode and the title-screen mode menu
+// (as Warriors Rage's: NOTES.md "Training mode", "Title-screen mode menu"; SS64's addresses from RAM dumps over
+// scripted attract, one- and two-player games, NOTES.md "SS64: training mode and the mode menu".)
+//   0x8006A503: 1 while a game is played (also on the continue screen), 0 in the attract mode (demo fights too).
+//   0x8006A403: the credits (shared by both slots).
+//   select screen: 0x8006A86B / 0x8006A86F player 1 / 2 has picked a character; 0x8006A843 / 0x8006A847 its Slash /
+//   Bust style; words 0x8006A874 / 0x8006A878 are 0xFFFFFFFF while that player is on the select screen.
+// The stage map's turn: from both styles being picked (both flags rising) until the fight starts (stage flag 2 or 3).
+// (Its screen id 0x8006A813 is 6, or 9 with the stage's preview card up, as in the English version: not used.)
+static bool s_ss_stage_pick = false;
+static void ss_stage_pick_frame(void) {
+    static bool both_before = true;
+    const bool both = hw_read8(0x8006A843u) && hw_read8(0x8006A847u);
+    if (both && !both_before) s_ss_stage_pick = true;
+    const uint8_t flag = hw_read8(0x8000DF28u);
+    if (flag == 2 || flag == 3 || hw_read8(0x8006A503u) != 1) s_ss_stage_pick = false;
+    both_before = both;
+}
+static bool ss_training_route(int player) {
+    const uint32_t h = (uint32_t)(player & 1) * 4, d = (uint32_t)(1 - (player & 1)) * 4;
+    if (hw_read8(0x8006A86Bu + h) && !hw_read8(0x8006A86Bu + d)) return true;
+    if (hw_read8(0x8006A86Bu + h) && hw_read8(0x8006A86Bu + d) && hw_read8(0x8006A843u + h) && !hw_read8(0x8006A843u + d))
+        return true;
+    // then the stage map, where player 2 picks (in versus): with the dummy as player 2, the player's controls pick it
+    // (s_ss_stage_pick, kept by ss_training_frame)
+    if (player == 0 && s_ss_stage_pick) return true;
+    return false;
+}
+static bool ss_versus_select_ready(void) { return hw_read32(0x8006A874u) == 0xFFFFFFFFu && hw_read32(0x8006A878u) == 0xFFFFFFFFu; }
+// INSERT COIN: sprite 0x18CE8, 13 x 1 tiles (top of the screen for an empty side, and the attract mode).
+static bool ss_hide_sprite(uint32_t tile, int cols, int rows) { return tile == 0x18CE8 && cols == 13 && rows == 1; }
+// The menu's lettering: the yellow-to-red capitals of the prompts (13-tile strips from 0x18C9A; D, G and V are made
+// from O, C and U by game_font.cpp).
+static const FontStrip k_font_strips[] = {
+    {0x18C9A, 13, "PRESS 2P BUTTON", 0}, {0x18CA7, 13, "PRESS 1P OR 2P BUTTON", 0}, {0x18CB4, 13, "PLEASE WAIT", 0},
+    {0x18CC1, 13, "MORE COIN PLEASE", 0}, {0x18CDB, 13, "PRESS 1P BUTTON", 0}, {0x18CE8, 13, "INSERT COIN", 0},
+};
+// The credit count is hidden (the mode menu gives 99 credits; coins do nothing): the game's four formats for it
+// ("CREDIT  % 2u+% 2u/% 2u" ... "CREDITS % 2u     ", 0x80291028 / 40 / 58 / 70) are blanked to spaces in RAM.
+static void ss_hide_credits(void) {
+    if (g_video_cfg.headless) return;               // picture only: headless runs (tests, fingerprints) keep RAM as it was
+    static const uint32_t k_fmt[] = {0x80291028u, 0x80291040u, 0x80291058u, 0x80291070u};
+    for (uint32_t a : k_fmt)
+        for (uint32_t i = 0; i < 0x18; i++) {
+            const uint8_t c = hw_read8(a + i);
+            if (!c) break;
+            if (c != ' ') hw_write8(a + i, ' ');
+        }
+}
+// game.h training_frame: the dummy is player 2 (mode 1) or player 1 (mode 2). In a player's fight the player's health
+// stays full and the dummy's goes down, never below 1 (game_damage_hook), and 2.5 s after the last hit fills up again
+// within a second; the clock and the select screens' timer stand still.
+static void ss_training_frame(int mode) {
+    ss_hide_credits();
+    ss_stage_pick_frame();
+    static PracticeHold clock, select;
+    static PracticeMeter dummy_hp;
+    if (!mode) { clock.held = select.held = INT32_MIN; return; }
+    practice_hold(select, 0x8006A87Cu, 2);
+    static bool fight = false;
+    static uint32_t last_select = 0;
+    const uint8_t flag = hw_read8(0x8000DF28u);
+    const uint32_t sel = hw_read32(0x8006A87Cu);
+    // (0x8006A503: a game is on, so the attract demo's fights (flag 2) don't count; in a game the flag can read 2 too:
+    // a training fight went 3, then 2 two seconds in)
+    const bool game_on = hw_read8(0x8006A503u) == 1;
+    if (game_on && (flag == 3 || flag == 2)) fight = true;
+    else if (!game_on || (sel != last_select && sel != 0)) fight = false;
+    last_select = sel;
+    if (!fight) return;
+    practice_hold(clock, 0x8006A48Cu, 1);
+    const int dummy = mode == 1 ? 1 : 0;
+    for (int p = 0; p < 2; p++) {
+        const uint32_t c = k_ss_char[p];
+        const int32_t hp = (int32_t)hw_read32(c + 0x204);
+        if (hp <= 0) continue;
+        if (p != dummy) { if (hp < 0x10000) hw_write32(c + 0x204, 0x10000u); continue; }
+        const int32_t n = practice_meter(dummy_hp, 2, hp, 0x10000, 0x10000 / 60 + 1, 150);
+        if (n != hp) hw_write32(c + 0x204, (uint32_t)n);
+    }
+}
+// Clean screenshots (game.h dev_text_layers): the debug menu's and the viewer's text are tilemap 0.
+static int ss_dev_text(void) { return ss_debug_view() ? 1 : 0; }
+
 // Region layouts from MAME's ROM_START( sams64 ).
 // Flat screens shown wide in widescreen (game.h WideScreen): the character select's Yuga picture (layer 3);
 // its two scrolling panoramas (layers 1, 2) wrap and fill the margins by themselves.
@@ -140,7 +308,7 @@ const GameInfo g_game = {
     0,              // debug_menu_ram: SS64's is opened through its trigger (debug_menu_request)
     0,              // stage_flag_settle
     nullptr,        // setting_written
-    nullptr,        // training_frame
+    ss_training_frame,
     {0, 0},         // char_id_ram (no Moves page yet)
     nullptr,        // remap_song
     nullptr,        // keep_music
@@ -158,6 +326,21 @@ const GameInfo g_game = {
     ss_debug_view,
     150,            // stage_flag_off: stay wide through the ~100-frame zeros of the flag while the camera turns
     k_wide_screens, (int)(sizeof k_wide_screens / sizeof k_wide_screens[0]),
+    ss_dev_text,
+    ss_practice_frame,
+    true,                       // practice_extras: hit spheres and readouts (debug switches)
+    false,                      // viewer_options
+    nullptr,                    // skip_3d_block
+    {"Off", "Player 1", "Player 2", "Both"},
+    "The developers' collision display in fights (debug switch HIT AREA): the chosen player's spheres. Offline only; "
+    "not kept.",
+    k_readouts, (int)(sizeof k_readouts / sizeof k_readouts[0]),
+    nullptr,                    // frame_data
+    ss_training_route,
+    k_font_strips, (int)(sizeof k_font_strips / sizeof k_font_strips[0]),
+    0x8006A503u, 0x8006A403u, 0,   // game_on_ram, credits_ram, credits_split_ram (shared)
+    ss_hide_sprite,
+    ss_versus_select_ready,
 };
 
 // The engine's shared pieces are in sams_common.h; these map SS64's addresses onto them.

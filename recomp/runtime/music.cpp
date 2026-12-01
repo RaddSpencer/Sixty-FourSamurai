@@ -1,10 +1,17 @@
-// Arranged soundtrack (music.h). Files are decoded with Windows' Media Foundation (no extra libraries):
-// any format it reads (MP3, WAV, FLAC, AAC / M4A, WMA), converted to 16-bit stereo at 44.1 kHz. A song is
-// decoded on its own thread the first time it is asked for and kept, so the game never waits; the file
-// starts as soon as it is ready. Mixing happens once per emulated frame (sound.cpp), so the music pauses
-// with the game and is in --wav recordings.
+// Music files for the Soundtrack option (music.h). Files are decoded with Windows' Media Foundation (no extra
+// libraries): any format it reads (MP3, WAV, FLAC, AAC / M4A, WMA), converted to 16-bit stereo at 44.1 kHz. A song
+// is decoded on its own thread the first time it is asked for and kept, so the game never waits; the file starts
+// as soon as it is ready. Mixing happens once per emulated frame (sound.cpp), so the music pauses with the game
+// and is in --wav recordings.
+// Loops (2026-11-28): a file with the tags LOOPSTART and LOOPLENGTH (in samples of the file's own rate; ID3v2
+// TXXX frames in an MP3, or "LOOPSTART=" comments as in FLAC / Ogg) plays from its start to sample LOOPSTART +
+// LOOPLENGTH, then from LOOPSTART again, until the music changes, fades or stops. A file without them loops whole
+// (from its end back to its start).
+// For an MP3 with a LAME header, the samples count from the start of the music itself: the encoder's delay and
+// padding are cut off first (the gapless length), as players and loop tools count them.
 #include "music.h"
 #include "frontend/frontend.h"
+#include "hw.h"
 
 #include <windows.h>
 #include <mfapi.h>
@@ -15,6 +22,7 @@
 #include <cmath>
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -25,31 +33,39 @@
 namespace {
 
 using Pcm = std::vector<int16_t>;           // interleaved stereo, 44.1 kHz
+struct Audio {
+    Pcm pcm;
+    size_t loop_start = 0, loop_end = 0;    // in sample frames at 44.1 kHz; loop_end 0 = no loop (only an empty file)
+};
 
-struct Track { bool decoding = false, failed = false, reported = false; std::shared_ptr<const Pcm> pcm; std::string path; };
+struct Track { bool decoding = false, failed = false, reported = false; std::shared_ptr<const Audio> pcm; std::string path; };
 std::mutex g_mu;
-std::map<int, Track> g_tracks;              // by song number
+std::map<int, Track> g_tracks;              // by song number; + ARRANGED for the song's arranged file (NNa.*)
+constexpr int ARRANGED = 0x1000;
 
 // What plays now (emulation thread only).
-int g_song = -1;                            // the song a file is standing in for, -1 = none
+int g_song = -1;                            // the track (g_tracks key) standing in for a song, -1 = none
 size_t g_pos = 0;                           // in sample frames
 float g_fade = 1.0f;                        // 1 = full; counts down to 0 when fading
 bool g_fading = false;
-std::shared_ptr<const Pcm> g_pcm;
+std::shared_ptr<const Audio> g_pcm;
 constexpr float FADE_FRAMES = 44100 * 1.5f;
 
 // The file for a song: "NN.ext", or a name that starts with the two hex digits and then a space, '-', '_'
 // or '.', such as "05 Character Select.mp3" (so tracks.ini's names can name the files). Not "050.mp3".
-std::string find_file(int song) {
+// arranged: the song's arranged version, "NNa.ext" (or "NNa Name.ext").
+std::string find_file(int song, bool arranged) {
     const std::string dir = fe_music_dir();
-    char pattern[32];
-    snprintf(pattern, sizeof pattern, "\\%02X*", song);
+    char prefix[8], pattern[32];
+    snprintf(prefix, sizeof prefix, "%02X%s", song & 0xFF, arranged ? "a" : "");
+    snprintf(pattern, sizeof pattern, "\\%s*", prefix);
+    const size_t len = strlen(prefix);
     WIN32_FIND_DATAA fd;
     HANDLE h = FindFirstFileA((dir + pattern).c_str(), &fd);
     if (h == INVALID_HANDLE_VALUE) return "";
     std::string found;
     do {
-        const char c = fd.cFileName[2];
+        const char c = fd.cFileName[len];
         if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (c == '.' || c == ' ' || c == '-' || c == '_')) {
             found = dir + "\\" + fd.cFileName;
             break;
@@ -59,7 +75,110 @@ std::string find_file(int song) {
     return found;
 }
 
-bool decode(const std::string& path, Pcm& out, std::string& why) {
+std::vector<uint8_t> read_file(const std::string& path) {
+    std::vector<uint8_t> b;
+    if (FILE* f = fopen(path.c_str(), "rb")) {
+        fseek(f, 0, SEEK_END);
+        const long n = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (n > 0) { b.resize((size_t)n); b.resize(fread(b.data(), 1, (size_t)n, f)); }
+        fclose(f);
+    }
+    return b;
+}
+size_t id3_size(const std::vector<uint8_t>& b) {    // the ID3v2 tag at the start, 0 if none
+    if (b.size() < 10 || memcmp(b.data(), "ID3", 3) != 0) return 0;
+    return 10 + ((size_t)(b[6] & 127) << 21 | (size_t)(b[7] & 127) << 14 | (size_t)(b[8] & 127) << 7 | (b[9] & 127)) +
+           ((b[5] & 0x10) ? 10 : 0);
+}
+// A tag's text as ASCII (digits are all we need): ID3 encodings 0 / 3 are bytes, 1 / 2 UTF-16 (BOM or big-endian).
+std::string id3_text(const uint8_t* p, size_t n, int enc) {
+    std::string t;
+    if (enc == 1 || enc == 2) {
+        bool le = false;
+        if (n >= 2 && p[0] == 0xFF && p[1] == 0xFE) { le = true; p += 2; n -= 2; }
+        else if (n >= 2 && p[0] == 0xFE && p[1] == 0xFF) { p += 2; n -= 2; }
+        for (size_t i = 0; i + 1 < n; i += 2) t += (char)(le ? p[i] : p[i + 1]);
+    } else t.assign((const char*)p, n);
+    while (!t.empty() && t.back() == 0) t.pop_back();
+    return t;
+}
+long long parse_count(const std::string& v) {
+    const char* p = v.c_str();
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p < '0' || *p > '9') return -1;
+    return strtoll(p, nullptr, 10);
+}
+// LOOPSTART / LOOPLENGTH: ID3v2.3 / 2.4 TXXX frames (description, then value), else "LOOPSTART=n" near the
+// file's start (Vorbis comments: FLAC, Ogg).
+void loop_tags(const std::vector<uint8_t>& b, long long& start, long long& length) {
+    start = length = -1;
+    const size_t tag = id3_size(b);
+    if (tag && tag <= b.size() && (b[3] == 3 || b[3] == 4)) {
+        const bool v4 = b[3] == 4;
+        size_t o = 10;
+        if ((b[5] & 0x40) && b.size() >= 14) {     // extended header
+            o += v4 ? ((size_t)(b[10] & 127) << 21 | (size_t)(b[11] & 127) << 14 | (size_t)(b[12] & 127) << 7 | (b[13] & 127))
+                    : ((size_t)b[10] << 24 | (size_t)b[11] << 16 | (size_t)b[12] << 8 | b[13]) + 4;
+        }
+        while (o + 10 <= tag && b[o]) {
+            const uint8_t* h = &b[o];
+            const size_t n = v4 ? ((size_t)(h[4] & 127) << 21 | (size_t)(h[5] & 127) << 14 | (size_t)(h[6] & 127) << 7 | (h[7] & 127))
+                                : ((size_t)h[4] << 24 | (size_t)h[5] << 16 | (size_t)h[6] << 8 | h[7]);
+            if (o + 10 + n > tag) break;
+            if (!memcmp(h, "TXXX", 4) && n > 1) {
+                const uint8_t* d = h + 10;
+                const int enc = d[0];
+                const size_t wide = (enc == 1 || enc == 2) ? 2 : 1;
+                size_t z = 1;                       // the description ends with a 0 (two in UTF-16)
+                while (z + wide <= n && !(d[z] == 0 && (wide == 1 || d[z + 1] == 0))) z += wide;
+                const std::string desc = id3_text(d + 1, z - 1, enc);
+                const std::string val = z + wide <= n ? id3_text(d + z + wide, n - z - wide, enc) : "";
+                if (!_stricmp(desc.c_str(), "LOOPSTART")) start = parse_count(val);
+                else if (!_stricmp(desc.c_str(), "LOOPLENGTH")) length = parse_count(val);
+            }
+            o += 10 + n;
+        }
+    }
+    if (start < 0 || length < 0) {                  // comments: KEY=value
+        const size_t lim = std::min(b.size(), (size_t)(1 << 20));
+        auto find = [&](const char* key) -> long long {
+            const size_t k = strlen(key);
+            for (size_t i = 0; i + k < lim; i++)
+                if (!_strnicmp((const char*)&b[i], key, k))
+                    return parse_count(std::string((const char*)&b[i + k], (const char*)&b[0] + std::min(lim, i + k + 20)));
+            return -1;
+        };
+        if (start < 0) start = find("LOOPSTART=");
+        if (length < 0) length = find("LOOPLENGTH=");
+    }
+}
+// An MP3's LAME header (in the Xing / Info frame): frames, the encoder's delay and padding, samples per frame.
+bool lame_header(const std::vector<uint8_t>& b, long long& frames, int& delay, int& padding, int& spf) {
+    size_t o = id3_size(b);
+    while (o + 4 < b.size() && !(b[o] == 0xFF && (b[o + 1] & 0xE0) == 0xE0)) o++;
+    if (o + 200 > b.size()) return false;
+    const int ver = (b[o + 1] >> 3) & 3, layer = (b[o + 1] >> 1) & 3, mode = b[o + 3] >> 6;
+    if (layer != 1) return false;                   // layer III
+    spf = ver == 3 ? 1152 : 576;
+    const size_t x = o + 4 + (ver == 3 ? (mode != 3 ? 32 : 17) : (mode != 3 ? 17 : 9));
+    if (memcmp(&b[x], "Xing", 4) && memcmp(&b[x], "Info", 4)) return false;
+    const uint32_t fl = (uint32_t)b[x + 4] << 24 | (uint32_t)b[x + 5] << 16 | (uint32_t)b[x + 6] << 8 | b[x + 7];
+    size_t p = x + 8;
+    if (!(fl & 1)) return false;
+    frames = (uint32_t)b[p] << 24 | (uint32_t)b[p + 1] << 16 | (uint32_t)b[p + 2] << 8 | b[p + 3];
+    p += 4;
+    if (fl & 2) p += 4;
+    if (fl & 4) p += 100;
+    if (fl & 8) p += 4;
+    if (p + 24 > b.size() || (memcmp(&b[p], "LAME", 4) && memcmp(&b[p], "Lavc", 4) && memcmp(&b[p], "Lavf", 4))) return false;
+    delay = b[p + 21] << 4 | b[p + 22] >> 4;
+    padding = (b[p + 22] & 15) << 8 | b[p + 23];
+    return frames > 0;
+}
+
+bool decode(const std::string& path, Audio& audio, std::string& why) {
+    Pcm& out = audio.pcm;
     static std::once_flag mf_once;
     std::call_once(mf_once, [] { MFStartup(MF_VERSION, MFSTARTUP_LITE); });
     std::wstring wpath(path.size(), L' ');
@@ -128,6 +247,27 @@ bool decode(const std::string& path, Pcm& out, std::string& why) {
     if (reader) reader->Release();
     if (attr) attr->Release();
     if (!ok) return false;
+    const std::vector<uint8_t> bytes = read_file(path);
+    // Gapless: cut an MP3's encoder delay and padding (LAME header). A plain decode is frames * spf samples, the
+    // music starting at sample delay + 529 (the decoder's own delay) and lasting frames * spf - delay - padding.
+    // Windows' decoder gives frames * spf - 528 (it takes the decoder delay, less one, off the start: measured on
+    // the user's LAME 3.97 files); the other two cases are decoders that don't, or that decode the Info frame.
+    if (channels > 0) {
+        long long frames = 0; int delay = 0, padding = 0, spf = 1152;
+        if (lame_header(bytes, frames, delay, padding, spf)) {
+            const long long got = (long long)(out.size() / channels), full = frames * spf;
+            const long long skip = got == full - 528 ? delay + 1 : got == full ? delay + 529 : got == full + spf ? spf + delay + 529 : -1;
+            const long long keep = full - delay - padding;
+            if (skip >= 0 && keep > 0 && skip < got) {
+                const long long n = std::min(keep, got - skip);
+                out.erase(out.begin(), out.begin() + (size_t)(skip * channels));
+                out.resize((size_t)(n * channels));
+            } else fprintf(stderr, "[music] %s: %lld samples decoded, LAME header says %lld frames: not trimmed\n",
+                           path.c_str(), got, frames);
+        }
+    }
+    long long loop_start = -1, loop_length = -1;
+    loop_tags(bytes, loop_start, loop_length);
     // To stereo, then to 44.1 kHz (linear interpolation).
     if (channels != 2) {
         if (channels < 1) { why = "no audio channels"; return false; }
@@ -153,13 +293,22 @@ bool decode(const std::string& path, Pcm& out, std::string& why) {
         out.swap(rs);
     }
     if (out.size() & 1) out.pop_back();
+    const size_t n = out.size() / 2;
+    if (loop_start >= 0 && loop_length > 0 && rate > 0) {   // tags in the file's rate, playback at 44.1 kHz
+        const size_t ls = (size_t)llround((double)loop_start * 44100.0 / rate);
+        const size_t le = (size_t)llround((double)(loop_start + loop_length) * 44100.0 / rate);
+        if (le > n) fprintf(stderr, "[music] %s: LOOPSTART + LOOPLENGTH = %lld is past the end (%zu samples): loops at the end\n",
+                            path.c_str(), loop_start + loop_length, n);
+        if (ls < std::min(le, n)) { audio.loop_start = ls; audio.loop_end = std::min(le, n); }
+    }
+    if (!audio.loop_end) { audio.loop_start = 0; audio.loop_end = n; }   // no (usable) loop tags: the whole file loops
     return !out.empty();
 }
 
 void start_decoding(int song, const std::string& path) {
     std::thread([song, path] {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        auto pcm = std::make_shared<Pcm>();
+        auto pcm = std::make_shared<Audio>();
         std::string why;
         const bool ok = decode(path, *pcm, why);
         {
@@ -169,42 +318,60 @@ void start_decoding(int song, const std::string& path) {
             t.failed = !ok;
             if (ok) t.pcm = pcm;
         }
-        if (ok) fprintf(stderr, "[music] song %02X: %s, %d:%02d\n", song, path.c_str(),
-                        (int)(pcm->size() / 2 / 44100 / 60), (int)(pcm->size() / 2 / 44100 % 60));
-        else fprintf(stderr, "[music] song %02X: can't play %s (%s)\n", song, path.c_str(), why.c_str());
+        const size_t n = pcm->pcm.size() / 2;
+        if (ok && pcm->loop_end)
+            fprintf(stderr, "[music] song %02X: %s, %d:%02d (%zu samples), loops %zu-%zu\n", song & 0xFF, path.c_str(),
+                    (int)(n / 44100 / 60), (int)(n / 44100 % 60), n, pcm->loop_start, pcm->loop_end);
+        else if (ok) fprintf(stderr, "[music] song %02X: %s, %d:%02d (%zu samples), plays once\n", song & 0xFF, path.c_str(),
+                             (int)(n / 44100 / 60), (int)(n / 44100 % 60), n);
+        else fprintf(stderr, "[music] song %02X: can't play %s (%s)\n", song & 0xFF, path.c_str(), why.c_str());
         CoUninitialize();
     }).detach();
 }
 
-void stop() { g_song = -1; g_pcm.reset(); g_pos = 0; g_fading = false; g_fade = 1.0f; }
+// diagnostics (env SAMS_LOGREQ, as sound.cpp's list of requests): when a file starts, and why it stops
+bool logreq() { static const bool on = getenv("SAMS_LOGREQ") != nullptr; return on; }
+void stop(const char* why = nullptr) {
+    if (why && g_song >= 0 && logreq()) fprintf(stderr, "[music %u] song %02X: %s\n", hw_frame_number(), g_song & 0xFF, why);
+    g_song = -1; g_pcm.reset(); g_pos = 0; g_fading = false; g_fade = 1.0f;
+}
+
+// The track that stands in for `song` (g_mu held): with Arranged, its arranged file if there is one, else its
+// own file. Returns the key into g_tracks, or -1 when there is no file (or Windows can't play it).
+int resolve(int song) {
+    if (fe_arranged_versions()) {
+        Track& a = g_tracks[song | ARRANGED];
+        if (a.path.empty() && !a.failed) a.path = find_file(song, true);
+        if (!a.path.empty() && !a.failed) return song | ARRANGED;
+    }
+    Track& t = g_tracks[song];
+    if (t.path.empty() && !t.failed) t.path = find_file(song, false);
+    if (t.path.empty() && !t.reported) {   // once per song: tells the player which numbers the game uses
+        t.reported = true;
+        fprintf(stderr, "[music] song %02X: no file %02X.* in the music folder, the game's own plays\n", song, song);
+    }
+    return t.path.empty() || t.failed ? -1 : song;
+}
 
 } // namespace
 
 bool music_request(int song) {
     if (!fe_arranged()) { stop(); return false; }
     std::lock_guard<std::mutex> lk(g_mu);
-    Track& t = g_tracks[song];
-    if (t.path.empty() && !t.failed) t.path = find_file(song);
-    if (t.path.empty() && !t.reported) {   // once per song: tells the player which numbers the game uses
-        t.reported = true;
-        fprintf(stderr, "[music] song %02X: no file %02X.* in the music folder, the game's own plays\n", song, song);
-    }
-    if (t.path.empty() || t.failed) {   // no file (or one Windows can't play): the game's own song
-        stop();
-        return false;
-    }
-    if (!t.pcm && !t.decoding) { t.decoding = true; start_decoding(song, t.path); }
-    stop();
-    g_song = song;
+    const int key = resolve(song);
+    stop("another song asked for");
+    if (key < 0) return false;              // no file (or one Windows can't play): the game's own song
+    Track& t = g_tracks[key];
+    if (!t.pcm && !t.decoding) { t.decoding = true; start_decoding(key, t.path); }
+    g_song = key;
+    if (logreq()) fprintf(stderr, "[music %u] song %02X: the file plays%s\n", hw_frame_number(), song, key & ARRANGED ? " (arranged)" : "");
     return true;
 }
 
 bool music_has_file(int song) {
     if (!fe_arranged()) return false;
     std::lock_guard<std::mutex> lk(g_mu);
-    Track& t = g_tracks[song];
-    if (t.path.empty() && !t.failed) t.path = find_file(song);
-    return !t.path.empty() && !t.failed;
+    return resolve(song) >= 0;
 }
 
 void music_fade(void) { if (g_song >= 0) g_fading = true; }
@@ -218,19 +385,23 @@ void music_mix(int16_t* stereo, int frames) {
         g_pcm = it->second.pcm;
         if (!g_pcm) return;
     }
-    const Pcm& p = *g_pcm;
-    const size_t n = p.size() / 2;
+    const Pcm& p = g_pcm->pcm;
+    const bool loop = g_pcm->loop_end > 0;
+    const size_t end = loop ? g_pcm->loop_end : p.size() / 2;
     const float level = std::clamp(fe_arranged_volume(), 0, 100) / 100.0f;
     for (int i = 0; i < frames; i++) {
         if (g_fading) {
             g_fade -= 1.0f / FADE_FRAMES;
-            if (g_fade <= 0.0f) { stop(); return; }
+            if (g_fade <= 0.0f) { stop("faded out"); return; }
         }
         const float g = level * g_fade;
         for (int c = 0; c < 2; c++) {
             const int v = stereo[i * 2 + c] + (int)(p[g_pos * 2 + c] * g);
             stereo[i * 2 + c] = (int16_t)std::clamp(v, -32768, 32767);
         }
-        if (++g_pos >= n) g_pos = 0;           // loop
+        if (++g_pos >= end) {
+            if (!loop) { stop("played to the end"); return; }   // (an empty file: decode() loops every other)
+            g_pos = g_pcm->loop_start;         // LOOPSTART + LOOPLENGTH reached: back to LOOPSTART
+        }
     }
 }

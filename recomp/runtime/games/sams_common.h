@@ -2,6 +2,7 @@
 // low-level functions (word for word the same code, at different addresses; NOTES.md, "Warriors Rage").
 // Each game's file (sams64.cpp, sams64_2.cpp) maps its own function addresses onto these.
 #pragma once
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -10,6 +11,27 @@
 #include "../hw.h"
 
 extern "C" recomp_func_t* get_function(int32_t vram);
+
+// ---- practice options (game.h Practice), shared by both games' practice_frame
+// A countdown frozen: small steps down (the game counting, at most max_step a frame) are put back; anything
+// else (a new round or screen setting its own value, the game ending a screen early) is let through.
+struct PracticeHold { int32_t held = INT32_MIN; };
+static inline void practice_hold(PracticeHold& h, uint32_t addr, int32_t max_step) {
+    const int32_t v = (int32_t)hw_read32(addr);
+    if (v < h.held && h.held - v <= max_step) hw_write32(addr, (uint32_t)h.held);
+    else h.held = v;
+}
+// A health bar or gauge under mode 1 (infinite: full) or 2 (recover: after `wait` frames in which the game hasn't
+// changed it, it climbs by `step` a frame up to full). Returns the value to write back.
+struct PracticeMeter { int32_t last = INT32_MIN; int still = 0; };
+static inline int32_t practice_meter(PracticeMeter& m, int mode, int32_t v, int32_t full, int32_t step, int wait = 60) {
+    if (mode == 1) { m.last = full; return full; }
+    if (mode != 2) { m.last = INT32_MIN; return v; }
+    m.still = v == m.last ? m.still + 1 : 0;
+    if (m.still > wait && v < full) v = v + step > full ? full : v + step;
+    m.last = v;
+    return v;
+}
 
 // The interrupt part of the exception handler (SS64 0x80000800, Warriors Rage 0x80100000; Cause.IP2 set,
 // ExcCode 0):

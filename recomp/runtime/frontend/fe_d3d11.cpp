@@ -11,6 +11,8 @@
 #include "settings.h"
 #include "ui.h"
 #include <dxgi1_2.h>
+#include <wincodec.h>
+#include <string>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -34,6 +36,13 @@ float g_blit_dim, g_blit_blur, g_blit_scan;
 int g_blit_smooth;
 static const char* g_save_backbuffer;
 void d3d_request_backbuffer_save(const char* path) { g_save_backbuffer = path; }
+// The screenshot keys (fe_menu_host.cpp): the picture area only, as a PNG; clean = without the menu, toasts and the
+// menu's backdrop.
+static std::string g_shot_path;
+static bool g_shot_clean;
+static bool g_hd_last;                       // the last frame was drawn by the high-resolution renderer
+void d3d_request_screenshot(const char* path, bool clean) { g_shot_path = path; g_shot_clean = clean; }
+bool d3d_hd_active(void) { return g_hd_last; }
 static int tex_w, tex_h, buf_w, buf_h;
 static int g_need_resize;
 static HWND wnd;
@@ -44,9 +53,17 @@ template <class T> static void rel(T*& p) { if (p) { p->Release(); p = nullptr; 
 
 // Final picture: optional backdrop (darken + blur + desaturate behind the menu) and scanline filter.
 // texel is one arcade pixel in uv units (1/512, 1/448), whatever the source texture's size.
+// Scanlines (2026-11-28): one per line of the 448-line picture, as the arcade monitor drew them: the beam's line
+// at full brightness, then a dark gap (the line's last GAP, at DARK). Each screen pixel takes the average over the
+// part of the picture it covers (box filter), so the lines stay even at any size: at 2x one row lit and one dark,
+// at 3x lit, half, dark. (The old filter had one gap per two lines, and sampled a sine at the pixel's centre,
+// which gave no lines at all at 2x.) boost > 0: Scanlines (boosted) multiplies by 1 / the pattern's average
+// brightness, so the picture is as bright as without scanlines (the brightest colours clip in the lit rows).
 static const char k_shader[] =
     "Texture2D t0 : register(t0); SamplerState s0 : register(s0); SamplerState s1 : register(s1);\n"
-    "cbuffer B : register(b0) { float dim; float blur; float scan; float lines; float2 texel; float2 pad; };\n"
+    "cbuffer B : register(b0) { float dim; float blur; float scan; float lines; float2 texel; float boost; float pad; };\n"
+    "static const float GAP = 0.5, DARK = 0.45;\n"
+    "float gapsum(float x) { return floor(x) * GAP + max(0, frac(x) - (1 - GAP)); }\n"
     "struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; };\n"
     "V vs(uint id : SV_VertexID) { V o; float2 uv = float2((id << 1) & 2, id & 2);\n"
     "  o.uv = uv; o.pos = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); return o; }\n"
@@ -55,7 +72,11 @@ static const char k_shader[] =
     "  if (blur > 0) { float3 acc = 0; [unroll] for (int y = -3; y <= 3; y++) [unroll] for (int x = -3; x <= 3; x++)\n"
     "      acc += t0.Sample(s1, i.uv + float2(x, y) * texel * 2.5).rgb;\n"
     "    c = lerp(c, acc / 49.0, blur); }\n"
-    "  if (scan > 0) { float k = abs(sin(i.uv.y * lines * 3.14159265)); c *= lerp(1.0, 0.72 + 0.36 * k, scan); }\n"
+    "  if (scan > 0) { float y = i.uv.y * lines, h = max(abs(ddy(i.uv.y)) * lines, 1e-4);\n"
+    "    float cover = (gapsum(y + h * 0.5) - gapsum(y - h * 0.5)) / h;\n"
+    "    float m = lerp(1.0, DARK, cover);\n"
+    "    if (boost > 0) m /= 1 - GAP * (1 - DARK);\n"
+    "    c = saturate(c * lerp(1.0, m, scan)); }\n"
     "  float g = dot(c, float3(0.299, 0.587, 0.114));\n"
     "  c = lerp(c, g.xxx, dim * 0.5); c *= 1 - dim * 0.55;\n"
     "  return float4(c, 1); }\n";
@@ -295,6 +316,7 @@ bool fe_setting_enhanced() { return g_settings.enhanced != 0; }
 int fe_setting_quality() { return g_settings.quality; }
 int fe_setting_quality_scale() { return settings_quality_scale(g_settings.quality); }
 int fe_setting_filter() { return g_settings.filter; }
+int fe_setting_layers2d() { return g_settings.layers2d; }
 int fe_setting_aspect() { return g_settings.aspect; }
 // (The side parts it moves out are found from Buriki One's fight display layout: other games keep theirs.)
 bool fe_setting_hud_edges() { return g_settings.hud_edges != 0 && fe_game_buriki(); }
@@ -330,6 +352,7 @@ static int follow_resize() {
 }
 
 static void save_backbuffer(const char* path);
+static bool save_backbuffer_png(const char* path, int x, int y, int w, int h);
 
 // Draw a picture (whole texture) into the viewport through the filter / backdrop shader.
 static void draw_picture(ID3D11ShaderResourceView* picture, bool linear, int px, int py, int pw, int ph) {
@@ -342,10 +365,10 @@ static void draw_picture(ID3D11ShaderResourceView* picture, bool linear, int px,
     D3D11_MAPPED_SUBRESOURCE m;
     if (blit_cb && SUCCEEDED(ctx->Map(blit_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
         float* f = (float*)m.pData;
-        // scanlines: one dark gap per pair of the 448 lines (the 224-line look of an arcade monitor)
-        f[0] = g_blit_dim; f[1] = g_blit_blur; f[2] = g_blit_scan; f[3] = 224.0f;
+        // scanlines: one per line of the 448-line picture (k_shader)
+        f[0] = g_blit_dim; f[1] = g_blit_blur; f[2] = g_blit_scan > 0 ? 1.0f : 0.0f; f[3] = 448.0f;
         f[4] = 1.0f / 512.0f; f[5] = 1.0f / 448.0f;
-        f[6] = f[7] = 0;
+        f[6] = g_blit_scan > 1 ? 1.0f : 0.0f; f[7] = 0;
         ctx->Unmap(blit_cb, 0);
     }
     D3D11_VIEWPORT vp = {(FLOAT)px, (FLOAT)py, (FLOAT)pw, (FLOAT)ph, 0, 1};
@@ -367,8 +390,9 @@ static void draw_picture(ID3D11ShaderResourceView* picture, bool linear, int px,
     ctx->PSSetShaderResources(0, 1, &none);
 }
 
-int d3d_present(const uint32_t* rgb, int w, int h) {
-    if (!swap || !follow_resize()) return 0;
+// The game picture (high-resolution or the 512x448 one, then the filters and the menu's backdrop) into the back
+// buffer; *opx.. = the area it covers. false on failure.
+static bool draw_game(const uint32_t* rgb, int w, int h, int* opx, int* opy, int* opw, int* oph) {
     int px, py, pw, ph;
     picture_rect(buf_w, buf_h, &px, &py, &pw, &ph);
     static const FLOAT black[4] = {0, 0, 0, 1};
@@ -384,10 +408,11 @@ int d3d_present(const uint32_t* rgb, int w, int h) {
         ctx->OMSetRenderTargets(1, &rtv, nullptr);
         if (hd) { px = hx; py = hy; pw = hw; ph = hh; }     // the filters below cover what was drawn
     }
+    g_hd_last = hd;
     if (!hd) {
-        if (!ensure_texture(tex, srv, tex_w, tex_h, w, h, true)) return 0;
+        if (!ensure_texture(tex, srv, tex_w, tex_h, w, h, true)) return false;
         D3D11_MAPPED_SUBRESOURCE m;
-        if (FAILED(ctx->Map(tex, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return 0;
+        if (FAILED(ctx->Map(tex, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return false;
         for (int y = 0; y < h; y++) memcpy((uint8_t*)m.pData + (size_t)y * m.RowPitch, rgb + (size_t)y * w, (size_t)w * 4);
         ctx->Unmap(tex, 0);
         draw_picture(srv, false, px, py, pw, ph);
@@ -401,8 +426,31 @@ int d3d_present(const uint32_t* rgb, int w, int h) {
         }
     }
     ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    *opx = px; *opy = py; *opw = pw; *oph = ph;
+    return true;
+}
+
+int d3d_present(const uint32_t* rgb, int w, int h) {
+    if (!swap || !follow_resize()) return 0;
+    int px, py, pw, ph;
+    if (!g_shot_path.empty() && g_shot_clean) {
+        // clean screenshot: the picture without the menu's backdrop, saved before anything is drawn over it; then
+        // the frame is drawn again as usual
+        const float dim = g_blit_dim, blur = g_blit_blur;
+        g_blit_dim = g_blit_blur = 0;
+        const bool ok = draw_game(rgb, w, h, &px, &py, &pw, &ph);
+        g_blit_dim = dim; g_blit_blur = blur;
+        if (!ok) return 0;
+        if (!save_backbuffer_png(g_shot_path.c_str(), px, py, pw, ph)) fe_log("screenshot: couldn't write %s", g_shot_path.c_str());
+        g_shot_path.clear();
+    }
+    if (!draw_game(rgb, w, h, &px, &py, &pw, &ph)) return 0;
     ui_d3d_render(buf_w, buf_h);                    // menu, toasts, frame-rate counter
     if (g_save_backbuffer) { save_backbuffer(g_save_backbuffer); g_save_backbuffer = nullptr; }
+    if (!g_shot_path.empty()) {                      // screenshot: the picture as shown, overlays and all
+        if (!save_backbuffer_png(g_shot_path.c_str(), px, py, pw, ph)) fe_log("screenshot: couldn't write %s", g_shot_path.c_str());
+        g_shot_path.clear();
+    }
     HRESULT hr = swap->Present(sync_interval, 0);
     if (FAILED(hr) && hr != DXGI_ERROR_DEVICE_REMOVED && hr != DXGI_ERROR_DEVICE_RESET) {
         // the swap chain is in a bad state (e.g. after a full-screen change): make a new one and carry on
@@ -452,4 +500,66 @@ static void save_backbuffer(const char* path) {
         ctx->Unmap(st, 0);
     }
     st->Release();
+}
+
+// ---------------------------------------------------------------- PNG (Windows Imaging Component)
+// Rows of 32-bit BGRX pixels -> a 24-bit PNG file.
+bool fe_save_png(const char* path, const uint8_t* bgrx, int pitch, int w, int h) {
+    if (w <= 0 || h <= 0) return false;
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    IWICImagingFactory* fac = nullptr;
+    IWICStream* st = nullptr;
+    IWICBitmapEncoder* enc = nullptr;
+    IWICBitmapFrameEncode* fr = nullptr;
+    bool ok = false;
+    wchar_t wpath[MAX_PATH];
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, MAX_PATH) &&
+        SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&fac))) &&
+        SUCCEEDED(fac->CreateStream(&st)) && SUCCEEDED(st->InitializeFromFilename(wpath, GENERIC_WRITE)) &&
+        SUCCEEDED(fac->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) &&
+        SUCCEEDED(enc->Initialize(st, WICBitmapEncoderNoCache)) && SUCCEEDED(enc->CreateNewFrame(&fr, nullptr)) &&
+        SUCCEEDED(fr->Initialize(nullptr)) && SUCCEEDED(fr->SetSize((UINT)w, (UINT)h))) {
+        WICPixelFormatGUID fmt = GUID_WICPixelFormat24bppBGR;
+        if (SUCCEEDED(fr->SetPixelFormat(&fmt)) && IsEqualGUID(fmt, GUID_WICPixelFormat24bppBGR)) {
+            const UINT row = (UINT)w * 3;
+            uint8_t* buf = (uint8_t*)malloc((size_t)row * (size_t)h);
+            if (buf) {
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < w; x++) memcpy(buf + (size_t)y * row + (size_t)x * 3, bgrx + (size_t)y * pitch + (size_t)x * 4, 3);
+                ok = SUCCEEDED(fr->WritePixels((UINT)h, row, row * (UINT)h, buf)) && SUCCEEDED(fr->Commit()) && SUCCEEDED(enc->Commit());
+                free(buf);
+            }
+        }
+    }
+    rel(fr); rel(enc); rel(st); rel(fac);
+    if (SUCCEEDED(co)) CoUninitialize();
+    if (!ok) DeleteFileA(path);
+    return ok;
+}
+
+// The area x, y, w, h of the back buffer (what is about to be shown) as a PNG.
+static bool save_backbuffer_png(const char* path, int x, int y, int w, int h) {
+    D3D11_TEXTURE2D_DESC td;
+    back_tex->GetDesc(&td);
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > (int)td.Width) w = (int)td.Width - x;
+    if (y + h > (int)td.Height) h = (int)td.Height - y;
+    if (w <= 0 || h <= 0) return false;
+    td.Width = (UINT)w; td.Height = (UINT)h;
+    td.Usage = D3D11_USAGE_STAGING; td.BindFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ; td.MiscFlags = 0;
+    td.SampleDesc.Count = 1; td.SampleDesc.Quality = 0; td.MipLevels = 1; td.ArraySize = 1;
+    ID3D11Texture2D* st = nullptr;
+    if (FAILED(dev->CreateTexture2D(&td, nullptr, &st))) return false;
+    D3D11_BOX box = {(UINT)x, (UINT)y, 0, (UINT)(x + w), (UINT)(y + h), 1};
+    ctx->CopySubresourceRegion(st, 0, 0, 0, 0, back_tex, 0, &box);
+    D3D11_MAPPED_SUBRESOURCE m;
+    bool ok = false;
+    if (SUCCEEDED(ctx->Map(st, 0, D3D11_MAP_READ, 0, &m))) {
+        ok = fe_save_png(path, (const uint8_t*)m.pData, (int)m.RowPitch, w, h);
+        ctx->Unmap(st, 0);
+    }
+    st->Release();
+    if (ok) fe_log("screenshot: %s (%dx%d)", path, w, h);
+    return ok;
 }

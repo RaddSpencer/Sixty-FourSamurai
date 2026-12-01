@@ -6,6 +6,7 @@
 #include "ui.h"
 #include "settings.h"
 #include <cctype>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -13,6 +14,7 @@
 #include <vector>
 #include <utility>
 #include "../game.h"
+#include "../input.h"
 
 // ---------------------------------------------------------------- palette
 #define COL_GOLD        0xE8B64CFFu
@@ -66,6 +68,7 @@ struct Item {
     int selectable;                  // IT_INFO rows that can still be chosen (a long list that scrolls: the Moves page)
     int (*move_depth)(void);         // a Moves page move: its input is drawn with button badges; > 0 a follow-up, indented
     int (*move_up)(void);            // a follow-up: rows up to the move it follows (its hook line reaches there)
+    int move_row;                    // a Moves page row (heading or move): its index + 1 (fe_movelist_*)
 };
 
 static const UiHost* H;
@@ -83,17 +86,25 @@ static int widescreen_on(void) { return g_settings.aspect == ASPECT_WIDE; }
 static int is_buriki(void) { return fe_game_buriki(); }
 ACCESS(quality, quality)
 ACCESS(filter, filter)
+ACCESS(layers2d, layers2d)
+static const char* const k_layers2d[] = {"As the screen filter", "Sharp pixels", "Bilinear", "Smooth scaling", "Smoothed edges"};
 ACCESS(pacing, pacing)
 ACCESS(gpu, gpu)
 ACCESS(fps, show_fps)
 ACCESS(volume, volume)
 ACCESS(mute, mute)
-ACCESS(arranged, arranged)
+ACCESS(soundtrack, soundtrack)
+static const char* const k_soundtrack[] = {"System Audio", "Original (CD)", "Arranged"};
 ACCESS(arranged_volume, arranged_volume)
-static int arranged_on(void) { return g_settings.arranged; }
+static int arranged_on(void) { return g_settings.soundtrack != SOUNDTRACK_SYSTEM; }
 ACCESS(char_themes, char_themes)
 ACCESS(skip_boot, skip_boot)
+ACCESS(viewer_rot_zero, viewer_rot_zero)
+ACCESS(fights_60fps, fights_60fps)
+ACCESS(versus_reselect, versus_reselect)
+ACCESS(viewer_no_shadow, viewer_no_shadow)
 static int char_themes_vis(void) { return g_game.remap_song != nullptr; }
+static int char_themes_en(void) { return g_settings.soundtrack != SOUNDTRACK_SYSTEM; }   // themes come from files
 // The debug menu's background: presets, or any colour typed as RRGGBB (Custom).
 static const int k_bg_rgb[] = {0x000000, 0x00FF00, 0xFF00FF, 0x0000FF, 0xFFFFFF};
 static const char* const k_bg_names[] = {"Black", "Green #00FF00", "Magenta #FF00FF", "Blue #0000FF", "White", "Custom"};
@@ -214,7 +225,7 @@ static const char* const k_hud[] = {"Arcade position", "Screen edges"};
 static const char* const k_graphics[] = {"Enhanced", "Original arcade"};
 static const char* const k_quality[] = {"Auto (keeps 60 fps)", "Performance  2\xC3\x97", "Balanced  3\xC3\x97",
                                         "High  4\xC3\x97", "Ultra  6\xC3\x97", "Extreme  8\xC3\x97"};
-static const char* const k_filter[] = {"Sharp", "Smooth", "Scanlines"};
+static const char* const k_filter[] = {"Sharp", "Smooth", "Scanlines", "Scanlines (boosted)"};
 static const char* const k_pacing[] = {"Arcade speed  59.43 Hz", "Display vsync"};
 static const char* const k_player[] = {"Player 1", "Player 2"};
 static const char* const k_role[] = {"Steps left and right", "Attacks", "Off"};
@@ -271,7 +282,11 @@ static const Item k_display[] = {
      get_hud_edges, set_hud_edges, k_hud, NCH(k_hud), 0, 0, 0, nullptr, 0, widescreen_on, nullptr, nullptr, nullptr, nullptr, nullptr, is_buriki},
     CHOICE("Graphics", "Enhanced redraws the 3D on your graphics card at high resolution. F9 switches while playing.", get_graphics, set_graphics, k_graphics, nullptr),
     CHOICE("Quality", "Auto picks the sharpest setting your PC can hold at full speed and steps down if it ever can't.", get_quality, set_quality, k_quality, enhanced_on),
-    CHOICE("Screen filter", "Sharp pixels, smooth scaling, or arcade-monitor scanlines.", get_filter, set_filter, k_filter, nullptr),
+    CHOICE("Screen filter", "Sharp pixels, smooth scaling, or arcade-monitor scanlines: a dark line under each of the picture's 448 lines. "
+           "Scanlines (boosted) brightens the picture to make up for the darker lines.", get_filter, set_filter, k_filter, nullptr),
+    CHOICEV("Sprites and backgrounds", "How Enhanced graphics scale the 2D pictures (sprites, text, the flat backgrounds). "
+            "Bilinear blurs them; Smooth scaling keeps the pixels sharp with soft edges between them; Smoothed edges also "
+            "rounds off stair-steps (Scale2x twice) before scaling.", get_layers2d, set_layers2d, k_layers2d, enhanced_on),
     CHOICE("Frame pacing", "Arcade speed is the board's own rate. Vsync is smoother on 60 Hz screens but 1% fast.", get_pacing, set_pacing, k_pacing, nullptr),
     DCHOICE("Graphics card", "For PCs with more than one. Takes effect after Restart game (System).", get_gpu, set_gpu, count_gpus, name_gpu, nullptr),
     TOGGLE("Frame rate counter", "Shows frames per second in the corner of the screen.", get_fps, set_fps),
@@ -279,10 +294,15 @@ static const Item k_display[] = {
 static const Item k_audio[] = {
     SLIDER("Volume", "Music, voices and effects (the arcade board mixes them together).", get_volume, set_volume, 0, 100, 5),
     TOGGLE("Mute", "Silence all sound.", get_mute, set_mute),
-    TOGGLE("Arranged soundtrack", "Plays your own music files instead of the game's songs: put them in the music folder next to the game, named by song number (05.mp3, 0A.flac, ...). Songs without a file play as normal. Applies from the next song.", get_arranged, set_arranged),
-    {IT_SLIDER, "Arranged music volume", "The level of your music files against the game's voices and effects.", get_arranged_volume, set_arranged_volume, nullptr, 0, 0, 100, 5, nullptr, 0, arranged_on, nullptr, nullptr, nullptr},
-    {IT_TOGGLE, "Character themes in 1-player", "One-player fights play the opponent's theme, as versus mode does, instead of the arcade's few one-player tracks. Characters without a theme play your file 8X.mp3 from the music folder (80 + the character's number, see NOTES.md), else the arcade's track. Applies from the next fight; not online.",
-     get_char_themes, set_char_themes, nullptr, 0, 0, 1, 1, nullptr, 0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, char_themes_vis},
+    CHOICE("Soundtrack", "System Audio: the arcade board's own music. Original (CD): your music files in the music folder "
+           "next to the game, named by song number (05.mp3, 0A.flac, ...), in place of the game's songs. Arranged: the same, "
+           "but a song with an arranged file (05a.mp3) plays that instead. Songs without a file play the board's. "
+           "Applies from the next song.", get_soundtrack, set_soundtrack, k_soundtrack, nullptr),
+    {IT_SLIDER, "Music file volume", "The level of your music files against the game's voices and effects.", get_arranged_volume, set_arranged_volume, nullptr, 0, 0, 100, 5, nullptr, 0, arranged_on, nullptr, nullptr, nullptr},
+    {IT_TOGGLE, "Use character themes in Arcade Mode", "Arcade Mode fights play the opponent's theme, as versus mode does, instead "
+     "of the arcade's few one-player tracks. Characters without a theme play your file 8X.mp3 (80 + the character's number, "
+     "see tracks_sams64_2.ini). Original (CD) and Arranged only. Applies from the next fight; not online.",
+     get_char_themes, set_char_themes, nullptr, 0, 0, 1, 1, nullptr, 0, char_themes_en, nullptr, nullptr, nullptr, nullptr, nullptr, char_themes_vis},
 };
 static const Item k_controls[] = {
     INFO("Controllers", "Xbox, PlayStation, Switch and other controllers and arcade sticks: the first one connected is player 1, the second is player 2.", info_controllers),
@@ -425,9 +445,9 @@ static const struct { int (*get)(void); void (*set)(int); int (*en)(void); } k_g
 // The Moves page: who, which language, the character's name, then one row per move (name, and its input
 // with arrows on the right; the note as the row's help). The rows' text lives in fixed buffers, refilled
 // whenever the rows are asked whether they're visible (that is, as the page is laid out and drawn).
-#define MAX_MOVES 48
+#define MAX_MOVES 96             // rows: the four groups' headings and the moves
 static char g_mv_label[MAX_MOVES][160], g_mv_help[MAX_MOVES][320], g_mv_title[160];
-static const char* const k_mv_side[] = {"Player 1", "Player 2"};
+static const char* const k_mv_side[] = {"Player 1", "Player 2", "Common actions"};
 static const char* const k_mv_lang[] = {"English", "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E"};   // 日本語
 static int mv_title_vis(void) {
     snprintf(g_mv_title, sizeof g_mv_title, "%s", fe_movelist_title());
@@ -438,7 +458,10 @@ template <int N> static int mv_vis(void) {
     if (N >= fe_movelist_count()) return 0;
     snprintf(g_mv_label[N], sizeof g_mv_label[N], "%s", fe_movelist_name(N));
     const char* note = fe_movelist_note(N);
-    snprintf(g_mv_help[N], sizeof g_mv_help[N], "%s", *note ? note : "Inputs as the player on the left; turn them around when facing left.");
+    if (fe_movelist_heading(N))
+        snprintf(g_mv_help[N], sizeof g_mv_help[N], "%s Select (or Left and Right) folds and unfolds the group.", note);
+    else
+        snprintf(g_mv_help[N], sizeof g_mv_help[N], "%s", *note ? note : "Inputs as the player on the left; turn them around when facing left.");
     return 1;
 }
 template <int N> static const char* mv_info(void) { return fe_movelist_input(N); }
@@ -447,7 +470,7 @@ template <int N> static int mv_up(void) { return fe_movelist_parent_rows(N); }
 template <int... I> static std::vector<Item> mv_rows(std::integer_sequence<int, I...>) {
     std::vector<Item> v;
     (v.push_back(Item{IT_INFO, g_mv_label[I], g_mv_help[I], nullptr, nullptr, nullptr, 0, 0, 0, 0, nullptr, 0, nullptr,
-                      mv_info<I>, nullptr, nullptr, nullptr, nullptr, mv_vis<I>, 1, mv_depth<I>, mv_up<I>}), ...);
+                      mv_info<I>, nullptr, nullptr, nullptr, nullptr, mv_vis<I>, 1, mv_depth<I>, mv_up<I>, I + 1}), ...);
     return v;
 }
 static std::vector<Section> build_std_sections() {
@@ -475,12 +498,69 @@ static std::vector<Section> build_std_sections() {
                                          "The same for player 2. In a one-player game on the left, this changes the computer's opponents instead.",
                                          g2, s2, count, fe_char_pick_name, offline));
     }
-    if (fe_training_available()) {
-        static const char* const k_training[] = {"Off", "Opponent on the right", "Opponent on the left", "Versus dummy (player 2)"};
-        game_items.push_back(CHOICE("Training mode", "The opponent can't be knocked out and the clock stays full. "
-                                    "Pick the side the opponent is on. Versus dummy: player 2 joins (a coin and Start) and, in fights, does "
-                                    "nothing; pick its character with player 2's controls or let the timer pick. Offline only; not kept.",
-                                    fe_training_get, fe_training_set, k_training, offline));
+    // (Training mode is on the title-screen mode menu, ARCADE / VERSUS / TRAINING: out of the pause menu 2026-11-28.)
+    if (g_game.game_on2_ram)
+        game_items.push_back(TOGGLE("Versus: both pick again", "When a challenger joins, both players choose their characters "
+                                    "and styles again (in the arcade the winner keeps theirs). In a Versus from the title "
+                                    "screen's menu, after each match and its win screen the loser rejoins by itself, "
+                                    "straight to the select screen; the game's win counts carry on. Off: as the arcade.",
+                                    get_versus_reselect, set_versus_reselect));
+    if (g_game.fights_60fps)
+        game_items.push_back(TOGGLE("60 FPS fights (experimental)", "Fights run at 60 updates a second instead of the "
+                                    "arcade's 30: smoother movement. Moves, stun, walking, jumps and input timing keep "
+                                    "their speed; the clock and rage are corrected to their usual length. Other timers "
+                                    "inside fights may run fast. Menus and screens between fights stay at 30. Not online.",
+                                    get_fights_60fps, set_fights_60fps));
+    if (fe_practice_available()) {
+        static const char* const k_meter[] = {"Normal", "Infinite", "Recover"};
+        static int (*const gt)(void) = [] { return fe_practice_get(0); };
+        static void (*const st)(int) = [](int v) { fe_practice_set(0, v); };
+        static int (*const gh1)(void) = [] { return fe_practice_get(1); };
+        static void (*const sh1)(int) = [](int v) { fe_practice_set(1, v); };
+        static int (*const gh2)(void) = [] { return fe_practice_get(2); };
+        static void (*const sh2)(int) = [](int v) { fe_practice_set(2, v); };
+        static int (*const gg1)(void) = [] { return fe_practice_get(3); };
+        static void (*const sg1)(int) = [](int v) { fe_practice_set(3, v); };
+        static int (*const gg2)(void) = [] { return fe_practice_get(4); };
+        static void (*const sg2)(int) = [](int v) { fe_practice_set(4, v); };
+        game_items.push_back(TOGGLE_EN("Freeze the timer", "The fight clock and the select screen's timer stand still (the "
+                                       "continue countdown too). Offline only; not kept.", gt, st, offline));
+        static const char* const health_help = "Normal: as in the arcade. Infinite: always full. Recover: goes down as usual "
+                                               "but never below 1 (no knockout), and fills up again a second after the last hit. "
+                                               "In fights; offline only; not kept.";
+        static const char* const gauge_help = "The rage (POW) gauge. Normal: as in the arcade. Infinite: always full (rage "
+                                              "stays on, or starts at the next hit). Recover: fills up again a second after it "
+                                              "is spent or has drained. In fights; offline only; not kept.";
+        game_items.push_back(CHOICE("1P health", health_help, gh1, sh1, k_meter, offline));
+        game_items.push_back(CHOICE("2P health", health_help, gh2, sh2, k_meter, offline));
+        game_items.push_back(CHOICE("1P rage gauge", gauge_help, gg1, sg1, k_meter, offline));
+        game_items.push_back(CHOICE("2P rage gauge", gauge_help, gg2, sg2, k_meter, offline));
+        if (fe_practice_extras()) {
+            static int (*const ghb)(void) = [] { return fe_practice_get(5); };
+            static void (*const shb)(int) = [](int v) { fe_practice_set(5, v); };
+            game_items.push_back(CHOICE("Hit spheres", g_game.hitbox_help, ghb, shb, g_game.hitbox_names, offline));
+            static int (*const gr[5])(void) = {[] { return (fe_practice_get(6) >> 0) & 1; }, [] { return (fe_practice_get(6) >> 1) & 1; },
+                                               [] { return (fe_practice_get(6) >> 2) & 1; }, [] { return (fe_practice_get(6) >> 3) & 1; },
+                                               [] { return (fe_practice_get(6) >> 4) & 1; }};
+            static void (*const sr[5])(int) = {[](int v) { fe_practice_set(6, (fe_practice_get(6) & ~1) | (v << 0)); },
+                                               [](int v) { fe_practice_set(6, (fe_practice_get(6) & ~2) | (v << 1)); },
+                                               [](int v) { fe_practice_set(6, (fe_practice_get(6) & ~4) | (v << 2)); },
+                                               [](int v) { fe_practice_set(6, (fe_practice_get(6) & ~8) | (v << 3)); },
+                                               [](int v) { fe_practice_set(6, (fe_practice_get(6) & ~16) | (v << 4)); }};
+            for (int i = 0; i < g_game.nreadouts && i < 5; i++)
+                game_items.push_back(TOGGLE_EN(g_game.readouts[i].label, g_game.readouts[i].help, gr[i], sr[i], offline));
+        }
+        if (fe_frame_data_available()) {
+            static int (*const gfd)(void) = [] { return fe_practice_get(7); };
+            static void (*const sfd)(int) = [](int v) { fe_practice_set(7, v); };
+            game_items.push_back(TOGGLE_EN("Frame data", "Each player's last move, at the sides of the screen, in 60ths of a "
+                                           "second: Startup (the first active frame), Active, Recovery, Total; then, once it "
+                                           "hits or is blocked, the attacker's advantage (+ = the attacker can act first), the "
+                                           "hit or block stun, the hit stop (the freeze on contact, not counted in the rest) and "
+                                           "the damage (% of the life bar: as dealt, and the move's base before the game's "
+                                           "adjustments). The game runs 30 updates a second, so most numbers come in steps of 2. "
+                                           "Offline only; not kept.", gfd, sfd, offline));
+        }
     }
     if (fe_viewer_available())
         game_items.push_back(TOGGLE_EN("Animation viewer (in fights)", "The developers' SEQUENCE DATA CHECK MODE over fights: A play, B pause, "
@@ -500,6 +580,13 @@ static std::vector<Section> build_std_sections() {
                         get_debug_bg_text, set_debug_bg_text, nullptr);
         bgt.visible = debug_open_vis;
         game_items.push_back(bgt);
+        if (g_game.viewer_options) {
+            game_items.push_back(TOGGLE("Viewer: hold ROT at 0", "In GUSO TOOL > MOTION, some animations turn the character "
+                                        "(ROT X / Y / Z) as they start; this keeps it facing the front (0). ROT can't be "
+                                        "changed by hand while on.", get_viewer_rot_zero, set_viewer_rot_zero));
+            game_items.push_back(TOGGLE("Viewer: no shadow", "In GUSO TOOL > MOTION, draws the character without its shadow.",
+                                        get_viewer_no_shadow, set_viewer_no_shadow));
+        }
         game_items.push_back(ACTIONV("Close the debug menu", "Back to the game. (The menu's own \"C = RETURN GAME\" doesn't work.)",
                                      fe_debug_menu_close, fe_debug_menu_is_open));
     }
@@ -509,7 +596,7 @@ static std::vector<Section> build_std_sections() {
     if (!rules_items.empty()) s.push_back({"RULES", rules_items.data(), (int)rules_items.size()});
     static std::vector<Item> move_items;
     if (fe_movelist_available()) {
-        move_items.push_back(CHOICE("Moves of", "Whose moves to show: the character player 1 or player 2 is using.",
+        move_items.push_back(CHOICE("Moves of", "Whose moves to show: the character player 1 or player 2 is using, or the actions every character has.",
                                     fe_movelist_side, fe_movelist_set_side, k_mv_side, nullptr));
         move_items.push_back(CHOICE("Names in", "The moves' names in English or Japanese (from the movelist file).",
                                     fe_movelist_japanese, fe_movelist_set_japanese, k_mv_lang, nullptr));
@@ -554,7 +641,8 @@ static int nsect(void) {
 }
 #define NSECT 7                 // the most pages any game has (array sizes); nsect() is the running game's count
 #define MAXROWS 2048            // (the jukebox's pages list every sound the game has)
-#define VISROWS 11              // rows that fit on the panel; a longer page scrolls to keep the chosen row in view
+#define FITROWS 11              // rows that fit on the panel; a longer page scrolls to keep the chosen row in view
+                                // (fewer on a page whose help needs more than two lines: draw_menu)
 
 static int choice_count(const Item* it) { return it->dyn_count ? it->dyn_count() : it->nchoices; }
 static const char* choice_name(const Item* it, int v) {
@@ -682,12 +770,21 @@ void ui_key(int key, int device) {
     switch (key) {
     case UI_UP: g_row[g_sect]--; select_valid(-1); break;
     case UI_DOWN: g_row[g_sect]++; select_valid(1); break;
-    case UI_LEFT: if (it->type == IT_CHOICE || it->type == IT_SLIDER) change(it, -1); break;
-    case UI_RIGHT: if (it->type != IT_ACTION && it->type != IT_BINDING) change(it, 1); break;
+    case UI_LEFT:
+        if (it->move_row && fe_movelist_heading(it->move_row - 1)) fe_movelist_group_set_open(fe_movelist_kind(it->move_row - 1), 0);
+        else if (it->type == IT_CHOICE || it->type == IT_SLIDER) change(it, -1);
+        break;
+    case UI_RIGHT:
+        if (it->move_row && fe_movelist_heading(it->move_row - 1)) fe_movelist_group_set_open(fe_movelist_kind(it->move_row - 1), 1);
+        else if (it->type != IT_ACTION && it->type != IT_BINDING) change(it, 1);
+        break;
     case UI_PREV_TAB: g_sect = (g_sect + nsect() - 1) % nsect(); select_valid(1); break;
     case UI_NEXT_TAB: g_sect = (g_sect + 1) % nsect(); select_valid(1); break;
     case UI_OK:
-        if (it->type == IT_ACTION && it->action) it->action();
+        if (it->move_row && fe_movelist_heading(it->move_row - 1)) {   // a Moves page group: fold / unfold
+            const int k = fe_movelist_kind(it->move_row - 1);
+            fe_movelist_group_set_open(k, !fe_movelist_group_open(k));
+        } else if (it->type == IT_ACTION && it->action) it->action();
         else if (it->type == IT_ACTION && it->binding) { fe_jukebox_play(it->binding); g_flash = 1; }   // a jukebox track
         else if (it->type == IT_BINDING) { g_cap_item = it; H->start_capture(g_ctl_player * 16 + it->binding); }
         else if (it->type == IT_TEXT) { g_edit = it; snprintf(g_edit_buf, sizeof g_edit_buf, "%s", it->text_get()); }
@@ -723,6 +820,39 @@ void ui_update(float dt) {
 static void text_c(float cx, float y, int font, uint32_t col, const char* s) { uip_text(cx - uip_text_w(font, s) / 2, y, font, col, s); }
 static void text_r(float rx, float y, int font, uint32_t col, const char* s) { uip_text(rx - uip_text_w(font, s), y, font, col, s); }
 static float vcenter(float y, float h, int font) { return y + (h - uip_line_h(font)) / 2; }
+// Text in lines no wider than w (broken at spaces, or anywhere in a word too long for a line, as Japanese is), at most
+// max_lines of them; text that doesn't fit ends in "...". Returns the lines used; draw = false only counts them.
+static int text_wrapped(float x, float y, float w, int max_lines, int font, uint32_t col, const char* s, bool draw = true) {
+    const float lh = uip_line_h(font) * 0.95f;
+    std::string line;
+    int n = 0;
+    for (; *s && n < max_lines; n++) {
+        while (*s == ' ') s++;
+        const char* end = s;            // the longest stretch that fits
+        const char* brk = nullptr;      // the last space in it
+        for (const char* p = s; *p;) {
+            const char* q = p + 1;
+            while ((*q & 0xC0) == 0x80) q++;      // whole UTF-8 characters
+            line.assign(s, q);
+            if (uip_text_w(font, line.c_str()) > w) break;
+            if (*p == ' ') brk = p;
+            p = end = q;
+        }
+        if (*end && brk) end = brk;
+        if (end == s) { end = s + 1; while ((*end & 0xC0) == 0x80) end++; }   // at least one character
+        line.assign(s, end);
+        if (*end && n == max_lines - 1) {        // the last line, and there's more: cut it short
+            while (!line.empty() && uip_text_w(font, (line + "...").c_str()) > w) {
+                while (!line.empty() && (line.back() & 0xC0) == 0x80) line.pop_back();   // a whole character
+                if (!line.empty()) line.pop_back();
+            }
+            line += "...";
+        }
+        if (draw) uip_text(x, y + (float)n * lh, font, col, line.c_str());
+        s = end;
+    }
+    return n;
+}
 
 // a controller button drawn like the real thing: coloured face buttons, dark shoulder buttons
 static float button_glyph(float x, float cy, const char* name, float a, int right_align) {
@@ -748,6 +878,47 @@ static float button_glyph(float x, float cy, const char* name, float a, int righ
 
 // A move's input (movelist.cpp: arrows, "+", and the arcade's buttons as capitals), right-aligned at rx:
 // each A B C D S that isn't part of a longer word is a round badge in the Neo Geo colours.
+// "{air}" etc. are condition tags (movelist.cpp): drawn as a coloured chip with the tag's text.
+static size_t move_tag(const char* s, size_t i, std::string* tag) {
+    if (s[i] != '{') return 0;
+    const char* e = strchr(s + i, '}');
+    if (!e) return 0;
+    if (tag) tag->assign(s + i + 1, (size_t)(e - (s + i + 1)));
+    return (size_t)(e - (s + i)) + 1;
+}
+static float tag_chip(float x, float cy, const std::string& tag, float a, bool draw) {
+    const char* text; uint32_t col;
+    fe_movelist_tag(tag.c_str(), &text, &col);
+    const float h = 26, w = uip_text_w(UI_FONT_SMALL, text) + 18, gap = 6;
+    if (draw) {
+        const uint32_t r = col >> 24, g = (col >> 16) & 255, b = (col >> 8) & 255;
+        const uint32_t ink = r * 299 + g * 587 + b * 114 > 150000 ? 0x101114FFu : 0xFFFFFFFFu;   // dark text on light chips
+        uip_rect(x + gap / 2, cy - h / 2, w, h, 7, fade(col, a), fade(mix(col, 0x000000FFu, 0.25f), a), 1, fade(0xFFFFFF30u, a), 0);
+        text_c(x + gap / 2 + w / 2, vcenter(cy - h / 2, h, UI_FONT_SMALL), UI_FONT_SMALL, fade(ink, a), text);
+    }
+    return w + gap;
+}
+// "&name;": an icon (movelist.cpp), the picture icons\<name>.png, else a chip with the icon's text.
+static size_t move_icon(const char* s, size_t i, std::string* name) {
+    if (s[i] != '&') return 0;
+    size_t e = i + 1;
+    while (s[e] && (isalnum((unsigned char)s[e]) || s[e] == '_' || s[e] == '-')) e++;
+    if (e == i + 1 || s[e] != ';') return 0;
+    if (name) name->assign(s + i + 1, e - i - 1);
+    return e - i + 1;
+}
+static float icon_chip(float x, float cy, const std::string& name, float a, bool draw) {
+    const float ih = 30, gap = 6;
+    if (const float w = uip_icon(name.c_str(), x + gap / 2, cy, ih, a, draw)) return w + gap;
+    const char* text; uint32_t col;
+    fe_movelist_icon(name.c_str(), &text, &col);
+    const float h = 26, w = uip_text_w(UI_FONT_SMALL, text) + 18;
+    if (draw) {   // no picture: the text on a chip, with a light border (unlike a condition's)
+        uip_rect(x + gap / 2, cy - h / 2, w, h, h / 2, fade(col, a), fade(mix(col, 0x000000FFu, 0.3f), a), 1.5f, fade(0xFFFFFFA0u, a), 0);
+        text_c(x + gap / 2 + w / 2, vcenter(cy - h / 2, h, UI_FONT_SMALL), UI_FONT_SMALL, fade(0xFFFFFFFFu, a), text);
+    }
+    return w + gap;
+}
 static int move_button(const char* s, size_t i) {
     auto letter = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
     if (!strchr("ABCDS", s[i]) || !s[i]) return 0;
@@ -762,8 +933,11 @@ static void move_input(float rx, float cy, const char* s, uint32_t col, float a)
     float total = 0;
     std::string run;
     auto flush_w = [&]() { if (!run.empty()) total += uip_text_w(UI_FONT_VALUE, run.c_str()); run.clear(); };
+    std::string tag;
     for (size_t i = 0; s[i]; i++) {
-        if (move_button(s, i)) { flush_w(); total += bh + bgap; }
+        if (const size_t n = move_tag(s, i, &tag)) { flush_w(); total += tag_chip(0, cy, tag, a, false); i += n - 1; }
+        else if (const size_t n2 = move_icon(s, i, &tag)) { flush_w(); total += icon_chip(0, cy, tag, a, false); i += n2 - 1; }
+        else if (move_button(s, i)) { flush_w(); total += bh + bgap; }
         else run += s[i];
     }
     flush_w();
@@ -775,6 +949,8 @@ static void move_input(float rx, float cy, const char* s, uint32_t col, float a)
         run.clear();
     };
     for (size_t i = 0; s[i]; i++) {
+        if (const size_t n = move_tag(s, i, &tag)) { flush(); x += tag_chip(x, cy, tag, a, true); i += n - 1; continue; }
+        if (const size_t n = move_icon(s, i, &tag)) { flush(); x += icon_chip(x, cy, tag, a, true); i += n - 1; continue; }
         if (!move_button(s, i)) { run += s[i]; continue; }
         flush();
         uint32_t face, ink = 0x101114FFu;
@@ -880,8 +1056,20 @@ static void draw_menu(float vw, float vh) {
     uip_rect(g_tab_x, ty + 42, g_tab_w, 3, 1.5f, fade(COL_GOLD, a), fade(COL_GOLD, a), 0, 0, 0);
     uip_rect(px + 40, py + 190, W - 80, 1, 0, fade(COL_LINE, a), fade(COL_LINE, a), 0, 0, 0);
 
+    // The help line at the bottom: two lines, or as many as the page's longest help needs (up to 7), with that
+    // many rows fewer on the page (the help used to be cut off after two lines).
+    int help_need = 2;
+    for (int r = 0; r < s->n; r++)
+        if (item_visible(&s->items[r]) && s->items[r].help)
+            help_need = std::max(help_need, text_wrapped(0, 0, W - 124, 7, UI_FONT_SMALL, 0, s->items[r].help, false));
+    const float help_lh = uip_line_h(UI_FONT_SMALL) * 0.95f;
+    // the two-line footer has room for 2 lines and a little; each row given up adds row_h + gap
+    const int rows_given = help_need > 2 ? (int)ceilf(((float)(help_need - 2) * help_lh - 8) / (row_h + gap)) : 0;
+    const int VISROWS = FITROWS - std::max(0, rows_given);
+    const float help_extra = (float)(FITROWS - VISROWS) * (row_h + gap);
+
     // rows
-    const float y0 = py + 210, rows_bottom = py + Hh - 124;
+    const float y0 = py + 210, rows_bottom = py + Hh - 124 - help_extra;
     int nvis = 0, sel_vis = 0;      // rows on show, and the chosen row's place among them
     for (int r = 0; r < s->n; r++) {
         if (!item_visible(&s->items[r])) continue;
@@ -902,6 +1090,26 @@ static void draw_menu(float vw, float vh) {
     }
     if (g_sel_y == 0) g_sel_y = target_y;
     int capturing = H->capturing();
+    // the Moves page: each row in its group's colour (a heading as a solid bar), under the highlight
+    for (int r = 0, vi = -1; r < s->n; r++) {
+        const Item* it = &s->items[r];
+        if (!item_visible(it)) continue;
+        vi++;
+        if (!it->move_row || vi < top || vi >= top + VISROWS) continue;
+        const float y = y0 + (float)(vi - top) * (row_h + gap), ra = (rows_bottom - y) / row_h;
+        if (ra <= 0) continue;
+        const float ab = a * (ra > 1 ? 1 : ra);
+        const char *en, *ja; uint32_t col;
+        fe_movelist_kind_info(fe_movelist_kind(it->move_row - 1), &en, &ja, &col);
+        col &= 0xFFFFFF00u;
+        if (fe_movelist_heading(it->move_row - 1)) {
+            uip_rect_hgrad(px + 34, y, W - 68, row_h, 10, fade(col | 0xE0u, ab), fade(col | 0x50u, ab));
+            uip_rect(px + 34, y, W - 68, row_h, 10, 0, 0, 1, fade(0xFFFFFF26u, ab), 0);
+        } else {
+            uip_rect_hgrad(px + 34, y, W - 68, row_h, 10, fade(col | 0x40u, ab), fade(col | 0x0Cu, ab));
+            uip_rect(px + 40, y + 8, 4, row_h - 16, 2, fade(col | 0xFFu, ab), fade(col | 0xFFu, ab), 0, 0, 0);
+        }
+    }
     {
         float hy = g_sel_y;
         uip_rect(px + 34, hy, W - 68, row_h, 12, fade(0xE8B64C24u, a), fade(0xE8B64C14u, a), 1, fade(0xE8B64C30u, a), 0);
@@ -934,8 +1142,27 @@ static void draw_menu(float vw, float vh) {
             uip_rect(hx, top_y, 2, y + row_h / 2 + 1 - top_y, 1, fade(0xFFFFFF40u, a), fade(0xFFFFFF40u, a), 0, 0, 0);
             uip_rect(hx, y + row_h / 2 - 1, lx - hx - 10, 2, 1, fade(0xFFFFFF40u, a), fade(0xFFFFFF40u, a), 0, 0, 0);
         }
-        uip_text(lx, vcenter(y, row_h, UI_FONT_BODY), UI_FONT_BODY, fade(quit_row && g_quit_armed ? COL_RED : lc, a), label);
         float rx = px + W - 66, cy = y + row_h / 2;
+        if (it->move_row && fe_movelist_heading(it->move_row - 1)) {
+            // a group's heading: an open / folded mark, the kind's name (the other language smaller), how many moves
+            const int k = fe_movelist_kind(it->move_row - 1), open = fe_movelist_group_open(k);
+            const char *en, *ja; uint32_t col;
+            fe_movelist_kind_info(k, &en, &ja, &col);
+            const uint32_t tc = sel ? 0xFFFFFFFFu : 0xF2F3F7E8u;
+            uip_text(lx + 2, vcenter(y, row_h, UI_FONT_SMALL), UI_FONT_SMALL, fade(tc, a), open ? "\xE2\x96\xBC" : "\xE2\x96\xB6");   // ▼ ▶
+            const float nx = lx + 34;
+            const char* main_name = fe_movelist_japanese() ? ja : en;
+            const char* sub = fe_movelist_japanese() ? en : ja;
+            uip_text(nx, vcenter(y, row_h, UI_FONT_BODY), UI_FONT_BODY, fade(tc, a), main_name);
+            uip_text(nx + uip_text_w(UI_FONT_BODY, main_name) + 16, vcenter(y, row_h, UI_FONT_SMALL) + 2, UI_FONT_SMALL,
+                     fade(0xFFFFFFA8u, a), sub);
+            char n[16];
+            snprintf(n, sizeof n, "%d", fe_movelist_group_moves(k));
+            text_r(rx, vcenter(y, row_h, UI_FONT_VALUE), UI_FONT_VALUE, fade(tc, a), n);
+            a = a_save;
+            continue;
+        }
+        uip_text(lx, vcenter(y, row_h, UI_FONT_BODY), UI_FONT_BODY, fade(quit_row && g_quit_armed ? COL_RED : lc, a), label);
         switch (it->type) {
         case IT_CHOICE: {
             const char* v = choice_name(it, it->get());
@@ -1017,8 +1244,21 @@ static void draw_menu(float vw, float vh) {
                     uip_text(bx + 32, vcenter(cy - bh / 2, bh, UI_FONT_SMALL), UI_FONT_SMALL, fade(on ? COL_TEXT : COL_TEXT_DIM, a), lbl);
                     bx -= 10;
                 }
-            } else if (it->move_depth) {
-                move_input(rx, cy, it->info(), fade(sel ? COL_TEXT : COL_TEXT_DIM, a), a);
+            } else if (it->move_row) {
+                float irx = rx;
+                if (fe_movelist_attrs()) {   // a column on the right: the height chip, and ○ / × for cancelling
+                    const float cw = 190;
+                    irx = rx - cw;
+                    const char *height, *cancel;
+                    fe_movelist_attr(it->move_row - 1, &height, &cancel);
+                    if (*height) tag_chip(irx + 14, cy, height, a, true);
+                    const bool yes = !strcmp(cancel, "yes") || !strcmp(cancel, "y") || !strcmp(cancel, "o");
+                    const bool no = !strcmp(cancel, "no") || !strcmp(cancel, "n") || !strcmp(cancel, "x");
+                    if (yes || no)
+                        text_c(rx - 18, vcenter(y, row_h, UI_FONT_VALUE), UI_FONT_VALUE,
+                               fade(yes ? 0x8FE09AFFu : 0x7A7F8AFFu, a), yes ? "\xE2\x97\x8B" : "\xC3\x97");   // ○ ×
+                }
+                move_input(irx, cy, it->info(), fade(sel ? COL_TEXT : COL_TEXT_DIM, a), a);
             } else {
                 text_r(rx, vcenter(y, row_h, UI_FONT_VALUE), UI_FONT_VALUE, fade(COL_TEXT_DIM, a), it->info());
             }
@@ -1028,10 +1268,10 @@ static void draw_menu(float vw, float vh) {
     }
 
     // help line for the selected row
-    float fy = py + Hh - 118;
+    float fy = py + Hh - 118 - help_extra;
     uip_rect(px + 40, fy, W - 80, 1, 0, fade(COL_LINE, a), fade(COL_LINE, a), 0, 0, 0);
-    uip_text(px + 62, fy + 18, UI_FONT_SMALL, fade(COL_TEXT_DIM, a),
-             g_edit ? "Type the address, then press Enter. Ctrl+V pastes. Esc cancels." : s->items[g_row[g_sect]].help);
+    text_wrapped(px + 62, fy + 10, W - 124, std::max(2, help_need), UI_FONT_SMALL, fade(COL_TEXT_DIM, a),
+                 g_edit ? "Type the address, then press Enter. Ctrl+V pastes. Esc cancels." : s->items[g_row[g_sect]].help);
 
     // button hints
     float hx = px + 62, hy = py + Hh - 42;
@@ -1126,6 +1366,73 @@ static void draw_notice(float vw) {
     uip_text(x + 46, vcenter(y, h, UI_FONT_SMALL), UI_FONT_SMALL, COL_TEXT, g_notice);
 }
 
+// Frame data panels (practice option, GameInfo::frame_data): player 1 at the left edge, player 2 at the right.
+static void draw_frame_data(float vw, float vh) {
+    for (int p = 0; p < 2; p++) {
+        char label[12][24], value[12][24];
+        const int n = g_game.frame_data(p, label, value, 12);
+        if (n <= 0) continue;
+        // in the black bar beside a 4:3 picture when there is room for it (else over the picture's edge)
+        const float bar = (vw - vh * 4.0f / 3.0f) / 2, margin = 12;
+        float w = bar - 2 * margin;
+        if (w > 250) w = 250;
+        if (w < 210) w = 210;
+        const float row = 30, pad = 12, h = pad * 2 + row * n;
+        const float x = p == 0 ? margin : vw - margin - w, y = vh * 0.24f;
+        uip_rect(x, y, w, h, 14, 0x101118C8u, 0x101118C8u, 1, 0xFFFFFF1Cu, 0);
+        for (int i = 0; i < n; i++) {
+            const float ry = y + pad + row * i;
+            const bool head = i == 0;
+            uip_text(x + pad, vcenter(ry, row, UI_FONT_SMALL), UI_FONT_SMALL, head ? COL_GOLD : 0xC9CCD6FFu, label[i]);
+            const float vw2 = uip_text_w(UI_FONT_SMALL, value[i]);
+            uint32_t col = COL_TEXT;
+            if (value[i][0] == '+') col = 0x9BE39FFFu;
+            else if (value[i][0] == '-' && value[i][1] >= '0' && value[i][1] <= '9') col = 0xF08A7AFFu;
+            uip_text(x + w - pad - vw2, vcenter(ry, row, UI_FONT_SMALL), UI_FONT_SMALL, head ? COL_GOLD : col, value[i]);
+        }
+    }
+}
+
+// The title-screen mode menu (input.cpp steers it), in the game's own lettering when it has one.
+static void draw_title_menu(float vw, float vh) {
+    int row = 0;
+    const int side = input_title_menu(&row);
+    if (side < 0) return;
+    static const char* const items[] = {"ARCADE", "VERSUS", "TRAINING"};
+    const bool lettering = uip_game_text_ok() != 0;
+    const float px = 5, line = lettering ? uip_game_text_h(px) + 26 : 64;
+    float iw = 0;
+    for (const char* it : items) iw = std::max(iw, lettering ? uip_game_text_w(it, px) : uip_text_w(UI_FONT_TITLE, it));
+    const float tpx = 3.5f, th = lettering ? uip_game_text_h(tpx) : 50;
+    const float w = std::max(iw, lettering ? uip_game_text_w("SELECT MODE", tpx) : 300.0f) + 160;
+    const float h = th + 36 + line * 3 + 96;
+    const float x = (vw - w) / 2, y = (vh - h) / 2;
+    uip_rect(0, 0, vw, vh, 0, 0x00000070u, 0x00000070u, 0, 0, 0);
+    uip_rect(x, y, w, h, 22, 0x15161DF0u, 0x0E0F14F0u, 1, 0xFFFFFF22u, 0);
+    float cy = y + 30;
+    if (lettering) uip_game_text(x + (w - uip_game_text_w("SELECT MODE", tpx)) / 2, cy, tpx, 0, 0.85f, "SELECT MODE");
+    else text_c(x + w / 2, cy, UI_FONT_HEAD, COL_GOLD, "SELECT MODE");
+    cy += th + 36;
+    for (int i = 0; i < 3; i++) {
+        const bool sel = i == row;
+        if (lettering) {
+            const float tw = uip_game_text_w(items[i], px);
+            uip_game_text(x + (w - tw) / 2, cy + (line - uip_game_text_h(px)) / 2, px, sel ? 1 : 0, sel ? 1.0f : 0.55f, items[i]);
+            if (sel) {   // markers either side
+                const float my = cy + line / 2 - 7;
+                uip_rect(x + (w - tw) / 2 - 34, my, 14, 14, 7, COL_GOLD, COL_GOLD, 0, 0, 0);
+                uip_rect(x + (w + tw) / 2 + 20, my, 14, 14, 7, COL_GOLD, COL_GOLD, 0, 0, 0);
+            }
+        } else {
+            text_c(x + w / 2, vcenter(cy, line, UI_FONT_TITLE), UI_FONT_TITLE, sel ? COL_GOLD : 0xC9CCD6A0u, items[i]);
+        }
+        cy += line;
+    }
+    char hint[96];
+    snprintf(hint, sizeof hint, "Player %d:  Up / Down,  A or Start to choose,  B to go back", side + 1);
+    text_c(x + w / 2, y + h - 46, UI_FONT_SMALL, 0xC9CCD6FFu, hint);
+}
+
 static void draw_toasts(float vw, float vh) {
     (void)vw;
     float y = vh - 92;
@@ -1152,6 +1459,8 @@ void ui_draw(float vw, float vh, float fps) {
         text_c(vw - 30 - w / 2, vcenter(26, 36, UI_FONT_SMALL), UI_FONT_SMALL, fps >= 58.5f ? 0x9BE39FFFu : COL_GOLD, b);
     }
     if (g_notice[0] && !g_dlg) draw_notice(vw);
+    if (g_game.frame_data && fe_practice_get(7) && !ui_menu_visible()) draw_frame_data(vw, vh);
+    draw_title_menu(vw, vh);
     if (ui_menu_visible()) draw_menu(vw, vh);
     if (ui_menu_visible() && H && H->capturing() >= 0) draw_capture(vw, vh, H->capturing());
     if (g_dlg) draw_dialog(vw, vh);

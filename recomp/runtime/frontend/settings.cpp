@@ -14,11 +14,15 @@ void settings_defaults(Settings* s) {
     s->window_size = 2;            // 1195x896: two screen lines per arcade line
     s->enhanced = 1;
     s->volume = 100;
-    s->arranged = 1;               // only does anything when there are files in music/
+    s->soundtrack = SOUNDTRACK_ORIGINAL;   // only does anything when there are files in music/
     s->arranged_volume = 60;
     s->debug_background = 0x000000;
     s->skip_boot = 1;
     s->char_themes = 0;            // off: as the arcade
+    s->viewer_rot_zero = 0;
+    s->fights_60fps = 0;
+    s->versus_reselect = 1;        // on: both pick again after each versus match (user, 2026-11-29)
+    s->viewer_no_shadow = 0;
     s->unlock_silber = 1;         // like ReLayer's "unlock all characters": on unless the player wants to earn him
     s->region = REGION_USA;        // English by default; Japanese stays selectable
     s->online_delay = 2;
@@ -46,16 +50,21 @@ static const struct { const char* key; size_t ofs; int lo, hi; } k_fields[] = {
     {"widescreen_hud_edges", offsetof(Settings, hud_edges), 0, 1},
     {"enhanced_graphics", offsetof(Settings, enhanced), 0, 1},
     {"quality", offsetof(Settings, quality), 0, 5},
-    {"screen_filter", offsetof(Settings, filter), 0, 2},
+    {"screen_filter", offsetof(Settings, filter), 0, 3},
+    {"layers_2d", offsetof(Settings, layers2d), 0, 4},
     {"frame_pacing", offsetof(Settings, pacing), 0, 1},
     {"graphics_card", offsetof(Settings, gpu), 0, 16},
     {"show_fps", offsetof(Settings, show_fps), 0, 1},
     {"volume", offsetof(Settings, volume), 0, 100},
     {"mute", offsetof(Settings, mute), 0, 1},
-    {"arranged_soundtrack", offsetof(Settings, arranged), 0, 1},
+    {"arranged_soundtrack", offsetof(Settings, soundtrack), 0, 2},   // (was on / off: 0 and 1 keep their meaning)
     {"arranged_volume", offsetof(Settings, arranged_volume), 0, 100},
     {"single_player_themes", offsetof(Settings, char_themes), 0, 1},
     {"skip_startup", offsetof(Settings, skip_boot), 0, 1},
+    {"viewer_rot_zero", offsetof(Settings, viewer_rot_zero), 0, 1},
+    {"fights_60fps", offsetof(Settings, fights_60fps), 0, 1},
+    {"versus_reselect", offsetof(Settings, versus_reselect), 0, 1},
+    {"viewer_no_shadow", offsetof(Settings, viewer_no_shadow), 0, 1},
     {"debug_background", offsetof(Settings, debug_background), 0, 0xFFFFFF},
     {"unlock_silber", offsetof(Settings, unlock_silber), 0, 1},
     {"region", offsetof(Settings, region), 0, REGION_COUNT - 1},

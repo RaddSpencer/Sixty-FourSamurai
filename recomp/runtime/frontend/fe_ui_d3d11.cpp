@@ -13,6 +13,7 @@
 #include <random>
 #include <vector>
 #include <cmath>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -23,7 +24,7 @@ struct UVtx {
     uint32_t col;        // RGBA8
     float lx, ly;        // position relative to the rectangle centre, pixels
     float hx, hy;        // half size
-    float radius, border, feather, mode;   // mode 0 = shape, 1 = text, 2 = art
+    float radius, border, feather, mode;   // mode 0 = shape, 1 = text, 2 = art, 3 = the game's lettering, 4 = an icon
     uint32_t bcol;
 };
 
@@ -33,16 +34,23 @@ template <class T> static void rel(T*& p) { if (p) { p->Release(); p = nullptr; 
 // The atlas holds printable ASCII and a few symbols from the start; any other character (Japanese track names,
 // for one) is drawn into it the first time it is needed and uploaded before the next draw. A character the
 // menu's font doesn't have comes from a Japanese UI font at the same size, on the same baseline.
-struct Glyph { float u0, v0, u1, v1, w, h, xoff, adv; };
+// Devanagari (Bust Shiki's move names on the Moves page) can't be drawn a character at a time: its vowel signs
+// and conjuncts change shape and order with their neighbours. So each run of it (a word: spaces end a run) is
+// drawn whole by GDI, which shapes it, in an Indic UI font, and kept in the atlas as one glyph.
+struct Glyph { float u0, v0, u1, v1, w, h, xoff, adv, yoff; };
 struct Font { Glyph g[128 + 32]; float line_h, ascent; int extra_cp[32]; int nextra; };
 
 static const int k_extra[] = {0x00D7, 0x203A, 0x2039, 0x2022, 0x25CF, 0x2014, 0x00B7, 0x2026, 0x2190, 0x2192,
                               0x2191, 0x2193, 0x2713};
 static Font g_fonts[UI_FONT_COUNT];
 static std::unordered_map<int, Glyph> g_dyn[UI_FONT_COUNT];   // characters added on demand
+static std::unordered_map<std::wstring, Glyph> g_runs[UI_FONT_COUNT];   // shaped Devanagari runs, added on demand
 static float g_font_scale;               // pixels per virtual unit the atlas was built for
 static ID3D11Texture2D* atlas_tex;
 static ID3D11ShaderResourceView* atlas_srv;
+static ID3D11SamplerState* usamp_point;      // the game's lettering: crisp pixels
+static ID3D11Texture2D* gfont_tex;
+static ID3D11ShaderResourceView* gfont_srv;
 
 struct FontSpec { const char *face, *fallback; int weight; float size; };
 static const FontSpec k_font_spec[UI_FONT_COUNT] = {
@@ -54,6 +62,9 @@ static const FontSpec k_font_spec[UI_FONT_COUNT] = {
 };
 // For characters the fonts above lack (Japanese): the first of these that is installed.
 static const char* const k_cjk_faces[] = {"Yu Gothic UI", "Meiryo UI", "MS UI Gothic"};
+// For Devanagari: the first of these that is installed (Nirmala UI comes with Windows 8 and later).
+static const char* const k_indic_faces[] = {"Nirmala UI", "Mangal", "Aparajita"};
+static bool is_indic(int cp) { return (cp >= 0x0900 && cp <= 0x097F) || (cp >= 0xA8E0 && cp <= 0xA8FF) || cp == 0x200C || cp == 0x200D; }
 
 // The atlas and the GDI objects that draw into it, kept so characters can be added later.
 static const int AW = 2048, AH = 2048;
@@ -64,13 +75,16 @@ static HDC g_dc;
 static HBITMAP g_bmp;
 static HGDIOBJ g_oldbmp;
 static void* g_bits;
-static HFONT g_hfont[UI_FONT_COUNT], g_hcjk[UI_FONT_COUNT];
+static const int BW = 1024, BH = 256;   // the GDI bitmap one glyph (or Devanagari run) is drawn into
+static HFONT g_hfont[UI_FONT_COUNT], g_hcjk[UI_FONT_COUNT], g_hindic[UI_FONT_COUNT];
 
 static void gdi_release() {
     for (int i = 0; i < UI_FONT_COUNT; i++) {
         if (g_hfont[i]) { DeleteObject(g_hfont[i]); g_hfont[i] = nullptr; }
         if (g_hcjk[i]) { DeleteObject(g_hcjk[i]); g_hcjk[i] = nullptr; }
+        if (g_hindic[i]) { DeleteObject(g_hindic[i]); g_hindic[i] = nullptr; }
         g_dyn[i].clear();
+        g_runs[i].clear();
     }
     if (g_dc) { SelectObject(g_dc, g_oldbmp); DeleteDC(g_dc); g_dc = nullptr; }
     if (g_bmp) { DeleteObject(g_bmp); g_bmp = nullptr; }
@@ -108,21 +122,53 @@ static bool raster(int fi, int cp, Glyph* g) {
     const int pad = 2, left = abc.abcA < 0 ? -abc.abcA : 0;
     int cw = left + (int)abc.abcB + (abc.abcA > 0 ? abc.abcA : 0) + 2 * pad;
     const int ch = (int)f->line_h;
-    if (cw > 250) cw = 250;
-    memset(g_bits, 0, 256 * 256 * 4);
+    if (cw > BW - 6) cw = BW - 6;
+    memset(g_bits, 0, BW * BH * 4);
     SetTextAlign(g_dc, TA_BASELINE | TA_LEFT);
     TextOutW(g_dc, pad + left, (int)f->ascent, &wc, 1);   // the menu font's baseline, whichever font draws it
     GdiFlush();
     if (g_pen_x + cw >= AW) { g_pen_x = 1; g_pen_y += g_row_h + 1; g_row_h = 0; }
     if (g_pen_y + ch >= AH) return false;
-    for (int y = 0; y < ch && y < 256; y++)
+    for (int y = 0; y < ch && y < BH; y++)
         for (int x = 0; x < cw; x++)
-            g_atlas_pix[(size_t)(g_pen_y + y) * AW + g_pen_x + x] = ((uint8_t*)g_bits)[(y * 256 + x) * 4 + 1];
+            g_atlas_pix[(size_t)(g_pen_y + y) * AW + g_pen_x + x] = ((uint8_t*)g_bits)[(y * BW + x) * 4 + 1];
     g->u0 = (float)g_pen_x / AW; g->v0 = (float)g_pen_y / AH;
     g->u1 = (float)(g_pen_x + cw) / AW; g->v1 = (float)(g_pen_y + ch) / AH;
     g->w = (float)cw; g->h = (float)ch;
     g->xoff = (float)(-pad - left);
     g->adv = (float)(abc.abcA + (int)abc.abcB + abc.abcC);
+    g_pen_x += cw + 1;
+    if (ch > g_row_h) g_row_h = ch;
+    return true;
+}
+
+// A run of Devanagari, shaped by GDI: drawn in a cell taller than the line (its marks reach above and below the
+// menu font's), on the menu font's baseline.
+static bool raster_run(int fi, const std::wstring& run, Glyph* g) {
+    Font* f = &g_fonts[fi];
+    SelectObject(g_dc, g_hindic[fi] ? g_hindic[fi] : g_hfont[fi]);
+    SIZE sz = {};
+    GetTextExtentPoint32W(g_dc, run.c_str(), (int)run.size(), &sz);
+    const int padx = (int)(f->line_h * 0.3f) + 2, pady = (int)(f->line_h * 0.3f);
+    int cw = (int)sz.cx + 2 * padx;
+    const int ch = (int)f->line_h + 2 * pady;
+    if (cw > BW - 6) cw = BW - 6;
+    if (ch > BH) return false;
+    memset(g_bits, 0, BW * BH * 4);
+    SetTextAlign(g_dc, TA_BASELINE | TA_LEFT);
+    TextOutW(g_dc, padx, pady + (int)f->ascent, run.c_str(), (int)run.size());
+    GdiFlush();
+    if (g_pen_x + cw >= AW) { g_pen_x = 1; g_pen_y += g_row_h + 1; g_row_h = 0; }
+    if (g_pen_y + ch >= AH) return false;
+    for (int y = 0; y < ch; y++)
+        for (int x = 0; x < cw; x++)
+            g_atlas_pix[(size_t)(g_pen_y + y) * AW + g_pen_x + x] = ((uint8_t*)g_bits)[(y * BW + x) * 4 + 1];
+    g->u0 = (float)g_pen_x / AW; g->v0 = (float)g_pen_y / AH;
+    g->u1 = (float)(g_pen_x + cw) / AW; g->v1 = (float)(g_pen_y + ch) / AH;
+    g->w = (float)cw; g->h = (float)ch;
+    g->xoff = (float)-padx;
+    g->yoff = (float)-pady;
+    g->adv = (float)sz.cx;
     g_pen_x += cw + 1;
     if (ch > g_row_h) g_row_h = ch;
     return true;
@@ -142,13 +188,37 @@ static Glyph* glyph_for(Font* f, int cp) {
     return &f->g[(int)'?'];
 }
 
+static int utf8_next(const char** p);
+// The next glyph of a string: one character, or a whole run of Devanagari.
+static Glyph* next_glyph(Font* f, const char** s) {
+    const int cp = utf8_next(s);
+    if (!is_indic(cp) || cp == 0x200C || cp == 0x200D) return glyph_for(f, cp);
+    std::wstring run(1, (wchar_t)cp);
+    for (const char* q = *s; *q;) {
+        const char* r = q;
+        const int c = utf8_next(&r);
+        if (!is_indic(c)) break;
+        run += (wchar_t)c;
+        q = *s = r;
+    }
+    const int fi = (int)(f - g_fonts);
+    auto it = g_runs[fi].find(run);
+    if (it != g_runs[fi].end()) return &it->second;
+    Glyph g = {};
+    if (g_dc && raster_run(fi, run, &g)) {
+        g_atlas_dirty = true;
+        return &(g_runs[fi][run] = g);
+    }
+    return &f->g[(int)'?'];
+}
+
 static int build_atlas(float scale) {
     gdi_release();
     g_atlas_pix.assign((size_t)AW * AH, 0);
     g_dc = CreateCompatibleDC(nullptr);
     BITMAPINFO bi = {};
     bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-    bi.bmiHeader.biWidth = 256; bi.bmiHeader.biHeight = -256; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biWidth = BW; bi.bmiHeader.biHeight = -BH; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
     g_bmp = CreateDIBSection(g_dc, &bi, DIB_RGB_COLORS, &g_bits, nullptr, 0);
     g_oldbmp = SelectObject(g_dc, g_bmp);
     SetTextColor(g_dc, RGB(255, 255, 255));
@@ -165,6 +235,8 @@ static int build_atlas(float scale) {
         if (!g_hfont[fi]) g_hfont[fi] = make_font(px, k_font_spec[fi].weight, k_font_spec[fi].fallback, false);
         for (const char* face : k_cjk_faces)
             if ((g_hcjk[fi] = make_font(px, k_font_spec[fi].weight, face, true))) break;
+        for (const char* face : k_indic_faces)
+            if ((g_hindic[fi] = make_font(px, k_font_spec[fi].weight, face, true))) break;
         SelectObject(g_dc, g_hfont[fi]);
         TEXTMETRICA tm;
         GetTextMetricsA(g_dc, &tm);
@@ -260,6 +332,63 @@ static void rect_common(float x, float y, float w, float h, float radius, uint32
 
 void uip_rect_hgrad(float x, float y, float w, float h, float radius, uint32_t left, uint32_t right) {
     if (w > 0 && h > 0) rect_common(x, y, w, h, radius, left, right, left, right, 0, 0, 0, 0, 0);
+}
+
+// ---- the game's lettering (game_font.cpp) ----
+static bool gfont_ready(void) {
+    if (gfont_srv) return true;
+    static bool tried = false;
+    if (tried || !d3d_dev()) return false;
+    tried = true;
+    int w = 0, h = 0;
+    const uint32_t* px = game_font_atlas(&w, &h);
+    if (!px) return false;
+    D3D11_TEXTURE2D_DESC td = {};
+    td.Width = (UINT)w; td.Height = (UINT)h; td.MipLevels = 1; td.ArraySize = 1; td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_IMMUTABLE; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    // premultiplied alpha (the UI's blend): the atlas is opaque or clear, so as it is
+    D3D11_SUBRESOURCE_DATA sd = {px, (UINT)w * 4, 0};
+    if (FAILED(d3d_dev()->CreateTexture2D(&td, &sd, &gfont_tex))) return false;
+    d3d_dev()->CreateShaderResourceView(gfont_tex, nullptr, &gfont_srv);
+    return gfont_srv != nullptr;
+}
+int uip_game_text_ok(void) { int w, h; return game_font_atlas(&w, &h) != nullptr; }
+// Width of a string in the game's lettering, each pixel `px` virtual units.
+// (the size a source pixel really gets: whole screen pixels, as uip_game_text draws it)
+static float gfont_px(float px) { float step = floorf(px * g_scale + 0.5f); if (step < 1) step = 1; return g_scale > 0 ? step / g_scale : px; }
+float uip_game_text_w(const char* s, float px) {
+    float w = 0;
+    for (; *s; s++) if (const GameGlyph* g = game_font_glyph(0, (unsigned char)*s)) w += g->adv;
+    return w * gfont_px(px);
+}
+float uip_game_text_h(float px) { return game_font_height() * gfont_px(px); }
+// Draw a string (capitals and spaces) in the game's lettering at (x, y) = its top left, each source pixel `px`
+// virtual units (snapped to whole screen pixels so it stays crisp), style 0 plain / 1 highlighted.
+void uip_game_text(float x, float y, float px, int style, float alpha, const char* s) {
+    if (!gfont_ready()) return;
+    int aw = 0, ah = 0;
+    game_font_atlas(&aw, &ah);
+    float step = floorf(px * g_scale + 0.5f);
+    if (step < 1) step = 1;
+    float X = floorf(g_ox + x * g_scale + 0.5f), Y = floorf(g_oy + y * g_scale + 0.5f);
+    const uint32_t c = rgba_to_abgr(0xFFFFFF00u | (uint32_t)(alpha * 255.0f + 0.5f));
+    for (; *s; s++) {
+        const GameGlyph* g = game_font_glyph(style, (unsigned char)*s);
+        if (!g) continue;
+        if (g->w > 0) {
+            const float x0 = X, y0 = Y, x1 = X + g->w * step, y1 = Y + g->h * step;
+            const float xs[2] = {x0, x1}, ys[2] = {y0, y1};
+            const float us[2] = {(float)g->x / aw, (float)(g->x + g->w) / aw}, vs[2] = {(float)g->y / ah, (float)(g->y + g->h) / ah};
+            UVtx* v = push(6);
+            for (int k = 0; k < 6; k++) {
+                memset(&v[k], 0, sizeof v[k]);
+                v[k].x = xs[k_quad[k][0]]; v[k].y = ys[k_quad[k][1]];
+                v[k].u = us[k_quad[k][0]]; v[k].v = vs[k_quad[k][1]];
+                v[k].col = c; v[k].mode = 3;
+            }
+        }
+        X += g->adv * step;
+    }
 }
 
 // ---- menu art ----
@@ -380,6 +509,101 @@ void uip_art(float x, float y, float w, float h, float radius, float alpha) {
     rect_common(x, y, w, h, radius, c, c, c, c, 2, u0, v0, u1, v1);
 }
 
+// ---- icons (the move list's "&name;") ----
+// icons\<name>.png (or .bmp, .jpg) next to the exe, looked for the first time a name is drawn, scaled to ICON_PX
+// pixels tall and packed into one texture (rows of icons), uploaded before the next draw. A missing file is
+// remembered too, so the folder isn't searched every frame; a new graphics device starts over.
+enum { ICON_AW = 1024, ICON_AH = 1024, ICON_PX = 96 };
+struct IconSlot { float u0, v0, u1, v1, aspect; bool ok; };
+static std::unordered_map<std::string, IconSlot> g_icons;
+static std::vector<uint32_t> g_icon_pix;
+static int g_icon_x, g_icon_y;              // where the next one goes
+static bool g_icon_dirty;
+static ID3D11Texture2D* icon_tex;
+static ID3D11ShaderResourceView* icon_srv;
+
+static bool icon_load(const std::string& name, IconSlot* slot) {
+    for (char c : name) if (!isalnum((unsigned char)c) && c != '_' && c != '-') return false;
+    static const char* const exts[] = {".png", ".bmp", ".jpg", ".jpeg"};
+    std::string path;
+    for (const char* e : exts) {
+        std::string p = fe_path(("icons\\" + name + e).c_str());
+        if (GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES) { path = p; break; }
+    }
+    if (path.empty()) return false;
+    if (g_icon_pix.empty()) g_icon_pix.assign((size_t)ICON_AW * ICON_AH, 0);
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    IWICImagingFactory* wic = nullptr;
+    if (FAILED(CoCreateInstance(k_CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, k_IID_IWICImagingFactory, (void**)&wic)))
+        return false;
+    bool ok = false;
+    wchar_t wpath[MAX_PATH * 2];
+    MultiByteToWideChar(CP_ACP, 0, path.c_str(), -1, wpath, MAX_PATH * 2);
+    IWICBitmapDecoder* dec = nullptr;
+    IWICBitmapFrameDecode* frame = nullptr;
+    IWICFormatConverter* conv = nullptr;
+    IWICBitmapScaler* sc = nullptr;
+    UINT w = 0, h = 0;
+    if (SUCCEEDED(wic->CreateDecoderFromFilename(wpath, nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &dec)) &&
+        SUCCEEDED(dec->GetFrame(0, &frame)) && SUCCEEDED(wic->CreateFormatConverter(&conv)) &&
+        SUCCEEDED(conv->Initialize(frame, k_GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
+                                   WICBitmapPaletteTypeCustom)) &&
+        SUCCEEDED(conv->GetSize(&w, &h)) && w > 0 && h > 0) {
+        UINT sw = (UINT)((float)w * ICON_PX / (float)h + 0.5f), sh = ICON_PX;
+        if (sw < 1) sw = 1;
+        if (sw > ICON_AW) sw = ICON_AW;
+        if (g_icon_x + (int)sw + 2 > ICON_AW) { g_icon_x = 0; g_icon_y += ICON_PX + 2; }   // next row
+        if (g_icon_y + ICON_PX > ICON_AH) fe_log("ui: no room for icon %s", name.c_str());
+        else if (SUCCEEDED(wic->CreateBitmapScaler(&sc)) && SUCCEEDED(sc->Initialize(conv, sw, sh, WICBitmapInterpolationModeFant))) {
+            std::vector<uint32_t> px((size_t)sw * sh);
+            if (SUCCEEDED(sc->CopyPixels(nullptr, sw * 4, sw * sh * 4, (BYTE*)px.data()))) {
+                for (UINT y = 0; y < sh; y++)
+                    memcpy(&g_icon_pix[(size_t)(g_icon_y + (int)y) * ICON_AW + g_icon_x], &px[(size_t)y * sw], sw * 4);
+                slot->u0 = (float)g_icon_x / ICON_AW; slot->u1 = (float)(g_icon_x + (int)sw) / ICON_AW;
+                slot->v0 = (float)g_icon_y / ICON_AH; slot->v1 = (float)(g_icon_y + (int)sh) / ICON_AH;
+                slot->aspect = (float)w / (float)h;
+                g_icon_x += (int)sw + 2;
+                g_icon_dirty = ok = true;
+                fe_log("ui: icon %s (%ux%u)", path.c_str(), w, h);
+            }
+        }
+    }
+    rel(sc); rel(conv); rel(frame); rel(dec);
+    wic->Release();
+    return ok;
+}
+
+float uip_icon(const char* name, float x, float cy, float h, float alpha, int draw) {
+    if (!d3d_dev() || h <= 0) return 0;
+    auto it = g_icons.find(name);
+    if (it == g_icons.end()) {
+        IconSlot s = {};
+        s.ok = icon_load(name, &s);
+        it = g_icons.emplace(name, s).first;
+    }
+    const IconSlot& s = it->second;
+    if (!s.ok) return 0;
+    const float w = h * s.aspect;
+    if (draw) {
+        const uint32_t c = 0xFFFFFF00u | (uint32_t)(alpha * 255.0f + 0.5f);
+        rect_common(x, cy - h / 2, w, h, 0, c, c, c, c, 4, s.u0, s.v0, s.u1, s.v1);
+    }
+    return w;
+}
+
+static void icon_upload(ID3D11DeviceContext* ctx) {
+    if (!g_icon_dirty) return;
+    g_icon_dirty = false;
+    if (!icon_tex) {
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = ICON_AW; td.Height = ICON_AH; td.MipLevels = 1; td.ArraySize = 1; td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        if (FAILED(d3d_dev()->CreateTexture2D(&td, nullptr, &icon_tex)) ||
+            FAILED(d3d_dev()->CreateShaderResourceView(icon_tex, nullptr, &icon_srv))) { rel(icon_tex); return; }
+    }
+    ctx->UpdateSubresource(icon_tex, 0, nullptr, g_icon_pix.data(), ICON_AW * 4, 0);
+}
+
 static int utf8_next(const char** p) {
     // never steps past the terminating zero, even in a sequence cut short
     const unsigned char* s = (const unsigned char*)*p;
@@ -396,7 +620,7 @@ static int utf8_next(const char** p) {
 float uip_text_w(int font, const char* s) {
     Font* f = &g_fonts[font];
     float w = 0;
-    while (*s) w += glyph_for(f, utf8_next(&s))->adv;
+    while (*s) w += next_glyph(f, &s)->adv;
     return w / g_font_scale;
 }
 
@@ -407,9 +631,9 @@ void uip_text(float x, float y, int font, uint32_t col, const char* s) {
     float px = floorf(g_ox + x * g_scale + 0.5f), py = floorf(g_oy + y * g_scale + 0.5f);
     uint32_t c = rgba_to_abgr(col);
     while (*s) {
-        Glyph* g = glyph_for(f, utf8_next(&s));
+        Glyph* g = next_glyph(f, &s);
         if (g->w > 0) {
-            float x0 = px + g->xoff, y0 = py, x1 = x0 + g->w, y1 = y0 + g->h;
+            float x0 = px + g->xoff, y0 = py + g->yoff, x1 = x0 + g->w, y1 = y0 + g->h;
             float xs[2] = {x0, x1}, ys[2] = {y0, y1}, us[2] = {g->u0, g->u1}, vs[2] = {g->v0, g->v1};
             UVtx* v = push(6);
             for (int k = 0; k < 6; k++) {
@@ -437,6 +661,7 @@ int ui_d3d_failed(void) { return g_ui_failed; }
 static const char k_ui_shader[] =
     "cbuffer C : register(b0) { float2 screen; float2 pad; };\n"
     "Texture2D<float> atlas : register(t0); SamplerState s0 : register(s0); Texture2D art : register(t1);\n"
+    "Texture2D gfont : register(t2); SamplerState s1 : register(s1); Texture2D icons : register(t3);\n"
     "struct VI { float2 pos : POSITION; float2 uv : TEXCOORD0; float4 col : COLOR0; float2 lp : TEXCOORD1;\n"
     "            float2 hs : TEXCOORD2; float4 prm : TEXCOORD3; float4 bcol : COLOR1; };\n"
     "struct VO { float4 pos : SV_Position; float2 uv : TEXCOORD0; float4 col : COLOR0; float2 lp : TEXCOORD1;\n"
@@ -445,6 +670,8 @@ static const char k_ui_shader[] =
     "  o.uv = i.uv; o.col = i.col; o.lp = i.lp; o.hs = i.hs; o.prm = i.prm; o.bcol = i.bcol; return o; }\n"
     "float sdbox(float2 p, float2 b, float r) { float2 q = abs(p) - b + r; return length(max(q, 0)) + min(max(q.x, q.y), 0) - r; }\n"
     "float4 ps(VO i) : SV_Target {\n"
+    "  if (i.prm.w > 3.5) { float4 t = icons.Sample(s0, i.uv); return t * i.col.a; }\n"
+    "  if (i.prm.w > 2.5) { float4 t = gfont.Sample(s1, i.uv); return t * i.col.a; }\n"
     "  if (i.prm.w > 0.5 && i.prm.w < 1.5) { float a = atlas.Sample(s0, i.uv) * i.col.a; return float4(i.col.rgb * a, a); }\n"
     "  if (i.prm.w > 1.5) { float d2 = sdbox(i.lp, i.hs, i.prm.x); float cov = 1 - smoothstep(-0.7, 0.7, d2);\n"
     "    float4 t = art.Sample(s0, i.uv); float a = cov * i.col.a; return t * a; }\n"
@@ -500,15 +727,20 @@ static int ui_init_gpu() {
     sm.AddressU = sm.AddressV = sm.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     sm.MaxLOD = D3D11_FLOAT32_MAX;
     dev->CreateSamplerState(&sm, &usamp);
-    return uvs && ups && ulayout && ucb && ublend && usamp;
+    sm.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+    dev->CreateSamplerState(&sm, &usamp_point);
+    return uvs && ups && ulayout && ucb && ublend && usamp && usamp_point;
 }
 
 void ui_d3d_release(void) {
-    rel(uvs); rel(ups); rel(ulayout); rel(ubuf); rel(ucb); rel(ublend); rel(usamp);
+    rel(uvs); rel(ups); rel(ulayout); rel(ubuf); rel(ucb); rel(ublend); rel(usamp); rel(usamp_point);
+    rel(gfont_srv); rel(gfont_tex);
     rel(atlas_srv); rel(atlas_tex);
     gdi_release();
     for (ArtTex& t : arts) { rel(t.srv); rel(t.tex); }
     arts.clear();
+    rel(icon_srv); rel(icon_tex);
+    g_icons.clear(); g_icon_pix.clear(); g_icon_x = g_icon_y = 0; g_icon_dirty = false;
     art_bag.clear();
     art_srv = nullptr;
     art_tried = 0;
@@ -531,6 +763,7 @@ void ui_d3d_render(int w, int h) {
         g_atlas_dirty = false;
     }
     if (!uv_n) return;
+    icon_upload(ctx);
     if (uv_n > ubuf_cap) {
         rel(ubuf);
         ubuf_cap = uv_n * 2;
@@ -558,9 +791,10 @@ void ui_d3d_render(int w, int h) {
     ctx->VSSetShader(uvs, nullptr, 0);
     ctx->PSSetShader(ups, nullptr, 0);
     ctx->VSSetConstantBuffers(0, 1, &ucb);
-    ID3D11ShaderResourceView* srvs[2] = {atlas_srv, art_srv};
-    ctx->PSSetShaderResources(0, 2, srvs);
-    ctx->PSSetSamplers(0, 1, &usamp);
+    ID3D11ShaderResourceView* srvs[4] = {atlas_srv, art_srv, gfont_srv, icon_srv};
+    ctx->PSSetShaderResources(0, 4, srvs);
+    ID3D11SamplerState* samps[2] = {usamp, usamp_point};
+    ctx->PSSetSamplers(0, 2, samps);
     ctx->OMSetBlendState(ublend, nullptr, 0xFFFFFFFF);
     ctx->Draw((UINT)uv_n, 0);
     ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);

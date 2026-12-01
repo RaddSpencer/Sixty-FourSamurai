@@ -107,6 +107,11 @@ the same RAM fingerprint (1,500 frames: B520BFCB9CED8275). Headless speed 220-40
   haven't been tried.
 - The kernel functions: TLB write (`func_800C9F90`, from a struct at a0), five cache no-ops, and the
   exception handler (fatal if ever entered directly). The BIOS ones stay in `kernel.cpp`.
+- No console window (2026-11-22): `tools/recomp_sams.ps1` links with `-mwindows`, as the installed build does,
+  because the console came to the front over the game when the pad's Back + Start opened the menu. Output
+  goes to a redirected stderr (tests: `2>&1`, pipes, `Start-Process -RedirectStandardError`), else to the
+  terminal it was started from (`main.cpp` attaches to it; the terminal doesn't wait, so the output comes after
+  its prompt), else to `buriki.log` next to the exe. All three checked, with SS64's 3,000-frame fingerprint unchanged.
 
 ### Fixed on the way
 - **Texture ROM names.** MAME lists the same four texture chips four times (.1-.4, .5-.8, .9-.12,
@@ -423,6 +428,8 @@ Put music files in a `music` folder next to the game, named by song number in tw
 `05.mp3`, `0A.flac`, ... (any format Windows' Media Foundation decodes: MP3, WAV, FLAC, AAC / M4A,
 WMA). Songs with a file play the file, looping; songs without play the game's own. Audio page:
 "Arranged soundtrack" (on by default; does nothing without files) and "Arranged music volume" (60).
+(2026-11-28: now "Soundtrack", System Audio / Original (CD) / Arranged, and "Music file volume"; files play
+once unless they have loop tags: see "The user's list of 2026-11-28".)
 
 **How the game asks for music.** Every request to the sound board is a 32-bit write to 0x68000000 (the
 request in the upper half, always 0x00C0 in the lower) and a 1 to 0x68000008 (the V53's IRQ5).
@@ -711,24 +718,104 @@ now calls `fe_board_reset()`: in a window it saves the save memory and starts th
 does); headless it saves and exits 0. Applies to SS64 too (not tried in a window).
 
 ### Training mode
-Pause menu, Game page: "Training mode" Off / Opponent on the right / Opponent on the left (offline only, not
-kept). `GameInfo::training_frame`, called every frame from hw.cpp; Warriors Rage's (wr_training_frame) works
-only while the stage flag is set:
+Pause menu, Game page: "Training mode" Off / Dummy on the right / Dummy on the left (offline only, not kept; reworked
+2026-11-22: the user's spec is "both health bars stay full, the opponent is an inert dummy, and the player picks the
+dummy's character"). `GameInfo::training_frame`, called every frame from hw.cpp, holds both players' health, the
+clock and the select screens' timer (0x8026EB30); a knockout is prevented in game_damage_hook (s1, as the practice
+health options do). The dummy's side joins as a second player (input.cpp `training_dummy`: a coin, then Start; the
+game shows its challenger screen), gets no controls of its own, and in fights (stage flag set) presses nothing.
+On the select screen, `GameInfo::training_route` says when the player's controls steer the dummy instead: after the
+player has picked, until the dummy has, for the character and then the Slash / Bust style; the switch waits until
+the player has let go of every control. Test switch: `SAMS_TRAINING="1@1500"` = mode 1 at frame 1500.
+- Health (user, 2026-11-22): the player's stays full; the dummy's goes down as it is hit, never below 1
+  (game_damage_hook), and 2.5 s (150 frames) after the last hit fills up again within a second (practice_meter, step
+  0x10000 / 60 + 1). Checked: five hits took it to 1, the refill began 151 frames after the last hit and ended 60
+  frames later; player 1's health never moved.
+- Each player's **select record**: 0x8026EC00 + 0x94 * player (RAM dumps around scripted picks, both orders):
+  +0x37 1 choosing on the wheel (2 for a moment as the cursor moves), 3 once picked, reset to 0 / 1 for the style
+  step; **+0x3F** 0 -> 1 as the character is picked; **+0x47** 0 -> 1 as the style is picked. Both players choose
+  on one shared wheel, then each their style.
+- Checked headless, both sides: player 1 alone (coin, Start), training on in the select screen; player 1 picks Asura,
+  then (after letting go) moves the dummy's cursor and picks Morozumi Taizan, then both styles; in the fight both
+  bars stay full, the clock stays at 59 and the dummy stands still. Mirrored with player 2 (dummy on the left).
 - Health: [gp+0x3448 + 4 * player] (gp = 0x802F7FD8) points to each player's state, whose word 0 is the
-  health, 65536 = full (0x802116E0 / 0x8021174C in practice). Found by RAM searches over a fight with player 1
-  idle, then a write-watch: the bars at 0x8026D4C8 / 0x8026D52C (and their animated copies 4C4 / 528, and
-  0x8024BDB7 = 208 * health / 65536) only display it, and writing them changes nothing. +0xC is the rage gauge.
-- Clock: [gp-0x5638] (0x802F29A0) in game ticks, 30 a second; 1800 shows 60. 0x8026D588 only displays it;
-  0x802F2944 / 2584 are stack copies.
-Checked in a window: turned on from the pause menu mid-fight, player 2's bar stayed full through constant
-attacks and the clock stayed at 59-60; player 1 still loses normally.
-**Versus dummy** (2026-11-15, user: the dummy mustn't fight back): Training mode "Versus dummy (player 2)"
-inserts player 2's coin and presses Start (the game's challenger screen), lets player 2's controls pick its
-character (or the select timer), and in fights (stage flag set) gives player 2 no input at all (input.cpp,
-training_dummy); its health and the clock stay full as in mode 1. Checked in a window: it stands and takes
-hits, full bar, clock at 59.
+  health, 65536 = full. The bars at 0x8026D4C8 / 0x8026D52C only display it. Clock: [gp-0x5638] (0x802F29A0) in
+  game ticks, 30 a second; 1800 shows 60.
 (The write-watch, a temporary `SAMS_WRITEWATCH` check in hw_mem.h's RAM writes, was taken out again: it costs
 a compare on every write. Put it back the same way for the next hunt.)
+
+### Focus lost on the pad's Back + Start (2026-11-22)
+The user saw the previous window come to the front when Back + Start opened the menu (with the console window: the
+console). Not reproduced since: two later tries kept focus. The window logs `window: lost focus ...` with an Alt / Tab
+/ Windows / Esc press just before, or `window: has focus`, for the next time.
+
+### SS64: training mode and the mode menu (2026-11-22)
+Warriors Rage's mode menu, training mode, credits and fast-forward, carried to SS64 (games/sams64.cpp). Found by RAM
+dumps over scripted attract (demo fights too), one- and two-player games, a late join and a game over:
+- **Game on** 0x8006A503: 1 from the Start that begins a game (also on the continue screen), 0 in the attract mode.
+  **Credits** 0x8006A403, shared by both slots (with the user's save memory too; VS mode untried).
+- **Select**: 0x8006A86B / 6F player 1 / 2 picked a character, 0x8006A843 / 47 their Slash / Bust style; words
+  0x8006A874 / 78 = 0xFFFFFFFF while that player is on the select screen (versus_select_ready). No challenger screen:
+  player 2 joins straight into the select. Then a **stage map**, where player 2 picks in a two-player game:
+  with the dummy as player 2, the player's controls pick it (ss_training_route). Its turn is tracked by sequence
+  (ss_stage_pick_frame: from both style flags rising until the fight starts, stage flag 2 / 3): the screen id
+  0x8006A813 is 6 there, but 9 once the stage's preview card is up (the user's English settings), which locked the map
+  for both controllers when the routing keyed on 6 (fixed 2026-11-22).
+- **INSERT COIN** sprite 0x18CE8 (13 x 1) hidden; the four credit formats at 0x80291028 / 40 / 58 / 70 blanked (in a
+  window only: headless runs keep RAM as it was, so the fingerprint stays AEA96BFD898AFBC4).
+- **Lettering**: the prompts' yellow-to-red capitals, 13-tile strips 0x18C9A PRESS 2P BUTTON, 0x18CA7 PRESS 1P OR
+  2P BUTTON, 0x18CB4 PLEASE WAIT, 0x18CC1 MORE COIN PLEASE, 0x18CDB PRESS 1P BUTTON, 0x18CE8 INSERT COIN (found
+  by rendering the sprite ROM around them, tools/dump_gfx_hng64.py). Touching letters (BUTTON's TT) are split at their
+  thinnest column; D, G and V are made from O, C and U (make_d / make_g / make_v).
+- **Fight gate** (training and the practice options): the stage flag reads 2 during a two-player fight too (a training
+  fight went 3, then 2 two seconds in), so "flag 2 = demo" was wrong there: a fight is now flag 3 or 2 while the game
+  is on (0x8006A503), until a select countdown or the game's end.
+- Checked headless and in hidden windows: the menu (SS64 lettering), Arcade / Versus / Training from no coin into a
+  fight; Training: picks and stage by player 1's controls, clock held at 60, the dummy's health down to the bottom
+  then refilled 151 frames after the last hit within 60, player 1's untouched; no INSERT COIN or credit count.
+
+### Title-screen mode menu (2026-11-22)
+While no game is being played, Start opens a front-end menu, **ARCADE / VERSUS / TRAINING**, credit or not, steered
+by the side that pressed (input.cpp `title_menu`; drawn by menu.cpp `draw_title_menu`). The game gets no input while it
+is up; B closes it. Arcade starts that side; Versus then has the other side join (a second human); Training the same
+with the other side as the dummy (see "Training mode"). The joins (`join_step`, also used by the pause menu's training
+dummy) set both sides' credits to 99 (no coins), press each side's Start, and press again if it took no credit.
+**Coins** (user, 2026-11-22): the players' coin buttons do nothing in a game with the mode menu (scripted tests still
+can), choosing a mode sets 99 credits, and the credit count is hidden: wr_hide_credits blanks the game's three
+formats ("CREDITS  % 1u/ % 1u", "CREDIT   % 1u     ", "CREDITS  % 1u     ", 0x801AFC00 / 18 / 30) in RAM every
+frame, so the game prints spaces at the bottom corners. Checked: Versus from no coin (both counts 99, one taken each),
+no count in the fight or the attract screen. **INSERT COIN** is hidden too: it is one sprite, tile 0x28C13 (a 9 x 1
+chain; the attract screens under the logos, and at the top of the screen over an empty side's bar in a game), left out by
+`GameInfo::hide_sprite` (video.cpp, before a sprite is queued; wr_hide_sprite). Checked in hidden-window pictures of
+the attract mode and a one-player fight. (The title's own PRESS START, 0x28BE6, stays.)
+- **Straight to the select screen** (2026-11-22): after Versus / Training the game runs unseen (video_set_turbo, as
+  the start-up skip) from the choice until both players are choosing on the wheel (`GameInfo::versus_select_ready`,
+  select records +0x37 == 1 for both; not in the first second, at most 20 s): player 1's start, the second player's
+  join and the challenger screen. Checked in a hidden window with the user's settings: chosen at 1480, shown again at
+  1743 with both cursors on the wheel. Arcade isn't skipped (its select screen comes up at once).
+- **Game in progress**: `GameInfo::game_on_ram`, Warriors Rage 0x802438EF: 0 in the attract mode (title, demo fights,
+  after a game over) and on the continue screen, exactly 1 from the Start that begins a game (the board's RAM test
+  fills it with 0x55 / 0xAA at start-up: only 1 counts). A game counts as over after 30 s of 0, so Start on the
+  continue screen continues as usual. Found by RAM dumps over attract, demo fights, a one-player game and its game over.
+- **Credits**: `credits_ram` 0x802F27A3 (copies at 0x80007F27 / 2F); with the operator setting **VS MODE** on
+  (`credits_split_ram`, its live copy 0x802423AB) each side has its own, player 2's at 0x802F27A7, and both show on
+  screen; off, both slots feed 0x802F27A3. The user's save memory has VS mode on: the first version read only the shared
+  count, so player 2's coin seemed not to count and the dummy never joined.
+- First try, `players_in_game` = 0x80242C8B / 93: 0 in headless runs, but in a window with the user's settings it goes
+  to 9 / 1 at frame 605 (start-up), so the menu never opened for the user. Dropped.
+- Checked headless with the user's save memory (VS mode on) and with defaults: credit at 1300, Start at 1400 opens the
+  menu; Arcade, Versus and Training each reach the fight, player 2 gets exactly one coin (none left over with VS mode
+  on); the pause menu's training join the same. In a live window (key held with keybd_event): the menu opens.
+- **The game's lettering** (frontend/game_font.cpp, `GameInfo::font_strips`): the orange capitals of the character
+  name strips (sprite tiles 0x28653 GALFORD ... 0x28309 UKYO, 16 px tall; outline index 0x42, fill 0x41) give
+  A D E F G H I J K L M N O R S T U Y Z; the C comes from INSERT COIN (0x28C13, the same letters bigger, with a
+  gradient fill 0x21-0x2D and a drop shadow 0x2F; scaled to the names' 10-pixel height), the V is made from the U
+  (its strokes drawn together towards the foot). Cut out at start-up from the loaded sprite ROMs (nothing ROM-derived
+  in the source): per strip, the outline index is the commonest colour next to transparency, the fill's connected
+  parts are the letters, left to right. Only the shapes are kept; the outline (1 pixel, 8-neighbour, black) and the
+  colours are drawn here: plain = the names' (255, 94, 0), highlighted = INSERT COIN's yellow-to-red rows. Drawn by
+  the UI renderer as a third texture with point sampling (mode 3), each source pixel a whole number of screen pixels.
+  `SAMS_GFONT_DUMP=file.bmp` saves the atlas.
 
 ### Move list
 Pause menu page "MOVES": the moves of the character player 1 or 2 is using, names in English or Japanese,
@@ -747,7 +834,60 @@ per character id, `en` / `ja` names, `move = English | Japanese | input | note`,
   14 slots give 20 21 03 06 05 0A 00 09 02 01 04 07 08 (and 09 again); the computer's opponents also used
   14 and 18. Haohmaru is 00 and Asura 20 (matched by picture); the rest are not named yet. With the USA BIOS
   the HUD shows English names (e.g. ASRA, HANMA), which could be used.
-- Starter moves: only Haohmaru's Senpuu Retsuzan (236S) and Ougi Kogetsuzan (623S), marked unverified.
+- Conditions (2026-11-22): tags in braces in the input, `{air} 236S`, `{close} 6C`, `{max} 236236D`, are drawn as
+  coloured chips where written (menu.cpp `move_tag` / `tag_chip`). Known tags (movelist.cpp `k_tags`): air, close,
+  far, max, rage, down, crouch, run, back, guard, hit, counter, hold, unarmed, taunt: own colour, a Japanese label
+  with "Names in 日本語", and their meaning appended to the row's help line. Any other `{word}` is a grey chip in
+  capitals. Documented in the starter `tools/data/movelist_sams64_2.ini` (the copy next to the game isn't rewritten).
+  Checked with `--menu-test moves` on a test list (`work/moves.png`).
+- Devanagari (2026-11-22; Bust Shiki's Sanskrit names, char 19): the UI atlas draws one character at a time,
+  which can't render Devanagari, whose vowel signs reorder and whose conjuncts join. fe_ui_d3d11.cpp `next_glyph` now
+  takes each run of it (U+0900-097F, A8E0-A8FF, ZWJ/ZWNJ; spaces end a run) and draws it whole with GDI, which
+  shapes it, in Nirmala UI (else Mangal / Aparajita), into a taller cell (`Glyph::yoff`) so marks above and below
+  aren't clipped. The GDI bitmap grew to 1024x256 for long words. Checked with `BURIKI_POKE=1-99999:802FC863=19`,
+  `--menu-test moves` and test keys switching to 日本語: ि, क्ष, र्त, द्म and the rest render correctly.
+- Starter lists (2026-11-24): every character of both games, made by `tools/qrac_movelist.py` from the command lists
+  at samuraispirits-command.qrac.jp (pages cached in `work/qrac`; `--fetch` downloads missing ones a second apart):
+  kinds from the site's groups (通常技 normal, 固有技 command, 必殺技 special, 秘奥義 super, the rest as groups of their
+  own), inputs, follow-ups nested, height and ○/× cancel from the notes, "or 怒時AB" as `&ex;`, G不能 as `&ub;`,
+  conditions as tags or `{English|日本語}` chips. English move names aren't on the site: `--names` takes them from
+  the hand-made list (matched by Japanese name, and its "GC" marks become `&gc;`); the rest show the Japanese name
+  (WR 421 of 1,313, SS64 577 of 1,382). Unnamed normals get made-up names ("Crouching A"). Notes the script's
+  tables don't know stay Japanese. The hand-made WR list from before is in
+  `work/movelist_sams64_2.user-backup-2026-11-24.ini`. Writes `tools/data/movelist_<game>.ini` with
+  `--out tools/data` (header from `tools/data/movelist_header.txt`).
+- SS64 (`movelist.ini`): the page is there for its common actions (`fe_movelist_available`: char_id_ram, or a
+  `[common]` section). Its characters' ids aren't known (no `char_id_ram`), so the sections use placeholder ids
+  (two per character, Slash then Bust, in the site's order) and Player 1 / 2 say the character isn't known yet.
+
+#### Kinds, groups, icons, heights (2026-11-24)
+- Groups: the rows are a heading per kind (normal moves, command normals, special moves, super moves; colours
+  slate, teal, amber, red, after the site's red super heading) and the kind's moves under it, each row tinted in
+  its kind's colour with a stripe on the left (menu.cpp, a pass before the highlight). Enter / A on a heading
+  folds or unfolds it, Left / Right fold / unfold; kept for the session for every character (`g_folded`). Rows
+  are `fe_movelist_count` of the view, not of the moves: `fe_movelist_heading`, `fe_movelist_kind`,
+  `fe_movelist_group_*`, `Item::move_row` (index + 1). `MAX_MOVES` is 96 rows.
+- Kinds in the file: `kind = normal | command | special | super` for the moves below it, or one move's own key
+  (`special = ...` instead of `move = ...`). Follow-ups take their parent's kind. Unmarked moves are guessed from the
+  input (`guess_kind`). `group = English | Japanese` makes a group of the section's own (listed after the four).
+- Follow-up trees (`┣ ┃ ┗`, as copied from command lists): the level is the column of the last mark (a stack of
+  columns per section), so `┣ A`, `┃  ┗ B`, `┃      ┗ C`, `┗ D` give 1, 2, 3, 1. (Counting marks got C wrong.)
+- Height and cancel: fields 5 and 6 (`| high | yes`). Drawn in a 190-unit column at the right, only for a
+  character with any: the height as a tag chip (new tags high, mid, low, throw, turned; a list `high,high,mid` or
+  `mid/low` as one chip, "H·H·M" / "上・上・中"), cancel as ○ / ×. Their meaning goes on the help line.
+- `{English|日本語}` chips: a text per language; `split_bar` keeps a `|` inside braces in its field.
+- Icons `&name;` (movelist.cpp `k_icons`: close, air, ex, gc, ub): fe_ui_d3d11.cpp `uip_icon` loads
+  `icons\<name>.png` (or .bmp / .jpg) next to the exe the first time a name is drawn, scales it to 96 px tall
+  with WIC and packs it into a 1024x1024 texture (shader mode 4, slot t3), drawn 30 units tall; a missing file is
+  remembered. No file: a chip with the icon's text (CLOSE / 近, AIR / 空中, EX, GC, UNBLOCKABLE / ガード不能) and a
+  light border. Placeholder icons for testing: `work/icons` (made by a script; copy to `recomp\icons`).
+- "Moves of: Common actions" shows `[common]` (the site's ボタン説明 and 共通動作, and SS64's S・C・S（共通）), with
+  English names from the script's table.
+- The help line at the bottom wraps (menu.cpp `text_wrapped`): two lines at most, the second cut with "...".
+  Long notes used to run off the panel.
+- Checked (WR, windowed, muted, `--menu-test moves` + `--test-keys`, `BURIKI_POKE=1-99999:802FC863=10`): headings,
+  tints, folding, Bust Haohmaru's nested follow-ups, the icons and the EX fallback (ex.png removed), 日本語 names,
+  Common actions, a long help line; SS64's Common actions; SS64 3,000-frame fingerprint unchanged (AEA96BFD898AFBC4).
 
 ### Character themes in 1-player
 In versus mode the game plays the theme of **player 2's** character (checked with the characters swapped
@@ -767,6 +907,8 @@ except Taizan's. Versus fights with player
 2 as 03, 05, 06, 07, 08 or 13 request no song at all.
 
 Audio page: "Character themes in 1-player" (settings.ini `single_player_themes`, off by default; not online).
+(2026-11-28: renamed "Use character themes in Arcade Mode", and only with a file soundtrack; the fades at a
+fight's end now get through at 60 FPS too: see "The user's list of 2026-11-28".)
 `GameInfo::remap_song`, called in sound.cpp for every song request before the arranged soundtrack; Warriors
 Rage's (wr_remap_song) swaps the generic tracks for player 2's theme. For the characters without one it plays
 the player's own file **80 + id** from `music_sams64_2` (83.mp3 for character 03; files for 85, 86, 87, 88),
@@ -1116,7 +1258,7 @@ per folder. Palettes are the raw palette RAM (fades are written into it by the g
 | `pictures/` (sprite picture records, whole) | 2,366: 838 in captured colours (`colour/`), 1,528 grey (`grey/`) | not decoded (see below) |
 | `sprites/` (as drawn, `SAMS_GFXEXPORT`) | - | 2,062 (one per tile / palette / chain size, brightest copy) |
 | `backgrounds/` (tilemap layers, whole map) | 1,183 + 1,456 colour variants (`variants/`) | 193 + 1,702 variants |
-| `textures/` (3D, drawn texels only) | 150 page / palette combinations | 60 |
+| `textures/` (3D, drawn texels only; indexed PNG + JASC `.pal`) | 245 (page / palette / captured palette) | 123 |
 | quotes | `work/ss_winquotes/out/quotes/` (46, Japanese + English) | WR session's `work/wr_winquotes/` |
 
 How they were captured: per game, a full one-player game with every character (SS64: 11, WR: 13, both
@@ -1133,6 +1275,78 @@ Scripts: `work/ss_assets/charrun2.sh`, `endrun.sh`, `work/wr_assets/wrrun.sh`; m
   the texels the rasteriser read and the 256 palette colours at first use, written at exit.
 - **Backgrounds**: SS64 draws 3D on even frames, WR on odd (OBJDUMP frames must match). Fade and flash
   variants (red KO flash, white-outs) are in `variants/`; the main picture is the one on screen longest.
+- **Textures as indexed PNGs (2026-11-22, user request)**: 8-bit (256 colours) or 4-bit (16) PNGs holding the
+  game's own colour indices and palette, index 0 transparent (tRNS), plus a JASC-PAL `.pal` of the same palette
+  beside each (Paint Shop Pro's text format, CRLF; matched the user's sample byte for byte). Characters share
+  palette offsets, so one page / offset captured with different palettes gives `_a`, `_b`... files (most-seen
+  first); runs that only captured an all-black palette (fades) give a grey-ramp variant (noted in index.txt).
+  The earlier 32-bit RGBA sets are kept in `textures_rgba_old/` of both output folders.
+- **Where sprite palettes live (SS64)**: in the program ROM as 32-bit 00RRGGBB words, 16-colour blocks, mostly
+  +0xF7C000-0xFFFFFF; e.g. the select-screen portraits use +0xF81800. The game keeps 256 slots of 16 colours
+  at 0x80013190 (stride 0x5C; +0x14 = ROM source pointer, +0x1C working copy); func_800C59D4(slot, number,
+  desc) points a slot at base [0x8001CDBC] + number * 0x40; func_800C52C4 writes palette RAM.
+  `SAMS_TRACE_PALCART=1` counts cart reads per 64 KB block and function (readers: func_800C6160/64C4/6924/69EC).
+  Character intro full-body pictures 0x00C2-0x00D7 use one 256-colour palette per character, in order,
+  +0xF84C00 + 0x400 * n (pairs C2/C3, C4/C5 ... D6/D7; checked by eye for the grey ones).
+- **Portrait palettes (2026-11-23, from the user's MAME rips)**: the portraits 0x00B7-0x00BF and 0x0583-0x0588
+  (the weapon-clash / win faces; rips of Haohmaru and Ukyo match exactly, mirrored) share four ROM blocks, one per
+  colour button: +0xFD6000, +0xFD6400, +0xFD6800, +0xFD6C00; each character has its own 16-colour slots in them
+  (Haohmaru 1-14, Ukyo 49-62, ...). Confirmed against 24 rips (matched automatically: picture, mirror, offset):
+  0x00B7, 0x00BB, 0x00BC, 0x00BD, 0x00BE, 0x00BF, 0x0583, 0x0584, 0x0588, each colour in one of the four blocks;
+  a few entries per rip are slightly off from the ROM (e.g. D79A56 vs DA9856), the ROM values are used. Exception: 0x00B8 and 0x00B9 both use indices 17-31, so one of them must take
+  its colours from elsewhere (+0xFDB000-FDBC00 is a second set with different slots 1-2; not confirmed). Three
+  entries (54, 61, 62) of the user's Ukyo colours 2-4 differ slightly from the ROM blocks; the ROM values are used.
+- **Super cut-ins, victory portraits, Issen art are tilemap pictures** (layer 1, palette bank D), not sprites, so
+  they aren't in the picture table and only a capture of tilemap RAM gets them (the user's rips are scaled, so
+  tile matching on them doesn't work). Palettes, from the user's rips (`work/refs/`, colour-set matching,
+  `work/refs_tools/slots.py`):
+  - supers: +0xFD8000 / 9000 / 8800 / 9800 (Haohmaru 0, Nakoruru 2-3, Genjuro 5, Ukyo 6-7, Galford 8-9, Hanzo
+    10-11, Kazuki 12-13, Sogetsu 14-15: slot numbers) and +0xFD8400 / 9400 / 8C00 / 9C00 (Hanma 0-1, Shiki 2-3,
+    Rimururu 4-5, Kuroko 10, Deku 12-13, Dekuina 14). Nakoruru, Genjuro, Rimururu, Galford, Hanzo and Shiki have a
+    Slash and a Bust picture (user), two colours each: the +0x000 / +0x1000 pair or the +0x800 / +0x1800 pair;
+    the others have one picture in all four.
+  - victory portraits: 16 colours, the character's slot of +0xFDB000 / B800 / B400 / BC00 copied to slot 0
+    (Nakoruru 1, Ukyo 3, Galford 4, Kazuki 6, Sogetsu 7, Hanma 8, Rimururu 10).
+  - Issen art and the ink win quotes: +0xF84800 / +0xF84400 (one palette).
+- Capture: `SAMS_PALDUMP_TRIGGER=FD8000-FDA000,F84800-F84C00,FDB000-FDC000,FD6000-FD7000:240:4` (hw.cpp: a palette
+  read from those cart ranges starts palette + tilemap dumps every 4 frames for 240 frames, into SAMS_PALDUMP's
+  folder). `work/refs_tools/tmart.py DUMPDIR OUT label=f0-f1@group ...` takes per event the dump whose layer
+  has the most tiles in a bank matching the group (exact colours, so not mid-fade) and writes it as indexed PNG +
+  .pal in each variant. Done (2026-11-23, user played): supers of Nakoruru (Slash or Bust A/B), Hanzo, Sogetsu,
+  Galford (C/D), Rimururu (C/D) and Sogetsu's victory portrait -> `work/ss_assets_out/tilemap_art/` (16 files).
+  Issen (Galford on Rimururu, live5): two layers in the ink palette +0xF84800, the attacker's success art (layer 1,
+  752x448) and the victim's get-hit art on paper (layer 2, 512x448); `@issen*` writes every matching layer.
+  live6 (user, practice timer frozen + P1 POW Recover via `SAMS_PRACTICE=timer=1,g1=2`, periodic dumps `*6` too):
+  supers of Haohmaru, Ukyo, Kazuki (all four colours), Galford A/B, Nakoruru C/D; four more Issen pairs
+  (success art sits at the right of a 752-wide layer: the empty left part is the picture's own).
+  The fatality's sepia colours are in no ROM palette (checked all 16-colour slots against the user's rip of
+  Ukyo's lower half): the game tints a palette at run time; not captured yet.
+  Still to capture: Genjuro, Hanma, Shiki, Kuroko, bosses' supers, the other styles, victory portraits, fatalities.
+- **Tilemap picture table (2026-11-30): no captures needed.** SS64's tilemap pictures are records like the sprite
+  pictures': index at program **+0x420000** (335 32-bit offsets from there), record `01 kk w-1 h-1`, hi16, w*h lo16
+  tile numbers (0 empty) or `02 kk w-1 h-1 hi lo` consecutive; kind 3 = 16x16 8 bpp, kind 2 = 16x16 4 bpp; the game
+  draws tile + 0x10000 (every captured picture matched its record exactly that way: `work/refs_tools/tmrec.py`).
+  34 records have type 0 (not decoded). Contents: title / logo / stage backgrounds, character intros, victory
+  portraits (126-137, 4 bpp), fatality lower bodies (kind 2, around 84-101: their sepia colours are made at run
+  time), Issen success art 244-259 and get-hit art 260-276, supers 293-313 (+ mirrored copies 314-334, the other side).
+  `work/refs_tools/tmexport.py OUT` writes supers, victory portraits and Issen art from the ROM in every colour ->
+  `work/ss_assets_out/tilemap_pictures/{supers,victory,issen}` (138 pictures, index.txt):
+  - supers: per record the character and the A/B, C/D or all-four blocks (matched to the user's rips by size and
+    colours); Hanzo's two pictures take the pairs the other way round from the rips' letters (noted in the script).
+    Yuga's super colours are in no ROM palette: taken from the user's rip (`refs_tools/yuga_super_pal.txt`).
+  - victory portraits: slot = character number (0 Haohmaru .. 10 Rimururu) of +0xFDB000 / B800 / B400 / BC00;
+    the rips of Haohmaru and Hanzo were mid-fade (x0.91). Nakoruru has two (134, 136: Slash and Bust, user), as she
+    has two clash portraits (0x00B8 / 0x00B9 share her slot 1: not a conflict) and two supers.
+  - Issen: ink palette +0xF84800; names from the rips (record 268, get-hit with no rip, probably Rimururu).
+  The capture-based `tilemap_art/` folder is superseded by this.
+- Picture export (`work/ss_winquotes/export_all.py`) now writes indexed PNGs + `.pal` like the textures:
+  captured palettes, then `ROMPAL` (the portraits' four variants as `_a`-`_d`, the six grey intro pictures), else a
+  grey ramp. `PICS_OUT` overrides the output folder. The old RGBA set is in `pictures_rgba_old/`.
+- Capture switches added: `SAMS_PALDUMP` / `BURIKI_SPRITES` accept `*N` (every Nth frame) for sessions played by
+  hand; `SAMS_PALDUMP_NOVRAM=1` skips the 512 KB tilemap dumps; `SAMS_PALSRC=1` (hw.cpp) logs each cart 64-byte
+  block the palette code (func_800C6xxx) copies from, with the frame. Palette slots: 16 colours each at 0x80013190
+  (stride 0x5C, +0x14 the source pointer); func_800C59D4(slot, number) points one at [0x8001CDBC] + number * 0x40.
+  A reset restarts the frame numbers, so a second session's dumps overwrite the first's at the same frames.
 - **SS64 pictures still grey**: mostly the endings, staff roll, GAME OVER / draw screens. No story ending was
   reached: after Yuga the runs go to the ranking / name entry and back to the attract mode, whatever frame the
   input stops (cut points every 300 frames tried); probably the 1-round setting or the health pokes. Not
@@ -1166,6 +1380,375 @@ column = screen x + 256 + scroll): at the band's rows only the two shadow polygo
 - Checked: software frame 3600 and an HD 4:3 window (same frame) against `BURIKI_MAME_BLEND_DEPTH=1`: the band
   under the wall is gone and the ground meets the wall in its own colour.
 
+## Dark outline round 3D shapes in Enhanced graphics (fixed 2026-11-30)
+
+**Symptom** (user): SS64's start-up logo has a dark outline before it turns into the 2D picture (it's the edge of a
+big white 3D plane behind the flying letters, drawn over the white 2D screen: a grey rectangle, frames ~690-770
+headless), and the same outline runs along Warriors Rage's floor where it meets the backdrop. Not on hardware.
+**HD renderer only**: the software picture has no outline (the logo frames hold only the five grey levels of the
+art; WR's floor edge is a clean step), and the software code is unchanged.
+**Cause** (`hd3d.cpp`): the 3D target is 4x multisampled and cleared to (0, 0, 0, 0), so the resolve makes an edge
+pixel the polygon's colour *times its coverage*, with alpha = coverage (premultiplied). The composite mixed it as
+straight alpha, `lerp(below, c.rgb, c.a)`, so the colour was scaled by the coverage twice: half-covered pixels
+came out at 50% background + 25% polygon, a dark line round every 3D shape (also round the fighters).
+**Fix:** the 3D target is premultiplied throughout. The 3D shader returns `premul(colour)` (rgb x alpha; opaque
+pixels unchanged, translucent ones half their colour at alpha 0.5, which is what `g_bs_3dblend` already
+expected), and the composite adds it: `below x (1 - a) + c.rgb`. The bilinear sampling of the 3D target in the
+composite is right for premultiplied colour too. MAME's blend rule (`BURIKI_MAME_BLEND_DEPTH=1`) gives the same
+result as before (50% of the colour over 50% of the picture).
+- Checked (hidden windows 1196x896 4:3 and 1280x720 widescreen, the new exe against a copy with the old mixing
+  patched back into its shader text, so everything else was the same): SS64 logo frames 744 / 760 and WR's bridge
+  stage in a scripted fight (frames 2200 / 2400) differ only at 3D edges, and every changed pixel but one or two is
+  brighter: the rectangle round the logo is gone, WR's floor edge row (4:3 640x480 shot, x 200-320) goes from 74 to
+  90 between backdrop 65 and floor 96. Frames without 3D are identical. SS64 3,000-frame fingerprint unchanged
+  (AEA96BFD898AFBC4); software frames identical to the build before. Pictures in `work/outline_ab/`.
+- Testing tip: a minimised window gets a 640x480 swap chain (a widescreen picture is squeezed into it); for
+  window-sized shots start it hidden (`Start-Process -WindowStyle Hidden`, `BURIKI_WINDOW=WxH`).
+
+## Capture and pause keys (2026-11-21)
+
+Front end (`fe_window.cpp`, `fe_menu_host.cpp` keyboard, `fe_input.cpp` bindings, `fe_d3d11.cpp`). Keyboard keys, set in
+controls.ini (`screenshot_key`, `clean_screenshot_key`, `pause_key`, `frame_advance_key`; `none` turns one off) and kept
+for the front end like the menu keys (a player's control can't use them; one already on a player's control is taken off
+with a log line). Not on the controller.
+- **F12 screenshot**: the picture area as shown (menu, toasts and all), PNG through Windows' WIC (`fe_save_png`,
+  `-lwindowscodecs`), in `screenshots\` next to the exe: `<game>_YYYYMMDD_HHMMSS_mmm[_clean][_N].png`. A toast after it.
+- **F8 clean screenshot**: the picture before the menu's backdrop, the menu, toasts and the frame counter are drawn
+  (`d3d_present` draws it once without them, saves, then draws the frame as usual), and without the developers' text:
+  `GameInfo::dev_text_layers` gives the tilemap layers to leave out (SS64: tilemap 0 while the debug menu or the
+  viewer is up; WR: tilemap 0 while the debug menu word is 02 — found by `BURIKI_HIDE_TM=1` on the viewer). With
+  Enhanced graphics the frame's 2D layers are composed again without them (`video_recompose`; the 3D comes from the
+  frame's snapshot), saved, and composed back; with Original graphics they're left out of the next frame the game
+  draws (`video_hide_layers_next`), or kept when the game is paused. The viewer's model, shadow and the 3D stay.
+- **F5 clean pause**: the game stops with nothing drawn over it (sound paused); F5 again goes on. Opening the menu
+  ends it (the menu has its own pause).
+- **F6 frame advance**: pauses, then each press runs one board frame (1/60 s; the games move every other frame, so
+  every second press changes the picture). Held, it repeats. The log says `paused at frame N`.
+- Pause and frame advance are off online and in the jukebox. Checked in a window (`--test-keys`): shots as shown and
+  clean (including with the menu open), pause, advance. SS64 fingerprint unchanged.
+
+## Practice options (2026-11-21): both games
+
+Pause menu, Game page, after Training mode (offline, not kept): **Freeze the timer** (fight clock and the select
+screens' timer), **1P / 2P health** and **1P / 2P rage gauge**: Normal / Infinite / Recover. `game.h` Practice
+(`g_practice`), `GameInfo::practice_frame` (every frame, after the frame hook), helpers in `sams_common.h`
+(`practice_hold`: a countdown's small steps down are put back, jumps let through so new rounds and screens still set
+their own; `practice_meter`: Recover climbs by a step a frame to full after 60 frames in which the game hasn't changed
+the value). Test switch `SAMS_PRACTICE="timer=1,h1=2,h2=1,g1=1,g2=2,hb=3,ro=31"`.
+- **No knockout in Recover**: both games decide the knockout in the same game frame as the hit, so writing the health
+  back afterwards is too late (checked: SS64 KO'd with the health poked to 1 every frame). Each game gets a hook in its
+  damage code (`game_damage_hook`, `[[patches.hook]]` in the tomls): SS64 func_800E3618 (character a0, change a1;
+  `hp += a1`, `hp <= 0` knocks out) before its branch at 0x800E3620: v1 (the new health) becomes 1 for a protected
+  player. WR func_80175514 (damage `hp -= s3` at 0x8017557C; it has its own "can't die" flag in s1, set by debug DIP 2
+  LIFE MODE among others, which keeps the health at 1) at 0x801755FC: s1 = 1 for a protected player (v1 = its state).
+  Found with a write-watch (temporary `SAMS_WRITEWATCH`, in `mem_w32`, removed again). Checked headless: SS64 player 2
+  held at 1, then refilled; WR player 2 hit from 0x100 stays at 1 (without the option the same hit ends the round).
+- **SS64** addresses (RAM dumps over scripted fights; `clock.py`-style searches for steady countdowns):
+  fight clock word 0x8006A48C (seconds, 60 at a round's start; 0x8006A7F8 a copy); select screens' timer word
+  0x8006A87C (frames, ~600 a screen, reused by the next screens and the continue countdown); character structs
+  0x8003DBD0 / 0x8003DEA8: +0x204 health (0x10000), POW gauge +0x224 (0..0x10000 = MAX; the real value),
+  +0x228 what the bar shows (0..0xAC, follows it), +0x22C 1 while MAX, +0x234 MAX time (0x167 ticks from when it
+  fills; the gauge empties when it runs out). The game starts MAX only from the hit that fills the gauge, so a gauge
+  filled by the option never went MAX (user report, fixed 2026-11-23): Infinite sets +0x22C = 1 and the MAX time at
+  once and holds them; Recover does the same when the gauge is back to full, then lets MAX run out. Checked headless
+  (P1 Infinite, P2 Recover, no hits): both show the MAX icon from the round's start. The options apply only in a player's fight: from the stage flag (0x8000DF28) showing 3 until the
+  demo (2) or a select / continue countdown runs — **the stage flag stays 0 after the fight moves to another area**
+  (the flag alone isn't usable for "in a fight").
+- **WR**: clock [gp-0x5638] (30 ticks a second), select timer word 0x8026EB30 (ticks, 600 a screen; 0x80007D04 a
+  stack copy); player state [gp+0x3448 + 4p]: +0 health, +8 rage gauge (0x10000 full; the hit that fills it starts
+  rage, func_8016387C returns 1), +0xC / +0x28 rage on. Only while the stage flag 0x802FB9BF is set.
+- WR also: **Hit spheres** (Off / Player 1 attacking / Player 2 attacking / All) and five readout toggles, all the
+  developers' own debug switches (below). Checked headless with screenshots.
+
+### Warriors Rage's debug switches (DEBUG DIP 1-16)
+The bytes 0x80242390 + n - 1 for DEBUG DIP n, all 0 normally (the debug menu edits them; its pages were captured in
+`work/dips.png`). Useful ones, checked in fights by poking:
+- DIP 4 (0x80242393) bits 0x06 **HIT BALL**: func_8017E2BC draws the players' collision spheres (white circles) through
+  func_8017E3F8(player object [0x801C0160 / 164], mode): 2 = player 1's attack spheres and player 2's body, 4 = the other
+  way round, 6 = all. Attack and body spheres are separate sets: [model+0x1D3C] byte +2 non-zero = attack spheres live,
+  +3 = body spheres live (model = [player object + 4]). Bit 0x01 PL SHADOW (read at 0x8016D794, not the viewer).
+- DIP 6 (0x80242395) bit 0x02 **BOX HIT**: per-player readout at the bottom, decoded (2026-11-22): func_8018C348
+  prints the table at 0x802AC1B0 + 0x24 * player that func_8018C6E8 fills each tick, reaches (centre distance +
+  radius of the farthest sphere of a set, func_8017E70C) x 0.005: D body, G guard, A attack; AA / AD the attack /
+  body reach of the player's helper ([obj+0x88], type 5: GUARD TIME's A1 / A2); TA a live projectile's attack reach
+  and TD its distance to the opponent ([obj+0x1A4] list, func_80189CE4). With the object in state 5 it also prints
+  func_8018995C, the distance to a point of the current move (----- with none). The "Reach readout" option rewrites
+  the game's format strings in RAM while on (Body, Guard, Attack, Ally atk, Ally bdy, Shot atk, Shot to, Pt; blocks
+  at columns 19 and 33, Pt on row 55) and puts them back when off (`wr_boxhit_text`). The game's `%W.Pf` takes W
+  as the digits before the point (`%6.2f` printed 9 characters). Checked in a fight.
+- DIP 10 (0x80242399) 0x01 PRACTICE: "GUARD TIME nn.nn"; 0x02 DISTANCE "DIST nn.nnnn"; 0x04 SCORE "SCORE 1 / 2".
+  (0x08 COMB HELP and 0x10 SUKI showed nothing in a short test.)
+- DIP 12 (0x8024239B) 0x10 **DAMAGE**: "RANGE / SET / GET" numbers.
+- DIP 2 (0x80242391) 0x04 / 0x08 LIFE MODE (0x04 = can't be knocked out, read by func_80175514).
+- The game's text stays on screen after a switch is turned off until the game clears that layer.
+The options only touch their own bits: kept set while on (the game clears these bytes as it starts up, so a
+one-time write was lost), cleared once when turned off, so the debug menu still works.
+
+### SS64's debug switches: hit spheres and readouts (2026-11-22)
+SS64's DEBUG DIPs are save-memory bytes +0x2010 + n - 1 (pages in `work/ssdips.png`). Poked in a fight:
+- DIP 4 (+0x2013) bits 0x18 **HIT AREA**: the players' collision spheres (0x10 player 1, 0x08 player 2, 0x18 both).
+- DIP 5 (+0x2014) 0x04 **ATTACK DATA**: in red at the bottom, ATTACK CODE, LFL, SDS DAMAGE, DAMAGE, MAX HITRANGE,
+  ATTACK RANGE, HIT DISTANCE (per player).
+- DIP 2 (+0x2011) 0x40 **DISTANCE**: 3D / 2D DISTANCE and Y POSITION. 0x04 DEBUG INFO is the computer's AI panel
+  (STRATEGY / TACTICS); 0x18 LIFE is the game's own "can't die" (func_800E3618).
+- DIP 6 (+0x2015) 0x08 PRACTICE drew a broken white band over the stage: left out.
+- Others on the pages: DIP 4 ALL / BACK / FACE SPR, KUROKO, ISSEN; DIP 5 STAMINA, LFL DISP, HIT STOP, IKARI EXP;
+  DIP 6 IKARI MAX, PRACTICE1 / 2; DIP 7 RANGE MODE, VS JUMP; DIP 8 FREE BATTLE, CPU LEVEL. Not tried.
+Options (Game page, like WR's; per-game names in `GameInfo::hitbox_names` / `readouts`): "Hit spheres" Off / Player 1
+/ Player 2 / Both, "Attack data", "Distance". Being save memory, the bits are cleared when an option goes off and at
+exit (atexit, before the save memory is written): checked with `--nvram`, +2010..2017 all 0 after a run with them on.
+The attack data gives each hit's damage: a start for frame data in SS64.
+
+## Frame data (2026-11-22): Warriors Rage, implemented
+
+Game page, practice option **"Frame data"** (offline only, not kept): a panel per player at the sides of the screen
+(in the black bar beside a 4:3 picture when it fits) with that player's last move: Startup (the first active frame),
+Active, Recovery, Total, then once it connects On hit / On block (the attacker's advantage), Hit / Block stun, Hit
+stop, Damage and Base damage (% of the life bar). `GameInfo::frame_data` gives the rows; `menu.cpp draw_frame_data`
+draws them; the tracker is `wr_fd_frame` in `games/sams64_2.cpp`. Read-only: nothing it does changes the game.
+Found with a temporary per-frame RAM diff of the player objects over scripted versus fights (both players human, so
+player 2 stands still; script in this section's test below). Player object = [0x801C0160 + 4p]:
+- **+0xAC state**: 0 standing, 2 walking, 5 attacking, 6 hit stun, 7 block stun (0x11 / 8: the round intro). +0xA8:
+  1 while attacking, 2 while reeling. **+0x210** the attack's phase (0x10 until contact, 0x30 after a contact, 0x20
+  the last tick; 0 the last tick of a whiff; 0xFFFFFF3B otherwise). **+0x194** the hit stop in ticks (2 on a slash's
+  hit, 1 on block; +0x198 runs one longer), both players. **+0x1E4** the current move's contact (1 at rest, cleared as
+  a move starts, then 1 hit / 2 blocked; set by func_8017D824 / func_8017D9F8 with +0xB4 and +0x210 |= 0x30).
+- **Active frames**: the move scripts switch the attack on and off through **func_8017E204** (model a0, a1 = 1 / 0),
+  the collision set's ([model+0x1D3C]) byte +2, which the hit test reads and a contact clears; hooked
+  (`game_attack_hook`, sams64_2.toml). (Reading byte +2 at the end of a frame never showed it set; the per-sphere
+  "live" bytes, +0x1F of each 0x20-byte entry, +0x1E its kind (1 body, 5 the weapon), are set for the whole move, and
+  the reach readout's A is too: neither marks the active frames.)
+- **Damage**: game_damage_hook (func_80175514 at 0x801755FC): s3 the damage dealt, s0 the hit player's object, whose
+  hit record (+0x128.., copied from the attacker's +0xEC.. on contact) holds the attack's base damage at **+0x138**.
+  func_80175784 adjusts it (by the defender's remaining health, >> 11, and the rage state); full health is 0x10000.
+- Counting: per displayed frame, two per game update; frames in hit stop are left out (so startup / active /
+  recovery are the same on whiff, hit and block). Startup counts the first active frame. Advantage = the frame the
+  defender is standing or walking again minus the attacker's. Not handled: projectiles that hit after the move has
+  ended, throws, knockdowns' "can act" (the defender's state 0 / 2 is taken as free), multi-hit moves' gaps (Active
+  adds up the live frames).
+- Checked (Asura vs Asura, player 2 standing; `SAMS_FDLOG=1` prints each finished move): 2-button slash: startup 13,
+  active 4, recovery 10 (26 total) on whiff, hit and block; on hit +6, hit stun 18, hit stop 4, damage 0xF00 (5.9%);
+  on block +2, block stun 14, hit stop 2. The stronger slash: 23 / 4 / 26, +8 on hit, stun 36, hit stop 8, 17.6%.
+  Panel pictures in a hidden 2390×1344 window (`--menu-test toast` at the frame after the move).
+- Test script (versus, both join; P1 walks back so the first slash whiffs, then walks in):
+  `1300=coin1;1306=;1310=coin2;1316=;1400=p1start;1406=;1450=p2start;1456=;1700=p1b1,p2b1;1706=;` (and p1b1,p2b1 every
+  100 frames to 2400) `;2800=p1left,p2right;2990=;3000=p1b1;3006=;3100=p1right;3200=;3300=p1b1;3306=;3400=p1b2;3406=;
+  3500=p1b1,p2right;3506=p2right;3600=` with `SAMS_PRACTICE="fd=1"`.
+- **SS64**: not done. Its HIT AREA / ATTACK DATA debug switches are options (above); its damage function is
+  func_800E3618; its state and attack-on code are still to find the same way.
+- Headless runs read real controllers (`fe_input.cpp` polls them when there is no window), so a connected pad that is
+  touched or drifts changes a run: SS64's 3,000-frame fingerprint came out different twice in a row and then
+  AEA96BFD898AFBC4 again with the same exe.
+
+## Warriors Rage: the animation viewer (2026-11-21)
+
+GUSO TOOL > MOTION. Rows (words at 0x80200AF0): +0 DISP, +4 CHARA, +8 DOUBLE, +0xC MAIN, +0x10 SECOND, +0x14 OVERLAP,
++0x18 ?, +0x1C MODE (0 LOOP, 1 STOP), +0x20 FRAME, +0x24 RATE (%). The model object is [0x80200B18] (0x802221E0;
+the next slots, stride 0x48, hold other objects): +0x4 the animation frame (16.16), +0x20 / 24 / 28 POS X / Y / Z
+(floats; the row shows /100), +0x34 / 38 / 3C ROT X / Y / Z (0x10000 = a turn; the row shows degrees; Right steps
+0x800). Found by changing each row with scripted input and diffing RAM (`work/vw_rows*`).
+- **Viewer: hold ROT at 0** (Game page while the debug menu is open; settings.ini `viewer_rot_zero`): func_8010CA60
+  sets ROT from the animation as it starts (once, on MAIN / CHARA changes: Haohmaru's MAIN 22 turns 60° about Y);
+  `game_anim_hook` at its end (0x8010CB98, sams64_2.toml) zeroes them for the viewer's model before the frame is
+  drawn. ROT can't be changed by hand while on. Checked: MAIN 22 faces the front from its first frame.
+- **Viewer: no shadow** (`viewer_no_shadow`): the shadow is ten flat blob blocks per character from the polygon ROM's
+  0x25Bxxx range (texture page 8, palette 0x400, flags 0; Haohmaru 25B8B8-25B913, Nakoruru 25B921-25B97C; the same in
+  fights), found with `SAMS_OBJDUMP`. `GameInfo::skip_3d_block` leaves them out (video3d.cpp) while the viewer is up.
+  Picture only. The DIP shadow switches (DIP 1 MAIN/GP/TASK SHADOW, DIP 4 PL SHADOW) don't reach the viewer.
+- HIT BALL is also a viewer row; HIT BALL in fights: see the debug switches above.
+
+## Warriors Rage at 60 FPS (2026-11-21): findings, an experiment only
+
+- GUSO TOOL > DISPLAY > FRAME RATE ("2 / 60" → "1 / 60") calls func_8011A6C4(1): **0x80201260 = vblanks per game
+  update** (2 normally; func_801022D4 sets it and 0x80201264 = twice it; the main loop waits for it, 0x80103000) and
+  **0x80242298 = the time step** (0x10000 normally, 0x8000 at 60). The game calls func_8011A6C4 itself (1 at
+  0x8013B9D0 and 0x80151390, 2 at 0x80137AA4 / 0x801398E8 / 0x8013BF30): some of its own scenes run at 60.
+  [gp-0x580C] (0x802F27CC) is the vblanks since the last update (func_8014E2CC), not the setting.
+- **Animations scale**: at 60 the model's frame (+0x4) steps 0x8000 an update instead of 0x10000 every other vblank,
+  so they play at the same speed, smoother.
+- **Per-update counters don't**: the fight clock went down 1 a vblank (twice as fast). Others (hit stun, guard
+  time, rage time, AI, input windows, physics) are unchecked; side-by-side runs diverge at once (the computer's
+  choices depend on timing), so speed can't be compared by script. A true 60 FPS fight needs every such counter found
+  and halved (or the code that steps them hooked): large, with gameplay risk.
+- Sound: unaffected in principle (the sound board runs on its own clock; the game sends the same requests).
+- Piloted (2026-11-22): turned on from the debug menu in a fight (frame 3043), it stayed on for the rest of the run
+  (the game didn't set it back) and held 59-60 FPS. Feel: the user's verdict.
+- Experiment: env **`SAMS_WR60=1`** forces interval 1 and step 0x8000 from the first frame and puts the clock back
+  every other update (`wr60_frame`). Not in the menu, off by default: for the user to judge the feel (recorded input
+  of a fight at 30 and at 60 would show which moves run fast).
+
+### 60 FPS measured (2026-11-22)
+Scripted versus fights, the same inputs at 30 and with `SAMS_WR60=1` (Asura vs Asura, player 2 still):
+- **Same real time at 60** (driven by the animation clock / time step): moves' startup, active, recovery (slash 13 / 4
+  / 10, strong slash 23 / 4 / 26 in both), hit and block stun (18, 36, 14 in both), hit stop and advantage (within one
+  frame: the 30 Hz rounding), walking speed (~160 units per 50 frames in both, position = the vector at
+  [player obj+0x24]: x, height, depth), the jump's arc and landing, and the special-move input window (236C: 10
+  frames per direction works, 12 fails, in both).
+- **Twice as fast at 60** (counted per game update): the fight clock (put back by `wr60_frame`), the select screens'
+  timer (0x8026EB30: 256 ticks took 512 frames at 30, 256 at 60; the screen timed out before the scripted picks),
+  and rage (POW) mode (player state +0x28 on: 900 frames at 30, 450 at 60). Not measured yet: the continue countdown,
+  round intro / outro lengths, the computer's reactions, guard / stun gauges.
+- So fights mostly scale. To ship: run 60 only in fights (stage flag), correct the per-update counters that matter
+  there (clock: done; rage's drain; any others found), then a hands-on check.
+
+### 60 FPS fights: the option (2026-11-22)
+Game page "60 FPS fights (experimental)" (settings.ini `fights_60fps`; `SAMS_WR60=1` for tests; not online).
+- **Only while a round is live**: the fight clock was stepped by the game within the last 12 frames (wr_round_live;
+  looked for at the start of the frame's hooks, before training / the practice timer put the clock back). The user saw
+  the select-to-fight panels, title cards, round calls and win messages run double; measured with the same inputs in a
+  full versus match: the round call 108 frames at 30, 57 at 60; a match's end to the next fight 1546 vs 1101. With 60
+  only in live rounds the gaps match (345 / 352, 108 / 108, 990 / 1001, 545 / 545).
+  The stage flag 0x802FB9BF is set and cleared every other frame at 60 (so it's latched for half a second).
+- **Rage**: its time is player state +0xC (about 448, 1 off per update while +0x28 is on); every other step undone,
+  as for the clock: 900 frames at 30, 899 at 60. (An earlier fix halved the gauge, which doesn't drain in rage.)
+- Careful when testing: headless runs read settings.ini; the user's has fights_60fps = 1, so tests pass
+  `--set fights_60fps=0/1`.
+- **The fight display** (live rounds): its per-update handler is **func_8012901C** (from func_8012AD9C, the stage's
+  update, which also calls func_801280F8 and func_8012AFE4: large and mixed, left alone). Found with a temporary
+  write-watch on 0x8026D518 (taken out again: a compare on every RAM write; put it back the same way for the next hunt:
+  a check in hw_mem.h mem_w32 calling a function that prints g_func_ring's last entries). Its sub-updates step the HUD's
+  animations, e.g. func_801294E4: the HUD's shake after a hit (entries of 0x64 bytes from 0x8026D4C0: +0x50 amplitude,
+  +0x54 its decay, +0x58 phase, +0x5C rate; set up by func_8012A814). A hook at its entry (sams64_2.toml,
+  game_hud_hook) skips it on odd frames at 60, so it runs 30 times a second: the shake's steps then fall every 2 frames
+  as at 30 (finished at 2954 vs 2955), and the HUD is drawn on both frames (checked in consecutive frame dumps). (A
+  toggle per call didn't work: it is entered more than once in an update.)
+- POW gauge: the user confirmed its animations look right at 60 with the display hook.
+- **Keyframes at loops** (the user saw Bust Sogetsu's stance turn into another pose, crouched with the arms out, for
+  one frame each loop at 60): func_8010D900 decodes an animation's keyframes as its own position passes them (struct:
+  +0x8 position 16.16, advanced by the time step, +0x6 length; func_8010E468 resets the stream at a loop, func_8010E630
+  steps to the next keyframe, func_8010E8BC decodes). After a loop only keyframe 0 is decoded; the next one only when
+  the position reaches 1. The poses blend the two with the position's fraction, always 0 at 30; at 60 the update at 0.5
+  blended keyframe 0 half way to data left from the end of the previous pass. Fix: hooks at the decoder's entry and
+  exit (sams64_2.toml, game_keyframe_hold / restore): at 0 + 0.5 and at length - 1 + 0.5 the fraction is taken away
+  when the decoder returns (the poses come from the whole keyframe, as at 30) and put back when it is next entered, so
+  the timing is the game's. Found by dumping every frame of his stance (wheel position 11 = id 0x17, Bust) at 30 and
+  60 and looking for jumps in the picture: one at 60 each loop, none at 30; none at 60 after the fix; frame data at 60
+  unchanged. (First tries on the object's own counter, func_8010D708's +0x4, changed nothing: the poses come from the
+  decoder.)
+- The same scripted match played differently at 60 after the first round (live rounds 494 vs 1387 frames): not looked
+  into.
+
+
+
+## Sprites and backgrounds in Enhanced graphics (2026-11-21)
+
+Display page, "Sprites and backgrounds" (settings.ini `layers_2d`, shown with Enhanced graphics): **As the screen
+filter** (default: unchanged), Sharp pixels, Bilinear, **Smooth scaling**, **Smoothed edges** (`hd3d.cpp`).
+- Bilinear / Smooth scaling / Smoothed edges take the four texels around each output pixel and mix the front layer
+  **per texel** over what is behind it, so sprite edges fade into the 3D / backdrop instead of into the see-through
+  pixels' colour (the old Smooth filter sampled the front layer's colour bilinearly but its alpha sharply: dark fringes).
+- Smooth scaling = sharp bilinear: each texel a flat square, blended only across the last output pixel at its edge.
+- Smoothed edges: both layers through **Scale2x (EPX) twice** on the GPU (render targets at 2x and 4x, made when first
+  needed; exact colour matches, alpha included), then smooth scaling. Rounds off stair-steps on text and outlines;
+  anti-aliased sprite art is left mostly as it was (EPX only acts on exact matches). Falls back to Smooth scaling if
+  the 4x targets can't be made.
+- Checked in a hidden 2389×1344 window: the four modes on WR's fight HUD (name kanji, timer): `work/l2d_cmp.png`.
+
+## The Akai S3000 and the L7A1045 (2026-11-21): research only
+
+- The L7A1045 is the L6028 "DSP-A" of Akai's S3000 / S3000XL / S2000 / S3200 / MPC3000 family; MAME's
+  `l7a1045_l6028_dsp_a.cpp` (R. Belmont, O. Galibert) now covers both HNG64 and the MPC3000, and our `l7a1045.cpp`
+  follows it: 8-tap windowed-sinc interpolation ("textbook; they may differ on the L6028"), a Chamberlin state-variable
+  low-pass with the cutoff used directly as the coefficient and a 4-bit resonance, linear volume and filter envelopes
+  (rate 8.8), individual-output sends, 44.1 kHz (clock / 768).
+- **The delay effect**: MAME still says "How does the delay effect work?". Its header names Akai's companion chips:
+  L6029 DFL (a second digital filter) and **L6038 DFX (effects: on the S3200, optional on S2000 / S3000 as the EB16
+  board)**. A send to destination 0xF and register 0x0A are the delay path on the L6028 itself, per S3000 editor notes
+  quoted in MAME (stages at voices 1-2, feedback 5, 12-16, 18-22) — i.e. the HNG64's delay may use spare voices /
+  the chip's own delay line, not the EB16. Where to look next: the S3000XL / S3200 owner's manuals (the effect
+  types, delay times, feedback, the EB16's programs), the S3000 and S3200 service manuals' block diagrams (whether
+  the L6028 has delay RAM of its own), and the Akai S-series MIDI SysEx documents (parameter ranges for filter
+  cutoff 0-99, resonance, envelope rates: a way to fit our cutoff and rate scaling).
+- **Filter**: the S3000's spec is a "-12 dB/octave moving low-pass with resonance" (two-pole), matching the Chamberlin
+  design; the cutoff→coefficient mapping and the resonance scale are unverified on hardware.
+- **Tuth/S3000XL-VST** (GPLv3; MAME 0.288 inside a VST) reports fixes to MAME's L7A1045: a stereo sample is keyed as a
+  voice pair (channel and channel ^ 2) with one key-on, and MAME started only one voice; the sample DMA request timer
+  ran 12× too fast (64 ticks instead of 768); the DMA write pointer didn't wrap. The DMA ones are sampling only; the
+  stereo-pair keying could matter if the HNG64 driver ever keys pairs (not seen: worth a `BURIKI_LOGFX`-style check).
+  No hardware recordings were used there.
+- No public S3000 service manual or chip datasheet was found. Our own hardware-recording comparison ("Music
+  dynamics") remains the best reference for the delay and the output filter.
+- Sources: github.com/mamedev/mame src/devices/sound/l7a1045_l6028_dsp_a.cpp and src/mame/akai/mpc3000.cpp;
+  github.com/Tuth/S3000XL-VST; synth-db.com (S3000 specs); Wikipedia "Akai S3000XL".
+
+## The user's list of 2026-11-28: menus, soundtrack, loops, scanlines, 60 FPS life recovery
+
+- **Pause menu.** "Training mode" is gone from the Game page (the title-screen mode menu has it; `fe_training_*` still
+  serve it). Warriors Rage's readout toggles (Reach readout, Guard time, Distance, Score, Damage readout) are gone too
+  (GameInfo readouts nullptr, 0; the bits still work through `SAMS_PRACTICE ro=`); Frame data covers them. SS64 lost
+  Distance and keeps Attack data (it has no Frame data). Checked by screenshots of both games' Game pages.
+- **Help line.** The explanation under the rows was cut to two lines with "...". Now a page whose longest help needs
+  more lines (up to 7) shows that many, with as many rows fewer on the page (menu.cpp draw_menu: `help_need`, `FITROWS`;
+  `text_wrapped` counts lines with draw = false). Careful: `MAXROWS` (2048) is the rows array size; the first version
+  reused the name and every window run crashed in ui_update.
+- **Soundtrack** (Audio page; settings.ini `arranged_soundtrack` 0 / 1 / 2, the old on / off keep their meaning):
+  System Audio (the board's music), Original (CD) (music/NN.* as before), Arranged (music/NNa.* in place of NN.* where
+  it exists, e.g. 00a.mp3 for 00.mp3; NN.* otherwise). music.cpp `resolve`: an arranged file is its own g_tracks entry
+  (key + 0x1000). "Arranged music volume" is now "Music file volume". Checked with a test harness that compiles
+  music.cpp alone (scratch): 12a picked in Arranged, 13 falls back to 13, System Audio plays no file.
+- **Loops** (music.cpp): LOOPSTART / LOOPLENGTH (samples, the file's rate; ID3v2.3 / 2.4 TXXX frames, Latin-1 or
+  UTF-16, or "LOOPSTART=" comments as in FLAC / Ogg). With them: play to LOOPSTART + LOOPLENGTH, then from LOOPSTART;
+  without them (or with unusable ones) the **whole file loops**, end back to start (2026-12-01, user request; for a
+  while it played once). MP3s with a LAME header are cut to their gapless
+  length first: Windows' decoder gives frames x 1152 - 528 samples (measured on the user's LAME 3.97 files), the music
+  starts at the encoder delay + 1 of that, and lasts frames x 1152 - delay - padding (11.mp3: 352,800, as the header
+  says). Loop points are scaled to 44.1 kHz for files at other rates. Checked in the harness with LOOPSTART 100000 /
+  LOOPLENGTH 150000 on a copy of 11.mp3: the output from sample 250,000 on equals the output from 100,000, sample for
+  sample. Not checked by ear; the one-sample question (does Windows drop 528 or 529 at the start?) can't be settled
+  without a reference decoder.
+- **Music into the cutscenes** (Warriors Rage, "Use character themes in Arcade Mode"): wr_keep_music let a fade through
+  only within 200 frames of the stage flag 0x802FB9BF having been on for 120 frames in a row. At 60 FPS the flag is set
+  and cleared every other frame, so in a live round the count started over each frame, and a round of more than about
+  200 frames had its end-of-fight fade ignored: the theme played on through the win and the story scene. Now the flag
+  is latched for 30 frames (as wr60_frame does), and any fade passes once a fight against the theme's opponent has
+  been fought (`s_fought`, cleared when the opponent changes). Checked headless (SAMS_LOGREQ, which now also logs
+  `[music N] song NN: the file plays / faded out / played to the end / another song asked for`), player 1's health
+  held, real-length fights at 30 and 60: the KO fade of stage 3 (frame ~26,900 at 60) stops the theme; the fades as
+  each theme starts are still ignored. Also: untagged files now end where the arcade's short songs would.
+  Left as it is: the next opponent's theme starts as soon as the opponent's id changes, which can be during the story
+  scene before that stage.
+- **Character themes** only with Original (CD) or Arranged (`wr_themes_on`); menu name "Use character themes in
+  Arcade Mode" (greyed out with System Audio). `tools/data/tracks_sams64_2.ini` (and the user's copy) explain the
+  Soundtrack modes, the loop tags, and the theme files: 8X for characters without one, 83 Ukyo, 85 Hanzo,
+  86 Kazuki, 87 Sogetsu, 88 Hanma (85a / 88a for Arranged), with commented [song 8X] sections for the jukebox.
+- **Scanlines** (fe_d3d11.cpp k_shader): one scanline per line of the 448-line picture (it was one per two, a sine at
+  the pixel's centre, which shows nothing at 2x). Each line is lit for its first half and dark (x0.45) for the second;
+  each screen pixel averages over the part of the picture it covers, so 2x gives lit / dark rows and 3x lit / half /
+  dark. "Scanlines (boosted)" (filter 3) divides by the average (0.725), so the picture is as bright as without (lit
+  rows clip on the brightest colours). Measured in hidden-window pictures of the SNK logo: 2x 248 / 112 (boosted
+  255 / 154), 3x 248 / 180 / 112. (A test run whose hidden window was resized from 3x to 2x drew a blurred picture
+  and no lines: the HD picture after a resize, not looked into.)
+- **60 FPS life recovery**: after some hits the yellow part of the life bar comes back: player state +0 (health)
+  climbs 17 an update until it reaches +4 (the top of the yellow part). Found by logging every changed word of the
+  player states over a scripted fight (temporary, removed). wr60_frame undoes every other step, as for the clock and
+  rage. Checked headless: at 60 the steps come every 2 frames, as at 30.
+- **Versus: both pick again** (2026-11-29, Warriors Rage; Game page, settings.ini `versus_reselect`, **on by default**
+  at the user's request; offline only). In the arcade, when a challenger joins, the player already in the game keeps
+  their character and style; only the challenger picks. Now both pick again, and in a Versus from the mode menu the loser
+  rejoins by itself after each match, so every match starts at the select wheel. The game's own records (win counts and
+  the rest) are left alone.
+  - **The reselect** (sams64_2.cpp `wr_versus_reselect`): when a challenger's select screen opens, the game sets the
+    challenger's select record to choosing (+0x37 = 1, picks +0x3F / +0x47 cleared) and the player in the game's straight
+    to picked (+0x37 = 3, picks kept), both in the same frame (logged byte by byte over scripted challenges). On that
+    transition the player in the game is put back to choosing with its picks cleared: its cursor comes back on the wheel,
+    then it gets the style step too. Checked: Asura's winner moved the cursor and picked Morozumi Taizan, the next fight
+    had player 1 = 0x21; with the option off the winner is locked as before.
+  - **Who is in the game**: 0x802438EF (GameInfo::game_on_ram, thought to be "a game is on") is **player 1's** "in the
+    game" byte, and **0x8024390B player 2's** (GameInfo::game_on2_ram): mirrored versus runs with RAM dumps, either side
+    winning: the loser's drops to 0 at the end of the match while the winner fights the computer. The mode menu's "game
+    on" now reads either (title_game_active), which also fixes Start opening the mode menu instead of rejoining when
+    player 1 had lost a versus match more than 30 s earlier.
+  - **The rejoin** (input.cpp `versus_rejoin_step`, only in a Versus chosen from the mode menu, `g_vs_session`, until
+    that game ends): after both sides have played, when one side's byte drops (the loser), it waits for the stage flag to
+    go off (the match's end, the win banner) and on again (the winner's next stage: "PLEASE WAIT", then the computer's
+    fight), then joins the loser's side (join_step: credits and Start; again after 5 s if not taken) and runs the
+    challenger screen unseen up to the wheel (skip_to_select_step). Scripted run (SAMS_TITLEMENU, Versus from the menu,
+    player 2's health held low): match lost at 7,438, win banner shown, joined at 7,508, challenger screen 7,600, both
+    choosing at 7,708, both styles picked, next versus fight at ~8,300; the same again at 13,708. Off
+    (`--set versus_reselect=0`): no rejoin, no reselect.
+  - Not done for SS64 (its select has no challenger screen; whether its winner keeps the character is unchecked). The
+    "PLEASE WAIT" of the winner's next stage shows for a few frames before the skip starts.
+
 ## Next
 
 1. Check the widescreen fixes in a window: SS64 stage culling and the black-bar hold; apply the culling
@@ -1173,7 +1756,10 @@ column = screen x + 256 + scroll): at the band's rows only the two shadow polygo
 2. Arranged soundtrack: try real files in a window; a list of every song number.
 3. Real SS64 artwork for the menu picture. Resource export: Warriors Rage 2D and text done (see "Resource export"); Japanese ending text decoding, other characters' endings, glTF models/animations; SS64 not tried with the tools yet.
 4. Warriors Rage: culling; character names and moves for the move list (see "Not done yet for Warriors Rage").
-5. Music: output filter (7 kHz) as a setting; fit the delay effect to the hardware recordings (see "Music dynamics").
+5. Music: output filter (7 kHz) as a setting; fit the delay effect to the hardware recordings (see "Music dynamics",
+   and "The Akai S3000 and the L7A1045" for where to look).
+6. Frame data for Warriors Rage (see "Frame data"); decode WR's BOX HIT and SS64's ATTACK DATA readouts.
+7. Warriors Rage at 60 FPS: the user's verdict on `SAMS_WR60`; then the per-update counters (see "at 60 FPS").
 
 ## Ideas for the end product
 

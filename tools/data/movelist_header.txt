@@ -1,0 +1,43 @@
+; Move list for {TITLE}, shown on the pause menu's Moves page. Saved as UTF-8, so Japanese names work. The build
+; copies this starter next to the game as {FILE} when there is none; edit that copy (the game reads it each time it
+; starts). Made from the command lists at samuraispirits-command.qrac.jp by tools/qrac_movelist.py; English move
+; names come from the list filled in by hand, and where there is none yet the Japanese name is shown.
+;
+; [character XX]   the id the game keeps for the character (hex){IDS}
+; [common]         the actions every character has, shown as "Moves of: Common actions"
+; en = / ja =      the character's name
+; move = English name | Japanese name | input | note | height | cancel
+;                  (the fields after the input may be left out)
+;
+; Inputs in numpad notation, drawn as arrows, for a player facing right:
+;   7 8 9     ↖ ↑ ↗
+;   4 5 6  =  ← N →        e.g. 236A = ↓↘→ + A,  623C = →↓↘ + C,  41236 + D
+;   1 2 3     ↙ ↓ ↘
+; Buttons are the arcade's A B C D (S = any slash). "+" and spaces are kept as written. The buttons are drawn as
+; round badges (A red, B yellow, C green, D blue, S grey): any run of the capitals A B C D S that doesn't touch
+; another letter. Write a letter in lower case to keep it as text.
+;
+; Follow-ups (done after the move above them) start their name with ">", one per level, and are drawn indented
+; under that move. They may also be written as a tree, as in command lists: "┣ Second", "┃  ┗ Third", "┗ ..."
+; (where the last mark stands gives the level).
+;
+; Kinds: the page groups the moves under coloured headings the player can fold away (Enter / A, or Left / Right):
+; normal moves, command normals, special moves, super moves. "kind = normal | command | special | super" sets the
+; kind of the moves below it; one move's kind can be given with its key instead of "move": "normal = ...",
+; "command = ...", "special = ...", "super = ...". A follow-up is the kind of the move it follows. Without either,
+; the kind is guessed from the input (623BC super, 236A special, 3B command normal, A normal).
+; "group = English | Japanese" starts a group of the section's own (the common actions use it).
+;
+; Height: high, mid, low, throw, stance, unblockable, or one per hit ("high,high,mid"), or choices ("mid/low").
+; Cancel: yes or no (can the move be cancelled into a special move). Drawn in a column at the right.
+;
+; Conditions go in braces in the input and are drawn as coloured chips: {air} {close} {far} {max} {rage} {down}
+; (opponent knocked down) {crouch} {run} {back} (behind the opponent) {turned} (your back to the opponent)
+; {guard} {hit} (when the move above hits) {counter} {hold} {unarmed} {taunt}. "{English|日本語}" is a chip with
+; a text per language; any other word in braces is a grey chip in capitals.
+;
+; Icons: &name; in the input draws the picture icons\<name>.png next to the game (or .bmp / .jpg), as tall as a
+; button badge; without the file, a chip with the icon's text:
+;   &close;  close to the opponent          &air;  in the air
+;   &ex;     with POW at MAX, A+B together gives a powered-up version (POW ends sooner)
+;   &gc;     guard cancellable              &ub;   unblockable

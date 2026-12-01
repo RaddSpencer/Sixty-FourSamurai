@@ -13,6 +13,8 @@
 #include "../jukebox.h"
 #include "../netplay.h"
 #include "../input.h"
+#include <cstdlib>
+#include <cstring>
 
 bool fe_game_buriki(void) { return g_game.buriki_extras; }
 int fe_setting_count(void) { return g_game.settings ? g_game.nsettings : 0; }
@@ -53,9 +55,58 @@ int fe_training_available(void) { return g_game.training_frame != nullptr && !ju
 int fe_training_get(void) { return g_training_mode; }
 void fe_training_set(int mode) {
     if (netplay_active()) mode = 0;   // both sides must run the same game
-    if (mode == 3 && g_training_mode != 3) input_dummy_join();   // player 2 joins as the dummy
+    if (mode < 0 || mode > 2) mode = 0;
+    if (mode && mode != g_training_mode) input_dummy_join(mode == 1 ? 1 : 0);   // the dummy's side joins
     g_training_mode = mode;
     fprintf(stderr, "[options] training mode %d\n", mode);
+}
+Practice g_practice = {};
+// Tests: SAMS_PRACTICE="timer=1,h1=2,h2=1,g1=1,g2=2" sets them from the start.
+static struct PracticeEnv {
+    PracticeEnv() {
+        const char* e = getenv("SAMS_PRACTICE");
+        if (!e) return;
+        static const char* const keys[] = {"timer", "h1", "h2", "g1", "g2", "hb", "ro", "fd"};
+        for (int i = 0; i < 8; i++) {
+            char k[16];
+            snprintf(k, sizeof k, "%s=", keys[i]);
+            if (const char* f = strstr(e, k)) {
+                const int v = atoi(f + strlen(k));
+                if (i == 0) g_practice.timer = v; else if (i < 3) g_practice.health[i - 1] = v;
+                else if (i < 5) g_practice.gauge[i - 3] = v; else if (i == 5) g_practice.hitbox = v;
+                else if (i == 6) g_practice.readouts = v; else g_practice.framedata = v;
+            }
+        }
+    }
+} s_practice_env;
+int fe_practice_available(void) { return g_game.practice_frame != nullptr && !jukebox_active(); }
+int fe_practice_extras(void) { return g_game.practice_extras; }
+int fe_frame_data_available(void) { return g_game.frame_data != nullptr; }
+// which: 0 timer, 1 / 2 player 1 / 2 health, 3 / 4 player 1 / 2 gauge
+int fe_practice_get(int which) {
+    switch (which) {
+    case 0: return g_practice.timer;
+    case 1: case 2: return g_practice.health[which - 1];
+    case 3: case 4: return g_practice.gauge[which - 3];
+    case 5: return g_practice.hitbox;
+    case 6: return g_practice.readouts;
+    case 7: return g_practice.framedata;
+    }
+    return 0;
+}
+void fe_practice_set(int which, int v) {
+    if (netplay_active()) v = 0;   // both sides must run the same game
+    switch (which) {
+    case 0: g_practice.timer = v; break;
+    case 1: case 2: g_practice.health[which - 1] = v; break;
+    case 3: case 4: g_practice.gauge[which - 3] = v; break;
+    case 5: g_practice.hitbox = v; break;
+    case 6: g_practice.readouts = v; break;
+    case 7: g_practice.framedata = v; break;
+    }
+    static const char* const names[] = {"timer frozen", "player 1 health", "player 2 health", "player 1 gauge", "player 2 gauge",
+                                        "hit spheres", "readouts", "frame data"};
+    if (which >= 0 && which < 8) fprintf(stderr, "[options] practice: %s %d\n", names[which], v);
 }
 int fe_debug_menu_available(void) { return (g_game.debug_menu_ram != 0 || g_game.debug_menu_request) && !jukebox_active(); }
 // The same write as MAME's (compiled out) debug key in hng64_v.cpp. The game picks it up in the attract mode.
@@ -230,7 +281,7 @@ static void apply(int save) {
     if (!netplay_active()) hw_set_unlock_silber(g_settings.unlock_silber != 0);     // from the next player select screen (online: the host's choice, fixed for the session)
     g_aspect_mode = g_settings.aspect;
     g_blit_smooth = g_settings.filter == FILTER_SMOOTH;
-    g_blit_scan = g_settings.filter == FILTER_SCANLINES ? 1.0f : 0.0f;
+    g_blit_scan = g_settings.filter == FILTER_SCANLINES ? 1.0f : g_settings.filter == FILTER_SCANLINES_BRIGHT ? 2.0f : 0.0f;
     if (save && !g_no_save) settings_save(&g_settings, fe_path("settings.ini").c_str());
     // the log notes every change of the picture settings, so a report of a display problem shows what was set
     static int logged[6] = {-1, -1, -1, -1, -1, -1};
@@ -404,6 +455,12 @@ static void keyboard(void) {
         int vk = k & 0xFFFF;
         bool repeat = (k & KEY_REPEAT) != 0;
         if (vk == VK_F11) { if (!repeat) toggle_fullscreen(); continue; }
+        if (g_capture < 0 && !ui_text_editing()) {    // the capture and pause keys (controls.ini)
+            bool hot = false;
+            for (int i = 0; i < HOT_COUNT && !hot; i++)
+                if (bind_hotkey(i) && vk == bind_hotkey(i)) { fe_hotkey(i, repeat); hot = true; }
+            if (hot) continue;
+        }
         if (vk == VK_F9 && !repeat) {
             g_settings.enhanced = !g_settings.enhanced;
             apply(1);

@@ -15,9 +15,12 @@ struct InputFrame {
 // Sample the host keyboard/gamepads. Called once per emulated frame (at vblank), so the game
 // sees one consistent input state per frame. This is also the hook for replays and netplay.
 void input_sample_frame(void);
-// Training mode "versus dummy" (g_training_mode 3): put player 2 in the game (a coin and Start, over the next
-// frames), so the opponent is a second player who, in fights, presses nothing.
-void input_dummy_join(void);
+// Training mode (g_training_mode 1: the dummy is player 2, 2: player 1): put the dummy's side in the game (a coin
+// and Start, over the next frames), so the opponent is a second player who, in fights, presses nothing.
+void input_dummy_join(int side);
+// The title-screen mode menu (GameInfo::game_on_ram): the side steering it (-1: closed) and the chosen row
+// (0 Arcade, 1 Versus, 2 Training).
+int input_title_menu(int* row);
 // Hold one control of a player (0 / 1; button as input.cpp's Btn: 0 up .. 4-7 buttons A-D, 8 start) for some
 // frames, on top of the player's own controls (the pause menu's "Close the debug menu" on SS64).
 void input_press(int player, int button, int frames);

@@ -16,6 +16,12 @@ extern "C" {
 #endif
 void game_view_hook(recomp_context* ctx);
 void game_cull_hook(recomp_context* ctx);
+void game_damage_hook(recomp_context* ctx);
+void game_anim_hook(recomp_context* ctx);
+void game_attack_hook(recomp_context* ctx);
+int game_hud_hook(recomp_context* ctx);
+void game_keyframe_hold(recomp_context* ctx);      // keyframes decoded (60 FPS fights: no blend with stale ones)
+void game_keyframe_restore(recomp_context* ctx);   // ... and about to be decoded again (the real position back)       // 1 = skip this update of the fight display (60 FPS fights)   // a move's attack switched on / off (Warriors Rage's frame data)     // an animation was set (Warriors Rage's viewer: ROT held at 0)   // the practice options' "can't be knocked out" (games/<game>.cpp)
 #ifdef __cplusplus
 }
 #endif

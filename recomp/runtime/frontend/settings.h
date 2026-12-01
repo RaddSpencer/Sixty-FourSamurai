@@ -7,7 +7,10 @@
 enum { DISPLAY_WINDOW, DISPLAY_BORDERLESS, DISPLAY_EXCLUSIVE };
 enum { ASPECT_ARCADE, ASPECT_STRETCH, ASPECT_INTEGER, ASPECT_WIDE };
 enum { QUALITY_AUTO, QUALITY_PERFORMANCE, QUALITY_BALANCED, QUALITY_HIGH, QUALITY_ULTRA, QUALITY_EXTREME };
-enum { FILTER_SHARP, FILTER_SMOOTH, FILTER_SCANLINES };
+enum { FILTER_SHARP, FILTER_SMOOTH, FILTER_SCANLINES, FILTER_SCANLINES_BRIGHT };
+// The Soundtrack option: the board's own music, the player's files (music/NN.*), or the same with arranged
+// versions (music/NNa.*) taking a song's place where there is one.
+enum { SOUNDTRACK_SYSTEM, SOUNDTRACK_ORIGINAL, SOUNDTRACK_ARRANGED };
 enum { PACING_ARCADE, PACING_VSYNC };
 enum { REGION_JAPAN, REGION_USA, REGION_WORLD, REGION_COUNT };
 
@@ -20,16 +23,25 @@ struct Settings {
     int enhanced;         // 1 = high-resolution renderer (when one is plugged in, see hd_hook.h), 0 = original picture
     int quality;          // QUALITY_* (render scale for the high-resolution renderer; Auto adapts)
     int filter;           // FILTER_*
+    int layers2d;         // the 2D layers in Enhanced graphics: 0 as the screen filter, 1 sharp, 2 bilinear, 3 smooth
+                          // scaling (sharp pixels, soft edges between them), 4 smoothed edges (Scale2x twice, then 3)
     int pacing;           // PACING_*: the arcade's 59.43 Hz, or the display's vsync when it runs at ~60 Hz
     int gpu;              // 0 = automatic (most video memory), else 1-based adapter number; applies after restart
     int show_fps;
     int volume;           // 0-100
     int mute;
-    int arranged;         // 1 = play the player's own music files (music/NN.*) instead of the game's songs
+    int soundtrack;       // SOUNDTRACK_*: 0 the game's own songs; 1 the player's music files (music/NN.*) instead;
+                          // 2 the same, but music/NNa.* in place of NN.* where it exists
     int arranged_volume;  // 0-100: those files' level against the game's sound
     int debug_background; // 0xRRGGBB: the picture's empty background while the debug menu is open (model viewer)
     int skip_boot;        // 1 = run the start-up (BIOS tests, warning screen) unseen, straight to the attract mode
-    int char_themes;      // 1 = one-player fights play the character themes of versus mode (game.h remap_song)
+    int char_themes;      // 1 = Arcade Mode fights play the character themes of versus mode (game.h remap_song), with
+                          // a file soundtrack (Original (CD) / Arranged) only
+    int fights_60fps;     // 1 = fights at 60 updates a second (game.h fights_60fps; Warriors Rage), offline
+    int versus_reselect;  // 1 = when a challenger joins, both players pick their characters again; in a Versus from
+                          // the mode menu the loser rejoins after each match (game.h game_on2_ram; Warriors Rage)
+    int viewer_rot_zero;  // 1 = the animation viewer keeps ROT X / Y / Z at 0 when an animation starts (game.h viewer_options)
+    int viewer_no_shadow; // 1 = the animation viewer draws no shadow under the character
     int unlock_silber;    // 1 = the hidden twelfth fighter is selectable from the start (hw_set_unlock_silber)
     int region;           // REGION_*: which BIOS the board boots with (the game's language); applies after restart
     int online_delay;     // online play: frames between pressing a button and the game seeing it (the host's is used)

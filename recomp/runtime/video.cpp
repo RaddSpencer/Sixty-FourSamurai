@@ -29,6 +29,8 @@
 #include <thread>
 extern int g_backdrop_override;   // hw.cpp: 0xRRGGBB for the picture's empty background (debug menu), or -1
 static int g_debug_view = 0;      // game.h debug_view, for this frame
+static int g_extra_hide = 0;      // tilemap layers left out of this picture (clean screenshots: video_recompose)
+static int g_hide_next = 0;       // ... of the next frame's picture (video_hide_layers_next)
 
 VideoConfig g_video_cfg;
 
@@ -468,7 +470,7 @@ void draw_tilemap(int tm, int line) {
     if (!enable) return;
     // Diagnostics: env BURIKI_HIDE_TM = bit mask of tilemap layers (0-3) to skip.
     static const int hide = getenv("BURIKI_HIDE_TM") ? atoi(getenv("BURIKI_HIDE_TM")) : 0;
-    if (hide & (1 << tm)) return;
+    if ((hide | g_extra_hide) & (1 << tm)) return;
     if (g_debug_view && tm != 0) return;      // a developers' tool is up: only its text layer (game.h debug_view)
 
     const TilemapKind& k = global_dimensions == 0 ? (big ? TM_16x16 : TM_8x8) : (big ? TM_16x16_ALT : TM_8x8);
@@ -669,6 +671,11 @@ void draw_sprites_buffer(int hud_shift = 0) {
         if (g_spr_ext > 0 && dx <= 0x4000 && !checkerboard && !mosaic) {   // dx 0x10000 = 1:1
             const int width = (int)(((int64_t)(chainx + 1) * 0x100000 + dx - 1) / dx);
             fill = xpos <= g_visarea.min_x && xpos + width > g_visarea.max_x;
+        }
+        if (g_game.hide_sprite) {                         // the game's own filter (game.h hide_sprite)
+            u32 first; u16 pal; u8 region;
+            get_tile_details(chaini, (u16)currentsprite, 0, 0, (u8)chainx, (u8)chainy, false, false, first, pal, region);
+            if (g_game.hide_sprite(first, chainx + 1, chainy + 1)) { currentsprite = nextsprite; continue; }
         }
         g_sprite_jobs.push_back({currentsprite, ypos, xpos, (int)full_dstheight, dx, dy, chainx, chainy, chaini,
                                  xflip, yflip, zval, blend, group, checkerboard, mosaic, fill});
@@ -908,6 +915,8 @@ void draw_to_wide(u32* buf) { g_draw = buf; g_stride = WIDE_W; g_xoff = WIDE_M; 
 void draw_to_picture() { g_draw = g_bitmap; g_stride = VIDEO_W; g_xoff = 0; g_ext = 0; g_over_mode = false; }
 
 void screen_update(bool split) {
+    if (g_hide_next) { g_extra_hide = g_hide_next; g_hide_next = 0; }
+    struct Unhide { ~Unhide() { g_extra_hide = 0; } } unhide;
     g_layers_ok = false;
     g_debug_view = g_game.debug_view ? g_game.debug_view() : 0;
     update_visarea();
@@ -1137,10 +1146,26 @@ extern "C" void video_init(const char* rom_dir) {
     fprintf(stderr, "[video] graphics ROMs loaded, %s\n", g_video_cfg.headless ? "headless" : "window open");
 }
 
+uint32_t g_paldump_until = 0, g_paldump_step = 2;   // SAMS_PALDUMP_TRIGGER (set in hw.cpp access_read)
+
+// Frame lists of the dump switches: frame numbers, or "*N" for every Nth frame (a list entry *N is stored as
+// 0x80000000 | N), for long captures played by hand.
+static bool frame_listed(const std::vector<uint32_t>& v, uint32_t f) {
+    for (uint32_t x : v) {
+        if (x & 0x80000000u) { if (f % (x & 0x7FFFFFFFu) == 0) return true; }
+        else if (x == f) return true;
+    }
+    return false;
+}
+static uint32_t frame_entry(const std::string& t) {
+    return t.size() > 1 && t[0] == '*' ? 0x80000000u | (uint32_t)std::max(1, atoi(t.c_str() + 1)) : (uint32_t)atoi(t.c_str());
+}
+
 // Diagnostics (env BURIKI_SPRITES=frame,frame,...): dump the sprite list and sprite registers
 // on those frames, to find which sprites make up a picture.
 // Diagnostics (env SAMS_PALDUMP=dir:frame,frame,...): write palette RAM (0x20200000, 16 KB) as
 // big-endian words to dir/pal_NNNNN.bin on those frames, the same layout as MAME's (work/mame*/snap.lua).
+// SAMS_PALDUMP_NOVRAM=1 leaves out the tilemap RAM dumps (512 KB each).
 void dump_palette() {
     static std::string dir;
     static std::vector<uint32_t> frames = [] {
@@ -1151,13 +1176,14 @@ void dump_palette() {
             dir = s.substr(0, colon);
             for (size_t p = colon + 1; p < s.size();) {
                 size_t c = s.find(',', p); if (c == std::string::npos) c = s.size();
-                v.push_back((uint32_t)atoi(s.substr(p, c - p).c_str())); p = c + 1;
+                v.push_back(frame_entry(s.substr(p, c - p))); p = c + 1;
             }
         }
         return v;
     }();
     const uint32_t f = hw_frame_number();
-    if (std::find(frames.begin(), frames.end(), f) == frames.end()) return;
+    const bool triggered = f <= g_paldump_until && f % g_paldump_step == 0;   // SAMS_PALDUMP_TRIGGER
+    if (!triggered && !frame_listed(frames, f)) return;
     char name[32];
     snprintf(name, sizeof name, "/pal_%05u.bin", f);
     if (FILE* out = fopen((dir + name).c_str(), "wb")) {
@@ -1170,6 +1196,8 @@ void dump_palette() {
     }
     // Also the tilemap RAM (0x20100000, 512 KB) and video registers (0x20190000, 256 bytes), big-endian
     // words, to read which characters a text screen is made of.
+    static const bool no_vram = getenv("SAMS_PALDUMP_NOVRAM") != nullptr;
+    if (no_vram && !triggered) return;
     snprintf(name, sizeof name, "/vram_%05u.bin", f);
     if (FILE* out = fopen((dir + name).c_str(), "wb")) {
         for (int i = 0; i < 0x20000 + 0x40; i++) {
@@ -1188,12 +1216,12 @@ void dump_sprites() {
         if (const char* e = getenv("BURIKI_SPRITES")) {
             std::string s = e;
             size_t p = 0;
-            while (p < s.size()) { size_t c = s.find(',', p); if (c == std::string::npos) c = s.size(); v.push_back((uint32_t)atoi(s.substr(p, c - p).c_str())); p = c + 1; }
+            while (p < s.size()) { size_t c = s.find(',', p); if (c == std::string::npos) c = s.size(); v.push_back(frame_entry(s.substr(p, c - p))); p = c + 1; }
         }
         return v;
     }();
     const uint32_t f = hw_frame_number();
-    if (std::find(frames.begin(), frames.end(), f) == frames.end()) return;
+    if (!frame_listed(frames, f)) return;
     fprintf(stderr, "[spr %u] regs %08X %08X %08X tc4C %08X\n", f, m_spriteregs[0], m_spriteregs[1], m_spriteregs[2], m_tcram[0x4c / 4]);
     // where in the 128 KB sprite area anything is written: non-zero words per 4 KB block
     fprintf(stderr, "[spr %u] non-zero words per 4 KB of sprite RAM:", f);
@@ -1234,6 +1262,16 @@ void log_video_state() {
     fprintf(stderr, "\n");
     memcpy(last, cur, sizeof(cur));
 }
+
+// Clean screenshots (front end): the picture again without the given tilemap layers (the developers' text), or
+// as it was (0). Only for the high-resolution renderer: its 3D comes from the frame's snapshot, while the 512x448
+// picture's 3D buffer has already been cleared for the next frame. Game state is untouched.
+void video_recompose(int hide_mask) {
+    g_extra_hide = hide_mask;
+    screen_update(true);
+}
+// ... or leave them out of the next frame the game draws (the 512x448 picture).
+void video_hide_layers_next(int hide_mask) { g_hide_next = hide_mask; }
 
 void video_set_wide_layers(bool on, int hud_shift) { g_wide_wanted = on; g_hud_shift_wanted = on ? hud_shift : 0; }
 

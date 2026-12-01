@@ -644,6 +644,7 @@ void recoverPolygonBlock(const u16* packet, int& numPolys) {
     size[2] = threeDPointer[9]; size[3] = threeDPointer[10];
     for (auto& a : address) a |= (megaOffset << 16);
 
+    if (g_game.skip_3d_block && g_game.skip_3d_block(threeDOffset, packet[1])) return;   // (picture only: e.g. the viewer's shadow)
     const bool dump = objdump_active();
     if (dump) {
         fprintf(g_objdump.parts, "block %d rom %06X flags %04X dl %08X obj", g_objdump.block, threeDOffset, packet[1], m_dl_upload);

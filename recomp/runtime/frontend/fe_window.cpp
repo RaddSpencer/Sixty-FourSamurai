@@ -12,6 +12,8 @@
 #include "../game.h"
 #include "../netplay.h"
 #include "../audio_out.h"
+#include "../video_layers.h"
+#include "../jukebox.h"
 #include <mmsystem.h>
 #include <atomic>
 #include <cmath>
@@ -89,7 +91,8 @@ int fe_running_region(void) {
 }
 
 int fe_volume(void) { return g_settings.mute ? 0 : g_settings.volume; }
-bool fe_arranged(void) { return g_settings.arranged != 0; }
+bool fe_arranged(void) { return g_settings.soundtrack != SOUNDTRACK_SYSTEM; }
+bool fe_arranged_versions(void) { return g_settings.soundtrack == SOUNDTRACK_ARRANGED; }
 int fe_arranged_volume(void) { return g_settings.arranged_volume; }
 std::string fe_file_path(const char* name) { return fe_path(name); }
 std::string fe_game_file(const char* base, const char* ext) {
@@ -214,13 +217,26 @@ int video_pop_key(void) {
     return vk;
 }
 
+// For the log: the last Alt / Tab / Windows key press and when (a focus change right after one is another program's
+// doing, e.g. a controller layout that sends Alt+Tab).
+static DWORD g_last_sys_key, g_last_sys_tick;
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     g_activity++;
+    if ((m == WM_KEYDOWN || m == WM_SYSKEYDOWN) && (w == VK_TAB || w == VK_MENU || w == VK_LWIN || w == VK_RWIN || w == VK_ESCAPE)) {
+        g_last_sys_key = (DWORD)w; g_last_sys_tick = GetTickCount();
+    }
     switch (m) {
     case WM_CLOSE: g_closing = true; return 0;
     case WM_ACTIVATEAPP:
         // DXGI leaves exclusive full screen when another program takes focus; take the monitor back on return
         if (w && g_mode == DISPLAY_EXCLUSIVE) g_reclaim_exclusive = true;
+        if (!w) {
+            const DWORD ago = GetTickCount() - g_last_sys_tick;
+            if (g_last_sys_tick && ago < 2000)
+                fe_log("window: lost focus %lu ms after key %02lX (%s)", (unsigned long)ago, (unsigned long)g_last_sys_key,
+                       g_last_sys_key == VK_TAB ? "Tab" : g_last_sys_key == VK_MENU ? "Alt" : g_last_sys_key == VK_ESCAPE ? "Esc" : "Windows");
+            else fe_log("window: lost focus (no Alt / Tab / Windows key seen just before)");
+        } else fe_log("window: has focus");
         break;
     case WM_ENTERSIZEMOVE: g_in_sizemove = true; break;
     case WM_EXITSIZEMOVE: g_in_sizemove = false; break;
@@ -456,6 +472,67 @@ static void test_keys_tick() {
     }
 }
 
+// ---------------------------------------------------------------- capture and pause keys
+// Screenshots (PNG, in the screenshots folder next to the exe): as shown, or clean: without the menu, toasts, the
+// menu's backdrop, and the developers' text layers (GameInfo::dev_text_layers). A clean pause stops the game with
+// nothing drawn over it; frame advance runs one frame (1/60 s) at a time from it. Not online.
+static const uint32_t* g_last_rgb;      // the picture most recently shown (video.cpp's buffer, which stays put)
+static int g_last_w, g_last_h;
+static bool g_clean_pause, g_advance;   // paused by the pause key; one frame to run
+static bool g_recomposed;               // the layers were composed again without the developers' text
+static std::string g_shot_toast;        // shown once the picture has been saved (so it isn't in the picture)
+static std::string g_shot_next;         // a clean shot waiting for the next frame (the 512x448 picture)
+
+static std::string shot_path(bool clean) {
+    const std::string dir = fe_path("screenshots");
+    CreateDirectoryA(dir.c_str(), nullptr);
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    char name[128];
+    snprintf(name, sizeof name, "\\%s_%04d%02d%02d_%02d%02d%02d_%03d%s.png", g_game.name, t.wYear, t.wMonth, t.wDay,
+             t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, clean ? "_clean" : "");
+    std::string path = dir + name;
+    for (int n = 2; GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES && n < 100; n++)   // (taken: another copy's)
+        path = dir + std::string(name).insert(strlen(name) - 4, "_" + std::to_string(n));
+    return path;
+}
+
+static void screenshot(bool clean) {
+    const std::string path = shot_path(clean);
+    // (the frame number in the log, so a capture's dumps can be matched to the moment: tools/capture_ss64_art.ps1)
+    fprintf(stderr, "[shot] frame %u: %s\n", hw_frame_number(), path.c_str());
+    fflush(stderr);
+    g_shot_toast = std::string(clean ? "Clean screenshot: " : "Screenshot: ") + path.substr(path.rfind('\\') + 1);
+    const int mask = clean && g_game.dev_text_layers ? g_game.dev_text_layers() : 0;
+    const bool paused = g_clean_pause || ui_menu_wants_pause();
+    if (!g_use_d3d) {                   // GDI: the 512x448 picture is all there is (no overlays)
+        if (mask && !paused) { video_hide_layers_next(mask); g_shot_next = path; return; }
+        if (!g_last_rgb || !fe_save_png(path.c_str(), (const uint8_t*)g_last_rgb, g_last_w * 4, g_last_w, g_last_h))
+            g_shot_toast = "Couldn't save the screenshot";
+        return;
+    }
+    if (mask && d3d_hd_active()) { video_recompose(mask); g_recomposed = true; }
+    else if (mask && !paused) { video_hide_layers_next(mask); g_shot_next = path; return; }   // from the next frame
+    d3d_request_screenshot(path.c_str(), clean);
+}
+
+void fe_hotkey(int which, bool repeat) {
+    if (which == HOT_SHOT || which == HOT_CLEAN_SHOT) { if (!repeat) screenshot(which == HOT_CLEAN_SHOT); return; }
+    if (netplay_active() || jukebox_active() || ui_menu_visible()) return;
+    if (which == HOT_PAUSE && !repeat) {
+        g_clean_pause = !g_clean_pause; g_advance = false;
+        fe_log("%s at frame %u", g_clean_pause ? "paused" : "pause over", hw_frame_number());
+    }
+    if (which == HOT_ADVANCE) {         // (held: repeats)
+        if (!g_clean_pause) { g_clean_pause = true; fe_log("paused at frame %u", hw_frame_number()); }
+        else g_advance = true;
+    }
+}
+static bool clean_paused() {
+    if (g_clean_pause && ui_menu_wants_pause()) g_clean_pause = g_advance = false;   // the menu takes over the pause
+    return g_clean_pause && !g_advance;
+}
+
 // ---------------------------------------------------------------- one displayed frame
 static void one_frame(const uint32_t* rgb, int w, int h) {
     g_activity++;
@@ -474,6 +551,8 @@ static void one_frame(const uint32_t* rgb, int w, int h) {
     pad_poll();
     menu_host_frame(dt);
     present(rgb, w, h);
+    if (g_recomposed) { video_recompose(0); g_recomposed = false; }   // the developers' text back for the next present
+    if (!g_shot_toast.empty() && g_shot_next.empty()) { ui_toast(g_shot_toast.c_str()); g_shot_toast.clear(); }
     wait_frame();
     // frame rate shown by the overlay counter (smoothed)
     static LARGE_INTEGER last_fps;
@@ -496,8 +575,6 @@ static void one_frame(const uint32_t* rgb, int w, int h) {
 }
 
 // ---------------------------------------------------------------- online play's screens
-static const uint32_t* g_last_rgb;      // the picture most recently shown (video.cpp's buffer, which stays put)
-static int g_last_w, g_last_h;
 static bool g_stalled;
 
 int fe_dialog_frame(const char* title, const char* body, const char* key, const char* label) {
@@ -581,13 +658,19 @@ void fe_turbo_tick(void) {
 
 void fe_present_frame(const uint32_t* rgb, int w, int h) {
     g_last_rgb = rgb; g_last_w = w; g_last_h = h;
+    g_advance = false;                  // (frame advance: this is the frame it ran)
+    if (!g_shot_next.empty()) {         // a clean shot of this frame, drawn without the developers' text
+        if (g_use_d3d) d3d_request_screenshot(g_shot_next.c_str(), true);
+        else if (!fe_save_png(g_shot_next.c_str(), (const uint8_t*)rgb, w * 4, w, h)) g_shot_toast = "Couldn't save the screenshot";
+        g_shot_next.clear();
+    }
     one_frame(rgb, w, h);
     fe_nvram_tick();
-    if (ui_menu_wants_pause()) {
+    if (ui_menu_wants_pause() || clean_paused()) {
         // The pause: the game stays inside this vblank, so no emulated time passes. The frozen frame keeps
         // being shown under the menu, and the sound card is paused rather than left to run dry.
         audio_out_pause(true);
-        while (ui_menu_wants_pause()) { one_frame(rgb, w, h); netplay_idle(); }   // (online: the other player waits)
-        audio_out_pause(false);
+        while (ui_menu_wants_pause() || clean_paused()) { one_frame(rgb, w, h); netplay_idle(); }   // (online: the other player waits)
+        if (!g_clean_pause) audio_out_pause(false);   // (frame advance: stays quiet)
     }
 }

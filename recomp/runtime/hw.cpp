@@ -5,6 +5,7 @@
 #include "input.h"
 #include "video.h"
 #include "menu_art.h"
+bool game_font_build(void);   // frontend/game_font.cpp
 #include "savestate.h"
 #include "netplay.h"
 #include "pagestate.h"
@@ -376,6 +377,51 @@ uint32_t access_read(uint32_t va, int size) {
     static const bool trace = getenv("SAMS_TRACE_PALCART") != nullptr;
     if (trace && g_frame >= 300 && pa - 0x04000000u < 0x02000000u)
         g_trace_counts[std::string("cart read  +") + hex64k(pa - 0x04000000u) + " in " + cur_func()]++;
+    // Diagnostics (env SAMS_PALSRC=1): the cart addresses palettes are copied from (SS64's palette slot code,
+    // func_800C6xxx), one line per 64-byte block the first time it is read in a 600-frame window.
+    // Diagnostics (env SAMS_PALDUMP_TRIGGER=lo-hi[,lo-hi...]:frames:step, cart offsets in hex): a palette read from
+    // one of those cart ranges starts palette + tilemap RAM dumps (SAMS_PALDUMP's dir) every step frames for that
+    // many frames (video.cpp dump_palette), to catch pictures that only show when something rare happens.
+    static struct Trig { bool on; std::vector<std::pair<uint32_t, uint32_t>> r; uint32_t frames, step; } trig = [] {
+        Trig t{false, {}, 150, 2};
+        if (const char* e = getenv("SAMS_PALDUMP_TRIGGER")) {
+            std::string s = e; size_t c1 = s.find(':');
+            std::string ranges = s.substr(0, c1);
+            if (c1 != std::string::npos) { size_t c2 = s.find(':', c1 + 1);
+                t.frames = (uint32_t)atoi(s.substr(c1 + 1, c2 - c1 - 1).c_str());
+                if (c2 != std::string::npos) t.step = (uint32_t)std::max(1, atoi(s.c_str() + c2 + 1)); }
+            for (size_t p = 0; p < ranges.size();) {
+                size_t c = ranges.find(',', p); if (c == std::string::npos) c = ranges.size();
+                unsigned lo = 0, hi = 0;
+                if (sscanf(ranges.substr(p, c - p).c_str(), "%x-%x", &lo, &hi) == 2) t.r.push_back({lo, hi});
+                p = c + 1;
+            }
+            t.on = !t.r.empty();
+        }
+        return t;
+    }();
+    if (trig.on && pa - 0x04000000u < 0x02000000u) {
+        const uint32_t off = pa - 0x04000000u;
+        for (auto& [lo, hi] : trig.r)
+            if (off >= lo && off < hi) {
+                const char* fn = cur_func();
+                if (fn && strncmp(fn, "func_800C6", 10) == 0) { g_paldump_until = g_frame + trig.frames; g_paldump_step = trig.step; }
+                break;
+            }
+    }
+    static const bool palsrc = getenv("SAMS_PALSRC") != nullptr;
+    if (palsrc && pa - 0x04000000u < 0x02000000u) {
+        const char* fn = cur_func();
+        if (fn && strncmp(fn, "func_800C6", 10) == 0) {
+            static std::map<uint32_t, uint32_t> last;
+            const uint32_t blk = (pa - 0x04000000u) & ~0x3Fu;
+            auto it = last.find(blk);
+            if (it == last.end() || g_frame - it->second >= 600) {
+                last[blk] = g_frame;
+                fprintf(stderr, "[palsrc] frame %u +%06X in %s\n", g_frame, blk, fn);
+            }
+        }
+    }
     return v;
 }
 
@@ -765,6 +811,7 @@ void hw_init(const HwConfig* cfg) {
 
     video_init(cfg->rom_dir);
     menu_art_build();               // the pause menu's portraits, from the sprite ROMs
+    game_font_build();              // the game's lettering for the title-screen menu, from the sprite ROMs
     io_board_init(cfg->rom_dir, cfg->ticks_per_frame);
     sound_init(cfg->rom_dir, cfg->ticks_per_frame, cfg->sound_play, cfg->wav_path);
     input_print_help();
@@ -812,6 +859,7 @@ void hw_events(uint8_t* rdram, recomp_context* ctx) {
         jukebox_frame();             // jukebox mode: its requests to the sound board (nothing otherwise)
         if (g_game.training_frame) g_game.training_frame(g_training_mode);
         if (g_game.frame_hook) g_game.frame_hook();
+        if (g_game.practice_frame) g_game.practice_frame();
         fe_debug_menu_frame();       // the debug menu's cart flag back once the game leaves the menu
         { PerfTimer t(g_perf_sound); sound_frame(); }   // this frame's audio to the speakers / WAV
         raise_irq(1u << 0);

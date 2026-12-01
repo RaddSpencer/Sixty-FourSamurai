@@ -24,6 +24,15 @@ void  uip_rect_hgrad(float x, float y, float w, float h, float radius, uint32_t 
 int   uip_art_available(void);  // 0 none, 1 menu_art.png, 2 a portrait
 void  uip_art_next(void);     // show the next portrait (shuffled; called each time the menu opens)
 void  uip_art(float x, float y, float w, float h, float radius, float alpha);
+// An icon picture, icons\<name>.png (or .bmp / .jpg) next to the exe, h units tall at (x, cy - h / 2), keeping
+// its shape; draw = 0 only measures. Returns its width, or 0 when there is no such picture.
+float uip_icon(const char* name, float x, float cy, float h, float alpha, int draw);
+// The game's own lettering (game_font.cpp): capitals and spaces, each source pixel `px` virtual units; style 0
+// plain, 1 highlighted. uip_game_text_ok: the game has it.
+int   uip_game_text_ok(void);
+float uip_game_text_w(const char* s, float px);
+float uip_game_text_h(float px);
+void  uip_game_text(float x, float y, float px, int style, float alpha, const char* s);
 
 // ---- input ----
 enum { UI_UP, UI_DOWN, UI_LEFT, UI_RIGHT, UI_OK, UI_BACK, UI_PREV_TAB, UI_NEXT_TAB, UI_CLOSE };
@@ -85,18 +94,36 @@ const char* fe_game_heading(void);
 // save memory (-1 while the game hasn't set its save memory up yet). Setting one writes the save memory.
 int  fe_setting_count(void);
 int  fe_movelist_available(void);     // the Moves page (frontend/movelist.cpp)
-int  fe_movelist_side(void);
+int  fe_movelist_side(void);           // 0 player 1, 1 player 2, 2 the common actions
 void fe_movelist_set_side(int side);
 int  fe_movelist_japanese(void);
 void fe_movelist_set_japanese(int japanese);
 void fe_movelist_reload(void);
 const char* fe_movelist_title(void);
+// The page's rows: a heading per kind of move (FE_MOVE_*), then that kind's moves unless the player folded the
+// group. name / note of a heading: the kind's name in the chosen language, and what it is.
+enum { FE_MOVE_NORMAL, FE_MOVE_COMMAND, FE_MOVE_SPECIAL, FE_MOVE_SUPER, FE_MOVE_KINDS };
 int  fe_movelist_count(void);
+int  fe_movelist_moves(void);            // the character's moves, folded or not
+int  fe_movelist_heading(int i);         // 1: a group's heading
+int  fe_movelist_kind(int i);
 const char* fe_movelist_name(int i);
 const char* fe_movelist_input(int i);
 const char* fe_movelist_note(int i);
+void fe_movelist_kind_info(int kind, const char** en, const char** ja, uint32_t* colour);
+int  fe_movelist_group_moves(int kind);
+int  fe_movelist_group_open(int kind);
+void fe_movelist_group_set_open(int kind, int open);   // (kinds past FE_MOVE_KINDS: a section's own groups)
+int  fe_movelist_attrs(void);            // some move has a height or a cancel: the page shows their column
+void fe_movelist_attr(int i, const char** height, const char** cancel);   // "high" / "mid"..., "yes" / "no" / ""
+// An icon written "&name;" in a move's input: the text drawn when there is no picture for it (icons\<name>.png),
+// and its chip's colour.
+void fe_movelist_icon(const char* name, const char** text, uint32_t* colour);
 int  fe_movelist_depth(int i);           // 0, or how many levels the move is a follow-up of the one above
 int  fe_movelist_parent_rows(int i);     // a follow-up: how many rows up the move it follows is
+// A condition tag written in braces in a move's input ("{air} 236S"): the chip's text (in the chosen language) and
+// colour (0xRRGGBBAA). Tags the list doesn't know are drawn in capitals, grey.
+void fe_movelist_tag(const char* tag, const char** text, uint32_t* colour);
 int  fe_viewer_available(void);       // the game's animation viewer switch (game.h viewer_nv)
 int  fe_viewer_get(void);
 void fe_viewer_set(int on);
@@ -106,6 +133,18 @@ int  fe_char_pick_count(void);        // characters the game doesn't offer (game
 const char* fe_char_pick_name(int i); // 0 = "As chosen"
 int  fe_char_pick_get(int player);
 void fe_char_pick_set(int player, int v);
+int  fe_practice_available(void);     // the game has the practice options (game.h practice_frame)
+int  fe_practice_get(int which);       // 0 timer frozen, 1 / 2 health of player 1 / 2, 3 / 4 gauge: 0 normal, 1 infinite, 2 recover
+void fe_practice_set(int which, int v);    // (5 hit spheres 0-3, 6 readout bits: game.h Practice)
+int  fe_practice_extras(void);         // the game has hit spheres and readouts
+int  fe_frame_data_available(void);    // the game has frame data (practice option 7)
+bool game_font_build(void);            // cut the game's lettering out of the sprite ROMs (game_font.cpp); false: none
+// The game's lettering: an atlas (ABGR pixels) of every letter in two styles (0 plain, 1 highlighted), each with
+// its outline; a glyph's place in it and how far to move on; the letters' height with the outline.
+struct GameGlyph { int x, y, w, h; float adv; };
+const uint32_t* game_font_atlas(int* w, int* h);
+const GameGlyph* game_font_glyph(int style, int c);
+int game_font_height(void);
 int  fe_training_available(void);     // the game has a training mode (game.h training_frame)
 int  fe_training_get(void);
 void fe_training_set(int mode);

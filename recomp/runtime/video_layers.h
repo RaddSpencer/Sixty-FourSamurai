@@ -29,5 +29,10 @@ void video_set_wide_layers(bool on, int hud_shift);
 // normal 512x448 picture instead.
 bool video_hd_layers(HdLayers* out);
 
+// Clean screenshots: compose the current frame's layers again without the tilemap layers in hide_mask (0 = all
+// of them, as they were); for the high-resolution renderer only. Or leave them out of the next frame drawn.
+void video_recompose(int hide_mask);
+void video_hide_layers_next(int hide_mask);
+
 // Install the high-resolution renderer into the front end's presenter (hd3d.cpp).
 void hd3d_install(void);

@@ -30,3 +30,45 @@ ignored = [
     "func_9FC09B24",  # BIOS: flush caches + set cache mode
 ]
 
+
+# Practice options: func_80175514 subtracts a hit's damage and knocks out at hp <= 0 unless s1 ("can't die") is set;
+# game_damage_hook sets s1 for a protected player, once s1 is final (games/sams64_2.cpp, NOTES.md "Practice").
+[[patches.hook]]
+func = "func_80175514"
+before_vram = 0x801755FC
+text = "    game_damage_hook(ctx);"
+
+# The animation viewer's "hold ROT at 0": func_8010CA60 (object s1) starts an animation and sets the object's ROT from
+# it; game_anim_hook puts it back before the frame is drawn (games/sams64_2.cpp).
+[[patches.hook]]
+func = "func_8010CA60"
+before_vram = 0x8010CB98
+text = "    game_anim_hook(ctx);"
+
+# 60 FPS fights: func_8012901C is the fight display's per-update handler (its animations: the shake after a hit, the
+# gauges ...); at 60 it runs every other update, so they keep the arcade's speed (game_hud_hook, games/sams64_2.cpp).
+[[patches.hook]]
+func = "func_8012901C"
+before_vram = 0x8012901C
+text = "    if (game_hud_hook(ctx)) return;"
+
+# 60 FPS fights: func_8010D900 decodes an animation's keyframes as its own position (struct a0: +0x8 frame 16.16, +0x6
+# length) passes them; after a loop only keyframe 0 is decoded, so at 60 the half step to 0.5 blends it with stale data
+# (Bust Sogetsu's stance glitch). game_keyframe_hold / game_keyframe_restore make that update's poses from the whole
+# keyframe, as at 30 (games/sams64_2.cpp).
+[[patches.hook]]
+func = "func_8010D900"
+before_vram = 0x8010D900
+text = "    game_keyframe_restore(ctx);"
+
+[[patches.hook]]
+func = "func_8010D900"
+before_vram = 0x8010D9EC
+text = "    game_keyframe_hold(ctx);"
+
+# Frame data: func_8017E204 (model a0, on a1) is the move scripts' "attack on / off" (the collision set's byte +2,
+# which the hit test checks and a hit clears); game_attack_hook notes when each player's attack goes live.
+[[patches.hook]]
+func = "func_8017E204"
+before_vram = 0x8017E204
+text = "    game_attack_hook(ctx);"

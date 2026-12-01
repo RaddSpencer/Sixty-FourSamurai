@@ -34,6 +34,15 @@ struct GameExtraCharacter { const char* name; uint8_t id; };
 // of the same group matched.
 struct WideScreen { int layer; uint64_t hash; int strip; bool primary; int group = 0; };
 
+// One of the developers' on-screen readouts a practice option can turn on (GameInfo::readouts).
+struct PracticeReadout { const char* label; const char* help; };
+
+// A strip of the game's lettering in the sprite ROMs (GameInfo::font_strips): the 8bpp sprite tile code of its first
+// 16x16 tile (as the sprite dumps name it), how many tiles wide, the capitals it shows (spaces between words), and
+// whether it is in another style than the first strips (its letters are scaled to their height; used only for
+// letters they lack).
+struct FontStrip { uint32_t code; int cols; const char* text; int other_style; };
+
 struct GameInfo {
     const char* name;            // MAME set name, e.g. "sams64"
     const char* title;           // window title and messages
@@ -71,8 +80,9 @@ struct GameInfo {
     // keep more than that one byte (Warriors Rage: a second copy, a checksum and a live copy in RAM).
     void (*setting_written)(uint32_t nv, uint8_t value);
     // Training mode (pause menu, Game page; offline only): called every frame with g_training_mode,
-    // 0 = off, 1 = the opponent on the right (player 2) can't lose and the clock stays full, 2 = the same
-    // with the opponent on the left, 3 = as 1 with player 2 a versus-mode dummy that does nothing (input.cpp). nullptr: the game has no training mode.
+    // 0 = off, 1 = the dummy is player 2 (the player is player 1), 2 = the dummy is player 1. The dummy joins as a
+    // second player (input.cpp) and in fights presses nothing; both players' health and the clock stay full.
+    // nullptr: the game has no training mode.
     void (*training_frame)(int mode);
     // The RAM bytes holding each player's character id (KSEG0 addresses), for the pause menu's Moves page
     // (frontend/movelist.cpp). 0: no Moves page.
@@ -131,7 +141,65 @@ struct GameInfo {
     // their own map in the margins as usual (wrapping panoramas fill in by themselves).
     const WideScreen* wide_screens;
     int n_wide_screens;
+    // The developers' text on screen right now, as a mask of tilemap layers (bit n = layer n), which the clean
+    // screenshot leaves out (the debug menu, the animation viewer's rows). nullptr / 0: none.
+    int (*dev_text_layers)(void);
+    // Practice options (pause menu, Game page; offline; g_practice): called every frame to apply them. The game's
+    // file also clamps damage in its damage hook (game_damage_hook) so a protected player can't be knocked out.
+    // nullptr: no such options.
+    void (*practice_frame)(void);
+    // The game has the hit spheres and readouts of Practice (Warriors Rage's debug switches).
+    bool practice_extras;
+    // The animation viewer's options (settings viewer_rot_zero / viewer_no_shadow) apply to this game.
+    bool viewer_options;
+    // The 3D renderer leaves out a polygon block when this returns true (rom = its offset in the polygon ROM,
+    // flags = the packet's flags word). Picture only. nullptr: draw everything.
+    bool (*skip_3d_block)(uint32_t rom, uint16_t flags);
+    // With practice_extras: the "Hit spheres" choices (Off and three more) and their help, and the readouts
+    // (Practice::readouts bit n = readouts[n]; at most 5).
+    const char* hitbox_names[4];
+    const char* hitbox_help;
+    const PracticeReadout* readouts;
+    int nreadouts;
+    // Frame data (Practice::framedata): fills up to max rows (label, value) about player's last move; returns how
+    // many (0: nothing to show). Called by the overlay as it draws. nullptr: the game has none.
+    int (*frame_data)(int player, char label[][24], char value[][24], int max);
+    // Training mode, on the select screen: true while the player's (side `player`) controls should steer the dummy
+    // (side 1 - player) instead: after the player has picked, until the dummy has. nullptr: the dummy picks with
+    // its own side's controls.
+    bool (*training_route)(int player);
+    // Strips of the game's own lettering, for the title-screen menu (frontend/game_font.cpp). nullptr: none.
+    const FontStrip* font_strips;
+    int nfont_strips;
+    // A RAM byte that is 1 while a game is being played (0 in the attract mode, the demo fights included), and
+    // the credit count's byte. With game_on_ram, Start outside a game opens the front end's mode menu (Arcade / Versus
+    // / Training, input.cpp), which puts in coins only while credits_ram reads 0. 0: no mode menu.
+    uint32_t game_on_ram;
+    uint32_t credits_ram;
+    // Non-zero while credits are kept per side (player 2's at credits_ram + 4): 0 = shared, at credits_ram.
+    uint32_t credits_split_ram;
+    // The 2D renderer leaves out a sprite when this returns true (tile = its first 16x16 tile as the sprite dumps
+    // name it, 8bpp; cols x rows its chain). Picture only. nullptr: draw every sprite.
+    bool (*hide_sprite)(uint32_t tile, int cols, int rows);
+    // True once both players are choosing on the character select screen: the mode menu's Versus / Training run
+    // unseen (fast) from the choice up to here (input.cpp). nullptr: no skipping.
+    bool (*versus_select_ready)(void);
+    // The game can run its fights at 60 updates a second (setting fights_60fps; games/<game>.cpp does it).
+    bool fights_60fps;
+    // Warriors Rage: game_on_ram is player 1's "in the game" byte and this is player 2's (1 while that side plays). The
+    // game is on while either is 1, and in a Versus from the mode menu the side whose byte drops after a match is the
+    // loser, who rejoins for the next one (setting versus_reselect; input.cpp). 0: game_on_ram covers the whole game.
+    uint32_t game_on2_ram;
 };
+
+// The practice options, set by the pause menu. timer: 1 = the fight clock and the select screen's timer stand
+// still. health, gauge (per player): 0 normal, 1 infinite (always full), 2 recover (health: never below 1, and
+// refills shortly after the last hit; gauge: refills shortly after it is spent or has drained).
+// hitbox: the developers' collision display in fights (0 off, 1-3 as GameInfo::hitbox_names); readouts: bits of
+// the developers' on-screen numbers (GameInfo::readouts). Both only for games with GameInfo::practice_extras.
+// framedata: 1 = the frame data panels (GameInfo::frame_data).
+struct Practice { int timer; int health[2]; int gauge[2]; int hitbox; int readouts; int framedata; };
+extern struct Practice g_practice;
 
 extern const struct GameInfo g_game;
 extern int g_training_mode;

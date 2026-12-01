@@ -27,11 +27,14 @@ int  d3d_present(const uint32_t* rgb, int w, int h); // 0 on failure (caller res
 void d3d_set_sync(int interval);                     // 0 = don't wait for the display, k = every k-th refresh
 int  d3d_vsync(void);                                // 1 if d3d_present() waits for the display
 void d3d_request_backbuffer_save(const char* path);
+void d3d_request_screenshot(const char* path, bool clean);   // the picture area as a PNG at the next present
+bool d3d_hd_active(void);                            // the last frame came from the high-resolution renderer
+bool fe_save_png(const char* path, const uint8_t* bgrx, int pitch, int w, int h);
 ID3D11Device*        d3d_dev(void);
 ID3D11DeviceContext* d3d_ctx(void);
 D3DCompileFn         d3d_compiler(void);
 
-extern float g_blit_dim, g_blit_blur, g_blit_scan;   // backdrop behind the menu, scanline strength
+extern float g_blit_dim, g_blit_blur, g_blit_scan;   // backdrop behind the menu; scanlines: 0 off, 1 on, 2 boosted
 extern int g_blit_smooth;                            // bilinear instead of sharp pixels
 extern int g_aspect_mode;                            // ASPECT_*
 
@@ -114,6 +117,10 @@ void bind_save(void);
 const char* pad_src_name(int src);         // Xbox names
 const char* bind_src_name(int action, int src);   // in the names of that player's controller
 bool keys_bound_held(void);                // any key a player uses is held (for the after-menu block)
+// The capture and pause keys (controls.ini): screenshot, clean screenshot (no overlays), clean pause, frame advance.
+enum { HOT_SHOT, HOT_CLEAN_SHOT, HOT_PAUSE, HOT_ADVANCE, HOT_COUNT };
+int  bind_hotkey(int which);               // its VK code, 0 = none
+void fe_hotkey(int which, bool repeat);    // one was pressed (fe_window.cpp)
 
 // ---- menu host (fe_menu_host.cpp) ----
 void menu_host_init(void);

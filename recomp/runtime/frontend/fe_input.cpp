@@ -408,8 +408,16 @@ static int key_from_name(const char* s) {
     return -1;
 }
 
-// Keys the front end keeps for itself: the menu, full screen, the Test / Service buttons.
+// The capture and pause keys (controls.ini screenshot_key ...; fe_internal.h HOT_*). Each is one keyboard key,
+// or none. They are the front end's, like the menu keys: a player's control can't be put on one of them.
+static int g_hot[HOT_COUNT] = {VK_F12, VK_F8, VK_F5, VK_F6};
+static const int k_hot_defaults[HOT_COUNT] = {VK_F12, VK_F8, VK_F5, VK_F6};
+static const char* const k_hot_names[HOT_COUNT] = {"screenshot_key", "clean_screenshot_key", "pause_key", "frame_advance_key"};
+int bind_hotkey(int which) { return which >= 0 && which < HOT_COUNT ? g_hot[which] : 0; }
+
+// Keys the front end keeps for itself: the menu, full screen, the Test / Service buttons, the capture keys.
 static bool key_reserved(int vk) {
+    for (int h : g_hot) if (h && vk == h) return true;
     return vk == VK_ESCAPE || vk == VK_TAB || vk == VK_F11 || vk == VK_F9 || vk == VK_F2 || vk == '9' ||
            vk == VK_LWIN || vk == VK_RWIN;
 }
@@ -516,6 +524,13 @@ static void load(Bindings* b, const char* path) {
         if (!eq) continue;
         *eq = 0;
         char *key = trim(line), *val = trim(eq + 1);
+        if (int hi = name_index(key, k_hot_names, HOT_COUNT); hi >= 0) {
+            const int vk = key_from_name(val);
+            const bool menu_key = vk == VK_ESCAPE || vk == VK_TAB || vk == VK_F11 || vk == VK_F9 || vk == VK_F2 || vk == '9';
+            if (vk >= 0 && !menu_key) g_hot[hi] = vk;
+            else fe_log("[input] %s: %s: can't use key '%s'", path, key, val);
+            continue;
+        }
         if (!strcmp(key, "stick_deadzone")) {
             float dz = 0;
             if (sscanf(val, "%f", &dz) == 1 && dz > 0.05f && dz < 0.95f) b->deadzone = dz;
@@ -564,6 +579,9 @@ static void load(Bindings* b, const char* path) {
         }
     }
     fclose(f);
+    for (auto& pl : b->key)
+        for (int& vk : pl)
+            for (int h : g_hot) if (h && vk == h) { fe_log("[input] %s: %s is a capture key; taken off the player's control", path, key_name(vk, false)); vk = 0; }
 
     // Files from earlier versions (no scheme line).
     for (int pl = 0; pl < 2; pl++) {
@@ -649,6 +667,11 @@ static void save(const Bindings* b, const char* path) {
         fprintf(f, "p%d_right_stick = %s\n\n", pl + 1, k_role_names[b->custom[pl].stick[1] % 3]);
     }
     fprintf(f, "stick_deadzone = %.2f\n", b->deadzone);
+    fprintf(f, "\n# Capture and pause keys (keyboard; none to turn one off). Screenshots go to the screenshots folder.\n"
+               "# screenshot: the picture as shown. clean_screenshot: without the menu, messages and the developers' text.\n"
+               "# pause: stop the game with nothing on screen (again to go on). frame_advance: while paused, one frame\n"
+               "#   (1/60 s; the game itself moves every other frame).\n");
+    for (int i = 0; i < HOT_COUNT; i++) fprintf(f, "%s = %s\n", k_hot_names[i], key_name(g_hot[i], false));
     fclose(f);
 }
 
@@ -717,6 +740,7 @@ bool keys_bound_held(void) {
 }
 
 void fe_controls_load(void) {
+    memcpy(g_hot, k_hot_defaults, sizeof g_hot);
     defaults(&g_b);
     load(&g_b, fe_path("controls.ini").c_str());
 }

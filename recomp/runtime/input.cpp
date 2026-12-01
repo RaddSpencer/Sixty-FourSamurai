@@ -12,10 +12,12 @@
 #include <vector>
 #include "hw.h"
 #include "savestate.h"
+#include "video.h"
 #include "netplay.h"
 #include "frontend/frontend.h"
 #include "game.h"
 #include "hw_mem.h"
+#include "frontend/settings.h"
 
 namespace {
 
@@ -129,23 +131,181 @@ static void scheduled_input(bool p[2][NUM_BTN]) {
         if (--h.frames <= 0) g_held.erase(g_held.begin() + (long)i); else i++;
     }
 }
-// Training mode "versus dummy": frames since player 2's coin and Start began, or -1.
-static int g_dummy_join = -1;
-void input_dummy_join(void) { g_dummy_join = 0; }
+// Training mode: 0 = the dummy should join (join_step), else -1; the dummy's side.
+static int g_dummy_join = -1, g_dummy_side = 1;
+void input_dummy_join(int side) { g_dummy_join = 0; g_dummy_side = side & 1; }
 bool input_scripted(void) { return g_use_script; }
-// Player 2 as a training dummy: joins on request (a coin, then Start, as a second player would; the game shows
-// its challenger screen), picks a character with player 2's own controls or the select screen's timer, and in
-// fights (the game's stage flag set) presses nothing, so it doesn't fight back.
-static void training_dummy(bool p[2][NUM_BTN]) {
-    if (g_training_mode != 3) { g_dummy_join = -1; return; }
-    if (g_dummy_join >= 0) {
-        const int t = g_dummy_join++;
-        if (t < 6) p[1][COIN] = true;
-        else if (t >= 40 && t < 46) p[1][START] = true;
-        else if (t >= 46) g_dummy_join = -1;
+// The title-screen mode menu. While no game is being played (GameInfo::game_on_ram, below), a Start press opens it
+// instead of reaching the game, credit or not; the side that pressed steers it (Up / Down, A or Start to choose, B to
+// go back) while the game gets nothing from either side. Arcade: that side starts; Versus: then the other side joins
+// (a second player); Training: the same with the other side as the dummy (training mode). Choosing sets 99 credits
+// (GameInfo::credits_ram); the players' own coin buttons do nothing (outside --input-script tests), so the game is
+// only started from the menu.
+// "A game is being played": the game's own byte is 1 from the Start that begins a game; it reads 0 again on the
+// continue screen, so a game counts as over only after 30 s of 0 (Start on the continue screen continues as usual).
+static int g_tm_side = -1, g_tm_row = 0;
+int input_title_menu(int* row) { if (row) *row = g_tm_row; return g_tm_side; }
+// Putting sides in the game (the mode menu's choices, training mode's dummy): no coins (the players' coin buttons do
+// nothing while the game has the mode menu): the credits are set to 99, both sides' (shared, or kept per side:
+// GameInfo::credits_split_ram, Warriors Rage's VS mode), then each side's Start in turn; if a Start doesn't take a
+// credit, it is pressed again, up to three times.
+struct JoinJob { int sides[2] = {0, 0}; int n = 0, i = 0, wait = 0, tries = 0, phase = 0, before = 0; };
+static JoinJob g_join;
+static bool join_busy(void) { return g_join.i < g_join.n; }
+static void join_start(int first, int second, int n) {
+    g_join = JoinJob();
+    g_join.sides[0] = first; g_join.sides[1] = second; g_join.n = n; g_join.wait = 2;
+}
+static int credits(int side) {
+    if (!g_game.credits_ram) return 1;
+    const bool split = g_game.credits_split_ram && hw_read8(g_game.credits_split_ram);
+    return hw_read8(g_game.credits_ram + (split ? 4u * (uint32_t)(side & 1) : 0u));
+}
+static void credits_fill(void) {                     // 99 credits, both sides' counts (one is unused when shared)
+    if (!g_game.credits_ram) return;
+    hw_write8(g_game.credits_ram, 99);
+    hw_write8(g_game.credits_ram + 4, 99);
+}
+static void join_step(void) {
+    JoinJob& j = g_join;
+    if (j.i >= j.n) return;
+    if (j.wait > 0) { j.wait--; return; }
+    const int side = j.sides[j.i];
+    if (j.phase == 0) {
+        if (credits(side) < 10) credits_fill();
+        j.before = credits(side);
+        input_press(side, START, 6);
+        j.phase = 1;
+        j.wait = 45;
+        return;
     }
-    if (g_game.stage_flag_ram && hw_read8(g_game.stage_flag_ram))
-        for (int i = 0; i < NUM_BTN; i++) p[1][i] = false;
+    // phase 1: did that Start take a credit?
+    if (credits(side) < j.before || !g_game.credits_ram || ++j.tries > 3) {
+        j.i++; j.phase = 0; j.tries = 0; j.wait = 20;
+        return;
+    }
+    j.phase = 0;                                     // not taken: Start again
+    j.wait = 10;
+}
+// After Versus / Training is chosen: run unseen (video_set_turbo) until both players are on the select screen
+// (GameInfo::versus_select_ready), at most 20 s; frames since the choice, or -1.
+static int g_skip_to_select = -1;
+static void skip_to_select_step(void) {
+    if (g_skip_to_select < 0) return;
+    const uint32_t now = hw_frame_number();
+    if (g_skip_to_select == 0) video_set_turbo(now + 1200);
+    // (not in the first second: a select screen left over from an earlier game isn't the new one)
+    if (++g_skip_to_select > 1200 || (g_skip_to_select > 60 && g_game.versus_select_ready())) {
+        video_set_turbo(now);                        // shown again from the next frame
+        g_skip_to_select = -1;
+    }
+}
+static bool title_game_active(void) {
+    static bool active = false;
+    static int idle = 0;
+    // exactly 1: the board's RAM test at start-up fills memory with 0x55 / 0xAA for a moment
+    // (Warriors Rage: game_on_ram is player 1's byte; player 2's, game_on2_ram, keeps the game on when player 1 has
+    // lost a versus match and player 2 plays on)
+    if (hw_read8(g_game.game_on_ram) == 1 || (g_game.game_on2_ram && hw_read8(g_game.game_on2_ram) == 1)) { active = true; idle = 0; }
+    else if (active && ++idle > 30 * 60) active = false;
+    return active;
+}
+// "Versus: both pick again" (settings versus_reselect, GameInfo::game_on2_ram): in a Versus chosen from the mode menu,
+// once a match is over the loser's "in the game" byte drops while the winner plays on against the computer. When the
+// winner's next stage has begun (the stage flag off after the match, then on: the win screen and its quote have been
+// shown), the loser's side joins again (join_step: credits, Start), as a challenger, and the screens up to the select
+// wheel run unseen (skip_to_select_step), where both players pick again (the game file puts the winner back to
+// choosing). If the Start isn't taken, it is tried again 5 s later.
+static bool g_vs_session = false;                // a Versus from the mode menu is being played
+static void versus_rejoin_step(void) {
+    static bool both = false, flag_off = false;
+    static int loser = -1, retry = 0;
+    if (!g_vs_session || !g_game.game_on2_ram || !g_settings.versus_reselect || g_training_mode) {
+        both = false; loser = -1; return;
+    }
+    const bool in1 = hw_read8(g_game.game_on_ram) == 1, in2 = hw_read8(g_game.game_on2_ram) == 1;
+    if (in1 && in2) { both = true; loser = -1; return; }
+    if (!both || in1 == in2) return;                 // not after a two-player match, or nobody playing
+    const int l = in1 ? 1 : 0;
+    if (l != loser) { loser = l; flag_off = false; retry = 0; }
+    const bool stage = g_game.stage_flag_ram && hw_read8(g_game.stage_flag_ram);
+    if (!stage) { flag_off = true; return; }
+    if (!flag_off || join_busy() || g_skip_to_select >= 0) return;
+    if (retry > 0) { retry--; return; }
+    fprintf(stderr, "[input] versus: player %d lost the match; joining again at frame %u\n", l + 1, hw_frame_number());
+    join_start(l, l, 1);
+    if (g_game.versus_select_ready) g_skip_to_select = 0;
+    retry = 300;
+}
+static void title_menu(bool p[2][NUM_BTN]) {
+    static bool prev[2][NUM_BTN];
+    bool raw[2][NUM_BTN];
+    memcpy(raw, p, sizeof raw);
+    auto pressed = [&](int s, int b) { return raw[s][b] && !prev[s][b]; };
+    static const bool test = getenv("SAMS_TITLEMENU") != nullptr;   // tests: also with --input-script
+    if (!g_game.game_on_ram || (g_use_script && !test)) { memcpy(prev, raw, sizeof prev); return; }
+    const bool active = title_game_active();
+    static bool was_active = false;                  // a game that was being played has ended: so has its Versus
+    if (was_active && !active) g_vs_session = false;
+    was_active = active;
+    if (g_tm_side < 0) {
+        if (!active && !join_busy())
+            for (int s = 0; s < 2; s++)
+                if (pressed(s, START)) {
+                    g_tm_side = s; g_tm_row = 0; p[s][START] = false;
+                    fprintf(stderr, "[input] mode menu: opened by player %d at frame %u\n", s + 1, hw_frame_number());
+                    break;
+                }
+    } else {
+        const int s = g_tm_side, o = 1 - s;
+        if (pressed(s, UP)) g_tm_row = (g_tm_row + 2) % 3;
+        if (pressed(s, DOWN)) g_tm_row = (g_tm_row + 1) % 3;
+        const bool ok = pressed(s, B1) || pressed(s, START), back = pressed(s, B2);
+        for (int i = 0; i < NUM_BTN; i++) if (i != COIN) p[0][i] = p[1][i] = false;
+        if (ok) {
+            credits_fill();
+            join_start(s, o, g_tm_row == 0 ? 1 : 2);
+            if (g_tm_row != 0 && g_game.versus_select_ready && (!g_use_script || test)) g_skip_to_select = 0;
+            if (g_tm_row == 2) g_training_mode = s == 0 ? 1 : 2;   // the other side joins as the dummy
+            g_vs_session = g_tm_row == 1;
+            fprintf(stderr, "[input] mode menu: %s for player %d\n", g_tm_row == 0 ? "arcade" : g_tm_row == 1 ? "versus" : "training", s + 1);
+            g_tm_side = -1;
+        } else if (back) g_tm_side = -1;
+    }
+    memcpy(prev, raw, sizeof prev);
+}
+
+// Training mode: the dummy (player 2 in mode 1, player 1 in mode 2) joins on request (a coin, then Start, as a
+// second player would; the game shows its challenger screen). On the select screen it gets no controls of its own:
+// once the player has picked (GameInfo::training_route), the player's controls steer the dummy's cursor instead,
+// after the player has let go of everything (so the press that picked doesn't pick for the dummy too). In fights
+// (the game's stage flag set) it presses nothing, so it doesn't fight back.
+static void training_dummy(bool p[2][NUM_BTN]) {
+    static bool routed = false, wait_release = false;
+    static int env_mode = -1, env_frame = 0;          // tests: SAMS_TRAINING="1@1500" = the menu's mode 1 at frame 1500
+    if (env_mode < 0) {
+        const char* e = getenv("SAMS_TRAINING");
+        env_mode = e ? atoi(e) : 0;
+        env_frame = e && strchr(e, '@') ? atoi(strchr(e, '@') + 1) : 1;
+    }
+    if (env_mode && hw_frame_number() == (uint32_t)env_frame) { g_training_mode = env_mode; input_dummy_join(env_mode == 1 ? 1 : 0); }
+    if (g_training_mode != 1 && g_training_mode != 2) { g_dummy_join = -1; routed = false; return; }
+    const int d = g_training_mode == 1 ? 1 : 0, h = 1 - d;
+    bool dummy[NUM_BTN] = {};
+    const bool fight = g_game.stage_flag_ram && hw_read8(g_game.stage_flag_ram);
+    const bool route = !fight && g_game.training_route && g_game.training_route(h);
+    if (route != routed) { routed = route; wait_release = true; }
+    if (wait_release) {
+        bool any = false;
+        for (int i = 0; i < NUM_BTN; i++) any = any || p[h][i];
+        if (any) for (int i = 0; i < NUM_BTN; i++) p[h][i] = false;
+        else wait_release = false;
+    }
+    if (route) {
+        for (int i = 0; i < NUM_BTN; i++) { dummy[i] = p[h][i] && i != COIN; p[h][i] = false; }
+    }
+    for (int i = 0; i < NUM_BTN; i++) p[d][i] = dummy[i];
+    if (g_dummy_join == 0) { join_start(d, d, 1); g_dummy_join = -1; }   // the dummy joins (join_step)
 }
 
 void input_sample_frame(void) {
@@ -179,7 +339,13 @@ void input_sample_frame(void) {
         fe_read_host(hp, &hs, &ht);          // host controls are ignored, but the menu's Test-button pulse isn't
         test |= ht;
     }
+    // with the mode menu, coins come from it alone (99 credits on a choice): the players' coin buttons do nothing
+    if (!netplay_active() && !g_use_script && g_game.game_on_ram && g_game.credits_ram) p[0][COIN] = p[1][COIN] = false;
+    if (!netplay_active()) title_menu(p);
     if (!netplay_active()) training_dummy(p);
+    if (!netplay_active()) join_step();
+    if (!netplay_active()) versus_rejoin_step();
+    if (!netplay_active()) skip_to_select_step();
     if (!netplay_active()) scheduled_input(p);
     if (!netplay_active() && g_game.p1_drives_p2 && g_game.p1_drives_p2())   // game.h p1_drives_p2
         for (int i = UP; i <= B4; i++) p[1][i] = p[1][i] || p[0][i];

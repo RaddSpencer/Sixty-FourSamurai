@@ -130,3 +130,6 @@ static inline void hw_on_function_entry(uint8_t* rdram, recomp_context* ctx, con
 static inline void hw_on_label(uint8_t* rdram, recomp_context* ctx) {
     if (++g_ticks >= g_next_event) hw_events(rdram, ctx);
 }
+
+// SAMS_PALDUMP_TRIGGER: palette + tilemap dumps run until this frame, every g_paldump_step frames (hw.cpp, video.cpp).
+extern uint32_t g_paldump_until, g_paldump_step;

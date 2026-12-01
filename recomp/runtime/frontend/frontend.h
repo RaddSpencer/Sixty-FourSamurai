@@ -76,7 +76,8 @@ void fe_note_log_file(bool on);
 // Volume for audio_out (0-100, mute folded in).
 int fe_volume(void);
 // Arranged soundtrack (music.cpp): on / off, its level (0-100), and the folder with the files.
-bool fe_arranged(void);
+bool fe_arranged(void);            // the Soundtrack option plays music files (Original (CD) or Arranged)
+bool fe_arranged_versions(void);   // Arranged: NNa.* in place of NN.* where there is one
 int fe_arranged_volume(void);
 std::string fe_music_dir(void);
 // A file next to the game (the exe), e.g. tracks.ini.

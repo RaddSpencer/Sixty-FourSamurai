@@ -33,9 +33,10 @@
 //                           frame N (frames keep counting while the menu is open). Doesn't save settings.
 //                           Doesn't write settings, controls or save memory.
 //
-// Without a console (the installed game is built as a Windows program) everything printed goes to
-// buriki.log next to the exe (the run before is kept as buriki.old.log), and a fatal error or crash
-// shows a message box.
+// The game is built as a Windows program (installed, and by tools/recomp_sams.ps1), so it has no console
+// window. What it prints goes to a redirected stderr if there is one, else to the terminal it was started
+// from, else to buriki.log next to the exe (the run before is kept as buriki.old.log); a fatal error or
+// crash shows a message box.
 //
 // Window keys: Tab / Esc menu (or Back + Start on a pad), Alt+Enter / F11 full screen, F2 Test, 9 Service.
 #include <chrono>
@@ -83,8 +84,8 @@ static void fatal_box(const char* message) {
 }
 
 static LONG WINAPI on_crash(EXCEPTION_POINTERS* e) {
-    fprintf(stderr, "\n[CRASH] host exception %08lX at %p\n",
-            e->ExceptionRecord->ExceptionCode, e->ExceptionRecord->ExceptionAddress);
+    fprintf(stderr, "\n[CRASH] host exception %08lX at %p (exe loaded at %p)\n",
+            e->ExceptionRecord->ExceptionCode, e->ExceptionRecord->ExceptionAddress, (void*)GetModuleHandleA(nullptr));
     hw_dump_recent_functions();
     hw_report();
     fflush(stderr);
@@ -101,6 +102,12 @@ static void log_to_file_if_no_console() {
     HANDLE h = GetStdHandle(STD_ERROR_HANDLE);
     if (h != nullptr && h != INVALID_HANDLE_VALUE) return;      // a console, or redirected by a test
     g_no_console = true;
+    // Started from a terminal: print there (the terminal doesn't wait for a Windows program, so the output comes
+    // after its prompt). The game still has no console window of its own.
+    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+        if (freopen("CONOUT$", "w", stderr) && freopen("CONOUT$", "w", stdout)) return;
+        FreeConsole();
+    }
     const std::string log = exe_dir() + "buriki.log", old = exe_dir() + "buriki.old.log";
     MoveFileExA(log.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING);
     if (freopen(log.c_str(), "w", stderr)) {
@@ -289,6 +296,8 @@ int main(int argc, char** argv) {
         else if (start_viewer && g_game.start_viewer) until = g_game.start_viewer();
         else if (g_settings.skip_boot) until = g_game.boot_frames;
         if (until) video_set_turbo(until);
+    } else if (start_viewer && g_game.start_viewer) {
+        g_game.start_viewer();          // headless or scripted: the same inputs, every frame drawn (tests)
     }
 
     // Watchdog: if no recompiled function or loop label is reached for 3 s, the game is
