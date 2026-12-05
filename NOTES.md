@@ -449,6 +449,10 @@ request the sound CPU gets becomes `00 81`, so the board fades out what it was p
 effects. The file is decoded once, on its own thread (16-bit stereo; anything not 44.1 kHz stereo is
 converted), kept in memory, and mixed into each frame's sound before it's output, so it pauses with
 the game and is in `--wav` recordings. The game's `00 8x` fades the file over 1.5 s.
+(2026-12-03: only `00 8x` with bit 0 set fade the music: on the board (`SAMS_JUKEBOX_PLAY`, both games) `00 81`
+and `00 83` silence the song, `00 80`, `00 82`, `00 84` leave it playing. Both games send `00 82` right after the
+song request of the versus mode select (SS64 05, Warriors Rage 0B, also when player 2 comes back in after a
+match), which had faded the file to silence while the board's music played on. `sound.cpp` `is_music_fade`.)
 Checked headless with two test tones (22.05 kHz mono WAVs, so the conversion path ran): the select
 screen played the 05 tone, the stage the 02 tone, looping, and the RAM fingerprint matched a normal run.
 **Not checked yet:** real MP3 / FLAC files, how the fades sound, a window run, the level against the

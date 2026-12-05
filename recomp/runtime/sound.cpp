@@ -332,6 +332,12 @@ extern "C" uint32_t sound_main_read(uint32_t pa) {
     return 0;
 }
 
+// 00 8x fades what bit x selects: bit 0 is the music (00 81, 00 83 fade it; 00 80, 00 82, 00 84 leave it
+// playing: checked on the board with the jukebox, both games). Only those fade an arranged-soundtrack file.
+// (2026-12-03: the mode select's 01 NN is followed at once by 00 82, which faded the file to silence while the
+// board's own music played on.)
+static bool is_music_fade(uint16_t req) { return (req >> 8) == 0x00 && (req & 0x81) == 0x81; }
+
 extern "C" void sound_main_write(uint32_t pa, uint32_t v, uint32_t mask) {
     if (!g_enabled) return;
     sound_run();
@@ -381,7 +387,7 @@ extern "C" void sound_main_write(uint32_t pa, uint32_t v, uint32_t mask) {
                 if (logreq) fprintf(stderr, "[req %u] %02X %02X\n", hw_frame_number(), req >> 8, req & 0xFF);
             }
             // A fade the game's file asks to ignore (game.h keep_music): neither the board nor the file fades.
-            if ((req >> 8) == 0x00 && (req & 0x80) && g_game.keep_music && !netplay_active() && g_game.keep_music()) {
+            if (is_music_fade(req) && g_game.keep_music && !netplay_active() && g_game.keep_music()) {
                 fprintf(stderr, "[sound] fade %04X ignored (character theme playing)\n", req);
                 return;
             }
@@ -395,7 +401,7 @@ extern "C" void sound_main_write(uint32_t pa, uint32_t v, uint32_t mask) {
                 }
             }
             if ((req >> 8) == 0x01) { if (music_request(req & 0xFF)) main_latch[0] = 0x0081; }
-            else if ((req >> 8) == 0x00 && (req & 0x80)) music_fade();
+            else if (is_music_fade(req)) music_fade();
             if (g_running) g_cpu.set_input_line(v53::V53A::LINE_IRQ5, true);
             if (netplay_active()) netplay_sound_command((uint32_t)main_latch[0] << 16 | main_latch[1]);
         }
@@ -456,7 +462,7 @@ extern "C" void sound_request(uint16_t req) {
     sound_run();
     // the arranged soundtrack applies here too (music.h)
     if ((req >> 8) == 0x01) { if (music_request(req & 0xFF)) req = 0x0081; }
-    else if ((req >> 8) == 0x00 && (req & 0x80)) music_fade();
+    else if (is_music_fade(req)) music_fade();
     sound_inject_command((uint32_t)req << 16 | 0x00C0);
 }
 
