@@ -1852,13 +1852,44 @@ column = screen x + 256 + scroll): at the band's rows only the two shadow polygo
   shows the 3D pixel, then 50% of the translucent colour over it. An opaque pixel drawn later clears it.
 - HD (`hd3d.cpp`): the shader outputs half the colour; blend state `g_bs_3dblend` adds it times the target's
   alpha to half of what's there, keeping alpha, so an empty target stays empty.
-- Translucent pixels still don't write depth. Env `BURIKI_MAME_BLEND_DEPTH=1` restores MAME's rule (both).
+- Translucent pixels didn't write depth either until 2026-12-04; they do again (see "rounded floor edge" below).
+  Env `BURIKI_MAME_BLEND_DEPTH=1` restores MAME's rule (both).
 - `SAMS_BLENDSTATS=1` prints, every 600 frames, translucent pixels by palette and model, shown (over 3D) and
   dropped (over nothing). WR fight and attract: only palette 0x410, all dropped (it's always drawn before the
   ground). SS64 attract and fight: no translucent 3D at all, so SS64 is unchanged. Not yet checked: WR's other
   stages and effects; a translucent effect drawn over plain backdrop would now be hidden.
 - Checked: software frame 3600 and an HD 4:3 window (same frame) against `BURIKI_MAME_BLEND_DEPTH=1`: the band
   under the wall is gone and the ground meets the wall in its own colour.
+
+## Warriors Rage: rounded floor edge (fixed 2026-12-04)
+
+**Symptom** (user, from capture-card video of real hardware, `H:\_archive reboot\Video\Asura Zanmaden - ... 2020-07-11
+*.mp4`: 17-01-11 and 17-25-21 the bridge stage, 17-09-57 forest, 17-11-33 field (town, torii), 17-19-56 the field at
+night): on hardware the 3D floor's far edge is an arc, curving down toward the screen's sides, with the 2D backdrop's
+own painted ground showing beyond it (clearest on the bridge stage's right side, and as the camera moves in depth). The
+recomp drew the floor as a rectangle up to a straight line across the screen. Every WR stage; not SS64 (its stages are
+whole 3D models).
+**Cause:** the camera-centred black translucent mesh drawn before the ground (palette 0x410, chunk bit 0x4000; see the
+dark band above) includes curved pieces, models 0x71CD-0x71FE, that aren't flat: they rise from just below the floor
+plane to above it (eye y -0.00488..-0.00333, floor -0.00458) along an arc that is furthest at the centre (eye z 0.0695
+on the field) and nearer at the sides (0.0682, 0.0646, 0.0588). Writing depth, they hide the ground behind them. The
+2026-11-17 attempt at the dark band stopped translucent pixels writing depth, which lost the arc. Found by logging
+every polygon's eye-space vertices for one frame (a temporary diagnostic, removed) and by rendering with
+`BURIKI_MAME_BLEND_DEPTH=1`, which shows the arc (and the dark band).
+**Fix** (`video3d.cpp`, `hd3d.cpp` `g_dss_3d_blend`): translucent pixels write depth again; their colour rule is
+unchanged (blended into 3D already drawn, nothing over empty 3D), so the arc pieces leave no colour and no dark band.
+Test switch `SAMS_BLEND_NODEPTH=1` brings back the old rule (both renderers).
+- Checked against the hardware frames (hidden 1280x960 windows, Enhanced and Original graphics, and 16:9): bridge
+  stage (1P arcade script, Asra vs Hanma, frame 3000) and field stage (versus script, frame 3000): the floor now ends
+  in the arc, with the backdrop's ground beyond it, and no darkening; fighters' shadows unchanged. Pictures in
+  `work/floor_edge/` (`cmp_bridge_hw_before_after.png`, `cmp_field_hw_before_after.png`: hardware, before, after);
+  hardware stills in `work/hwvideo/` (extracted with `C:\dev\asura\thirdparty\ffmpeg\bin\ffmpeg.exe`; the captures
+  are dark, `colorlevels=rimax=0.6:gimax=0.6:bimax=0.6` brightens them).
+- SS64: 3,000-frame fingerprint unchanged (AEA96BFD898AFBC4); SS64 draws no translucent 3D (`SAMS_BLENDSTATS=1`
+  prints nothing over 4,000 attract frames). Attract shots new vs old rule differ in a few pixels in 3 frames, the
+  same as two runs of the old rule differ from each other.
+- Testing tip: while other sessions were testing, hidden-window runs of `recomp\sams64_2.exe` ended early with an
+  empty log (cause not found); a copy of the exe under another name ran through every time.
 
 ## Dark outline round 3D shapes in Enhanced graphics (fixed 2026-11-30)
 

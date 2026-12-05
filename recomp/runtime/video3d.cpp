@@ -202,6 +202,8 @@ void stats3d_frame() {
 }
 
 const bool g_mame_blend_depth = getenv("BURIKI_MAME_BLEND_DEPTH") != nullptr;
+// Test switch: translucent pixels don't write depth (the rule from 2026-11-17 to 2026-12-04), see below.
+const bool g_blend_nodepth = getenv("SAMS_BLEND_NODEPTH") != nullptr;
 
 // Diagnostic (env SAMS_TEXLOG=dir, off by default), for exporting the textures in the game's colours:
 // which texels the rasteriser reads, per texture page, palette offset and bit depth, and the 3D palette's
@@ -325,13 +327,16 @@ void render_texture_scanline(s32 scanline, s32 startx, s32 stopx, const float* s
                 const u8 lightval = (u8)(rCorrect / 16.0f);
                 u16 color = ((rd.palOffset + paletteEntry) & 0x7ff) | (lightval << 12);
                 // DEVIATION FROM MAME (env BURIKI_MAME_BLEND_DEPTH=1 restores MAME's rule): a 50%-blended
-                // (translucent) pixel blends with the 3D already drawn there, not with the 2D picture, and
-                // doesn't write depth. Over no 3D it draws nothing. Warriors Rage draws translucent black shadow
-                // meshes that reach past the ground's far edge: blended with the 2D backdrop (MAME) they made a
-                // dark band where the floor meets the backdrop, which hardware footage doesn't show (NOTES.md).
+                // (translucent) pixel blends with the 3D already drawn there, not with the 2D picture. Over no
+                // 3D it draws nothing. Warriors Rage draws translucent black shadow meshes that reach past the
+                // ground's far edge: blended with the 2D backdrop (MAME) they made a dark band where the floor
+                // meets the backdrop, which hardware footage doesn't show (NOTES.md). It still writes depth, as
+                // in MAME: WR's curved pieces of that mesh, drawn before the ground, hide the ground behind them,
+                // which gives the floor the rounded far edge seen on hardware.
                 if (rd.blend && !g_mame_blend_depth) {
                     if (g_blendstats_on) blendstats_add(rd.palOffset & 0x7ff, g_probe_rom, (colorBuffer[x & 511] & 0x07ff) != 0);
                     if (colorBuffer[x & 511] & 0x07ff) blendBuffer[x & 511] = color;
+                    if (!g_blend_nodepth) depthBuffer[x & 511] = z;
                 } else {
                     if (rd.blend) color |= 0x800;
                     colorBuffer[x & 511] = color;
@@ -556,8 +561,7 @@ void setCameraProjectionMatrix(const u16* packet) {
     m[4] = 0.0f; m[5] = (2.0f * screenZ) / (top - bottom); m[6] = 0.0f; m[7] = 0.0f;
     m[8] = (right + left) / (right - left); m[9] = (top + bottom) / (top - bottom);
     m[10] = -((far_ + near_) / (far_ - near_)); m[11] = -1.0f;
-    m[12] = 0.0f; m[13] = 0.0f; m[14] = -((2.0f * far_ * near_) / (far_ - near_)); m[15] = 0.0f;
-}
+    m[12] = 0.0f; m[13] = 0.0f; m[14] = -((2.0f * far_ * near_) / (far_ - near_)); m[15] = 0.0f;}
 
 void recoverStandardVerts(polygon& currentPoly, int m, const u16* chunkOffset_verts, int& counter, const u16* packet) {
     currentPoly.vert[m].worldCoords[0] = uToF(chunkOffset_verts[counter++]);

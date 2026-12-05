@@ -48,7 +48,7 @@ ID3D11Buffer* g_vb = nullptr; size_t g_vb_cap = 0;
 ID3D11Buffer* g_cb = nullptr;
 ID3D11RasterizerState* g_rs = nullptr;
 ID3D11DepthStencilState* g_dss_3d = nullptr;  ID3D11DepthStencilState* g_dss_off = nullptr;
-ID3D11DepthStencilState* g_dss_3d_blend = nullptr;   // translucent triangles: depth test, no depth write (video3d.cpp)
+ID3D11DepthStencilState* g_dss_3d_blend = nullptr;   // translucent triangles (now the same as g_dss_3d unless SAMS_BLEND_NODEPTH)
 float g_hd_wide = 1.0f;   // the last frame's widescreen factor (hd3d_wide_factor)
 ID3D11BlendState* g_bs_off = nullptr;
 ID3D11BlendState* g_bs_3dblend = nullptr;   // translucent triangles: half of the 3D drawn there, none over empty
@@ -369,8 +369,9 @@ bool init_once() {
     D3D11_DEPTH_STENCIL_DESC dd = {};
     dd.DepthEnable = TRUE; dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL; dd.DepthFunc = D3D11_COMPARISON_LESS;
     if (FAILED(g_dev->CreateDepthStencilState(&dd, &g_dss_3d))) return false;
-    // As the software renderer: a 50%-blended pixel doesn't write depth unless BURIKI_MAME_BLEND_DEPTH is set
-    if (!getenv("BURIKI_MAME_BLEND_DEPTH")) dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+    // As the software renderer: a 50%-blended pixel writes depth (WR's rounded floor edge, video3d.cpp), except
+    // with the test switch SAMS_BLEND_NODEPTH (the rule before 2026-12-04)
+    if (getenv("SAMS_BLEND_NODEPTH") && !getenv("BURIKI_MAME_BLEND_DEPTH")) dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
     if (FAILED(g_dev->CreateDepthStencilState(&dd, &g_dss_3d_blend))) return false;
     dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
     dd.DepthEnable = FALSE;
