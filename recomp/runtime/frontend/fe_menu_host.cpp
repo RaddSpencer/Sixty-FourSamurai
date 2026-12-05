@@ -309,6 +309,7 @@ void fe_note_log_file(bool on) { g_log_file = on; }
 [[noreturn]] static void relaunch(wchar_t* cmd) {
     if (!g_no_save) settings_save(&g_settings, fe_path("settings.ini").c_str());
     fe_nvram_save();
+    netplay_finish();                // (before the log is let go of)
     wchar_t exe[MAX_PATH];
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
     STARTUPINFOW si = {};

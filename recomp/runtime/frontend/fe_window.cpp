@@ -391,6 +391,8 @@ void fe_wait_pump(void) {
 
 [[noreturn]] void fe_quit(void) {
     fprintf(stderr, "[video] window closed\n");
+    hw_note_exiting();
+    netplay_finish();                    // the other player hears at once
     hw_report();
     fflush(stderr);
     if (g_use_d3d) d3d_shutdown();       // leave exclusive full screen cleanly

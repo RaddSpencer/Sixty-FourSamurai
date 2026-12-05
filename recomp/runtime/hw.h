@@ -45,6 +45,10 @@ extern void (*g_fatal_hook)(const char* message);
 // caller should just wait. Stops a second message appearing while the first is still on screen.
 bool hw_fatal_claim(void);
 bool hw_fatal_busy(void);
+// The program is closing on purpose (the window was closed): the watchdog leaves it alone while the end-of-run
+// summary is written, which can take seconds.
+void hw_note_exiting(void);
+bool hw_exiting(void);
 
 // ---- setup ---------------------------------------------------------------------------
 struct HwConfig {

@@ -15,6 +15,7 @@
 #include <utility>
 #include "../game.h"
 #include "../input.h"
+#include "../netplay.h"
 
 // ---------------------------------------------------------------- palette
 #define COL_GOLD        0xE8B64CFFu
@@ -387,8 +388,8 @@ static const Item k_jb_empty[] = {
 
 // ---- the pages for games other than Buriki One (fe_game_buriki() false) ----
 // A plain arcade layout: the stick and four buttons go straight to the board's (no fight / screens split,
-// no guard, no stick jobs). Their Game page has no Buriki operator settings (they are found per game), and
-// online play is left out until it is checked on that game (netplay.cpp finds a frame by Buriki's stack).
+// no guard, no stick jobs). Their Game page has no Buriki operator settings (they are found per game). The
+// Online page is there for a game netplay.cpp knows the wait point of (netplay_supported: SS64 and WR).
 static const char* const k_scheme_std[] = {"Standard", "Custom"};
 static const char* const k_role_std[] = {"Arcade stick", "Off"};
 // fe_input.cpp's stick jobs: 0 steps, 1 attacks (the arcade stick), 2 off
@@ -607,6 +608,7 @@ static std::vector<Section> build_std_sections() {
         for (const Item& it : mv_rows(std::make_integer_sequence<int, MAX_MOVES>{})) move_items.push_back(it);
         s.push_back({"MOVES", move_items.data(), (int)move_items.size()});
     }
+    if (netplay_supported()) s.push_back({"ONLINE", k_online, NCH(k_online)});
     s.push_back({"SYSTEM", k_system, NCH(k_system)});
     return s;
 }
@@ -639,7 +641,7 @@ static const Section* sections(void) {
 static int nsect(void) {
     return fe_jukebox() ? (int)jb_sections().size() : fe_game_buriki() ? NCH(k_sections_buriki) : (int)std_sections().size();
 }
-#define NSECT 7                 // the most pages any game has (array sizes); nsect() is the running game's count
+#define NSECT 8                 // the most pages any game has (array sizes); nsect() is the running game's count
 #define MAXROWS 2048            // (the jukebox's pages list every sound the game has)
 #define FITROWS 11              // rows that fit on the panel; a longer page scrolls to keep the chosen row in view
                                 // (fewer on a page whose help needs more than two lines: draw_menu)
@@ -1043,15 +1045,22 @@ static void draw_menu(float vw, float vh) {
     float tab_x[NSECT], tab_w[NSECT];
     float lead = g_device == UI_DEV_PAD ? button_glyph(tx, ty + 18, "LB", a, 0) : key_glyph(tx, ty + 18, "Q", a);
     tx += lead + 26;
+    // 44 between tabs, less when there are many (8 pages: SS64 and WR with Moves and Online), so the last key hint
+    // stays inside the panel
+    float names_w = 0;
+    for (int i = 0; i < nsect(); i++) names_w += uip_text_w(UI_FONT_HEAD, sections()[i].name);
+    const float room = px + W - 58 - 26 - 40 - tx;   // up to the right margin, less the E / RB hint and its space
+    const float tab_gap = nsect() > 1 ? std::max(20.0f, std::min(44.0f, (room - names_w) / (nsect() - 1))) : 44.0f;
     for (int i = 0; i < nsect(); i++) {
         tab_w[i] = uip_text_w(UI_FONT_HEAD, sections()[i].name);
         tab_x[i] = tx;
         uint32_t c = i == g_sect ? COL_TEXT : COL_TEXT_DIM;
         uip_text(tx, vcenter(ty, 36, UI_FONT_HEAD), UI_FONT_HEAD, fade(c, a), sections()[i].name);
-        tx += tab_w[i] + 44;
+        tx += tab_w[i] + tab_gap;
     }
-    if (g_device == UI_DEV_PAD) button_glyph(tx - 18, ty + 18, "RB", a, 0);
-    else key_glyph(tx - 18, ty + 18, "E", a);
+    tx -= tab_gap;                                  // the end of the last tab's name
+    if (g_device == UI_DEV_PAD) button_glyph(tx + 26, ty + 18, "RB", a, 0);
+    else key_glyph(tx + 26, ty + 18, "E", a);
     if (g_tab_w == 0) { g_tab_x = tab_x[g_sect]; g_tab_w = tab_w[g_sect]; }
     uip_rect(g_tab_x, ty + 42, g_tab_w, 3, 1.5f, fade(COL_GOLD, a), fade(COL_GOLD, a), 0, 0, 0);
     uip_rect(px + 40, py + 190, W - 80, 1, 0, fade(COL_LINE, a), fade(COL_LINE, a), 0, 0, 0);
@@ -1319,8 +1328,23 @@ static void draw_dialog(float vw, float vh) {
     if (g_dlg_key[0]) {
         float fy = py + Hh - 84;
         uip_rect(px + 40, fy, W - 80, 1, 0, COL_LINE, COL_LINE, 0, 0, 0);
-        float kw = key_glyph(px + 62, fy + 44, g_dlg_key, 1);
-        uip_text(px + 62 + kw + 12, vcenter(fy + 28, 32, UI_FONT_SMALL), UI_FONT_SMALL, COL_TEXT_DIM, g_dlg_label);
+        // label "Join\tEsc\tDon't join": a second key hint after the first (netplay.cpp's questions)
+        char label[64], key2[16] = "", label2[64] = "";
+        snprintf(label, sizeof label, "%s", g_dlg_label);
+        if (char* t = strchr(label, '\t')) {
+            *t++ = 0;
+            char* t2 = strchr(t, '\t');
+            if (t2) { *t2++ = 0; snprintf(label2, sizeof label2, "%s", t2); }
+            snprintf(key2, sizeof key2, "%s", t);
+        }
+        float x = px + 62;
+        x += key_glyph(x, fy + 44, g_dlg_key, 1) + 12;
+        uip_text(x, vcenter(fy + 28, 32, UI_FONT_SMALL), UI_FONT_SMALL, COL_TEXT_DIM, label);
+        if (key2[0]) {
+            x += uip_text_w(UI_FONT_SMALL, label) + 40;
+            x += key_glyph(x, fy + 44, key2, 1) + 12;
+            uip_text(x, vcenter(fy + 28, 32, UI_FONT_SMALL), UI_FONT_SMALL, COL_TEXT_DIM, label2);
+        }
     }
 }
 

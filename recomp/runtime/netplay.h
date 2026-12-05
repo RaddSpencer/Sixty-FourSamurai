@@ -28,6 +28,8 @@ struct NetplayOptions {
 bool netplay_start(const NetplayOptions& opt, const char** error);
 
 bool netplay_active(void);
+// The running game has a known wait point (rollbacks work), so the menu offers online play.
+bool netplay_supported(void);
 bool netplay_replaying(void);     // inside a rollback: nothing is drawn, the sound board does not run
 bool netplay_is_host(void);
 
@@ -38,6 +40,9 @@ void netplay_frame(void* recomp_ctx, const void* site, bool in_irq);
 // rollback always finds a state it can load. netplay_start does it; SAMS_VBLHOLD=1 does it in an ordinary run (the
 // solo run that netplay tests compare with). No effect for a game without a known idle-loop function.
 void netplay_set_vblank_hold(void);
+// The program is about to end: the goodbye to the other player now (and the session's numbers in the log), before
+// anything slow. Also done at exit; once only.
+void netplay_finish(void);
 // input.cpp: the two players' controls for the frame that is starting (bit i = control i of input.cpp's list).
 void netplay_frame_inputs(uint16_t bits[2]);
 // The agreed clock: seconds since 1970 as the host's local time, advancing with the frame number.

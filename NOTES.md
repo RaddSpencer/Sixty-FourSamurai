@@ -1566,12 +1566,12 @@ same joiner started with `--netplay-region 0` (and even `--bios bios_us.bin`) bo
 SS64's 3,000-frame attract fingerprint is still AEA96BFD898AFBC4.
 
 Not done / open:
-- **Windowed screens not tried**: the joiner's settings screen, the region question and restart, the host's
-  waiting-screen note and toast, and "The two games went out of step" (windowed sessions now end on a mismatch).
-  Two windows on one PC: `tools\netplay_demo.bat` style, or `netplay_test.py --windowed`.
+- ~~Windowed screens not tried~~: checked 2026-12-04, see "Windowed screens" below.
 - ~~Deep rollbacks~~: fixed 2026-12-04, see "One frame-end place" below (deepest now 8-10 frames at 300 ms ping).
-- ~~`pace` untuned~~: done 2026-12-04, see "Pacing" below. The Online page is still hidden for SS64 and WR
-  (step 6) until the windowed checks are done.
+- ~~`pace` untuned~~: done 2026-12-04, see "Pacing" below.
+- ~~Online page hidden for SS64 and WR (step 6)~~: shown since 2026-12-04, after the windowed checks. It is added
+  to a game's pages when `netplay_supported()` (a known wait point: SS64, WR), before System. That makes eight
+  pages there, so the tab row narrows its gaps (44 down to 20 at most) to keep the E / RB hint inside the panel.
 - Offline-only gameplay options that a host might want online: versus reselect (WR, on by default) and 60 FPS
   fights. Both need their host-side `static` state in the save state first (step 8), then a SETTINGS flag bit.
 
@@ -1682,6 +1682,26 @@ WR 140 ms 1,030 / 1,352; delay 0 1,246 / 1,624), while stand-stills rose in four
 delay 0 8 / 4). Waits were the same (0.7-1.7 s per side at 140 ms, 4-9 s at 300 ms). So the gap is not a pacing
 lead: a copy rolls back when the *other* player's controls change, so the two test scripts' button changes
 decide it. 0.75 stays.
+
+### Windowed screens (2026-12-04)
+
+Checked with two SS64 windows on one PC (`--no-sound --set display_mode=0 --set window_size=1`, host
+`--netplay-host 7683`, joiner `--netplay-join 127.0.0.1:7683`): the region question and the restart in the host's
+region, the host's waiting screen with its address note, the joiner's settings screen, connecting, both copies in
+step, the host's end screen when the joiner closes, and "The two games went out of step" (made on purpose with
+`BURIKI_POKE=1800-1800:80300000=5A` on the joiner only: both sides OUT OF STEP at the frame-1860 comparison, both
+show the end screen, Enter restarts into ordinary play). Fixed on the way:
+- The dialogs' key hints show Esc too: a `fe_dialog_frame` label may hold a second key, `"Join\tEsc\tDon't join"`.
+- **Closing the window online crashed** (C0000005 in `hw_report`) and the other side said "lost", not "left". The
+  end-of-run summary online has ~2,200 more lines (a `1F804xxx` UNMAPPED entry per word the session's save memory
+  setup touches) and, written a line at a time, took 3-8 s. The stuck-game watchdog fired meanwhile, its
+  `hw_fatal` called `exit` on its own thread, and that exit freed the table the main thread was still printing
+  (the crash then ended the process before the goodbye went out). Now `fe_quit` says goodbye first
+  (`netplay_finish`, also before a restart lets go of the log), marks the exit as meant (`hw_note_exiting`, which
+  the watchdog checks), and `hw_report` builds the summary in memory and writes it once: the close takes ~0.1 s.
+- **"Connected" toast never seen**: it was given before the start-up ran unseen to frame 1350, and had faded by
+  then. `netplay_frame` now shows it on the first frame shown (`n.connect_toast`, once `video_turbo_active()` is
+  false).
 
 ## SS64 win quotes and 2D pictures (2026-11-17): extracted
 

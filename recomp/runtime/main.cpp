@@ -316,7 +316,7 @@ int main(int argc, char** argv) {
         int still = 0;
         for (;;) {
             std::this_thread::sleep_for(std::chrono::seconds(1));
-            if (hw_fatal_busy()) continue;                     // an error is already being reported
+            if (hw_fatal_busy() || hw_exiting()) continue;     // an error is already being reported, or the player quit
             uint64_t now = g_ticks, fe_now = fe_activity();   // the pause menu stops game time on purpose
             still = (now == last && fe_now == last_fe) ? still + 1 : 0;
             last = now;

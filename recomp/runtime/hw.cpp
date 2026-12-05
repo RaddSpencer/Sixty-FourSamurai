@@ -602,22 +602,30 @@ void hw_dump_recent_functions(void) {
 
 void hw_report(void) {
     sound_report();
-    fprintf(stderr, "\n==== hardware access summary (frame %u, %llu function calls) ====\n",
+    // Built in memory and written at once: a long table line by line took seconds in some runs (online play).
+    std::string text;
+    auto out = [&text](const char* fmt, auto... a) {
+        char line[512];
+        const int k = snprintf(line, sizeof line, fmt, a...);
+        if (k > 0) text.append(line, std::min<size_t>((size_t)k, sizeof line - 1));
+    };
+    out("\n==== hardware access summary (frame %u, %llu function calls) ====\n",
             g_frame, (unsigned long long)g_ticks);
     for (int i = 0; i < 32; i++)
-        if (g_irq_count[i]) fprintf(stderr, "  irq level %2d delivered %llu times\n", i, (unsigned long long)g_irq_count[i]);
-    for (auto& [k, n] : g_trace_counts) fprintf(stderr, "  [trace] %-60s %llu\n", k.c_str(), (unsigned long long)n);
-    for (auto& [k, n] : counted_funcs()) fprintf(stderr, "  [count] %s entered %llu times\n", k.c_str(), (unsigned long long)n);
-    fprintf(stderr, "  %-10s %-12s %10s %10s  %-10s %s\n", "phys", "region", "reads", "writes", "last write", "first seen in");
+        if (g_irq_count[i]) out("  irq level %2d delivered %llu times\n", i, (unsigned long long)g_irq_count[i]);
+    for (auto& [k, n] : g_trace_counts) out("  [trace] %-60s %llu\n", k.c_str(), (unsigned long long)n);
+    for (auto& [k, n] : counted_funcs()) out("  [count] %s entered %llu times\n", k.c_str(), (unsigned long long)n);
+    out("  %-10s %-12s %10s %10s  %-10s %s\n", "phys", "region", "reads", "writes", "last write", "first seen in");
     for (auto& [pa, s] : g_io) {
         Region* r;
         if (is_bulk(pa, &r))
-            fprintf(stderr, "  (area)     %-12s %10llu %10llu  %-10s %s\n", r->name,
+            out("  (area)     %-12s %10llu %10llu  %-10s %s\n", r->name,
                     (unsigned long long)s.reads, (unsigned long long)s.writes, "", s.first_func);
         else
-            fprintf(stderr, "  %08X   %-12s %10llu %10llu  %08X   %s\n", pa, region_name(pa),
+            out("  %08X   %-12s %10llu %10llu  %08X   %s\n", pa, region_name(pa),
                     (unsigned long long)s.reads, (unsigned long long)s.writes, s.last_write, s.first_func);
     }
+    fwrite(text.data(), 1, text.size(), stderr);
 }
 
 void hw_note_nan(const char* func, void* vctx) {
@@ -749,6 +757,9 @@ void (*g_fatal_hook)(const char* message) = nullptr;
 static std::atomic<bool> g_fatal_claimed{false};
 bool hw_fatal_claim(void) { return !g_fatal_claimed.exchange(true); }
 bool hw_fatal_busy(void) { return g_fatal_claimed.load(); }
+static std::atomic<bool> g_exiting{false};
+void hw_note_exiting(void) { g_exiting = true; }
+bool hw_exiting(void) { return g_exiting.load(); }
 
 void hw_fatal(const char* fmt, ...) {
     // Only the first fatal error is reported. A second one (the watchdog noticing that the game has

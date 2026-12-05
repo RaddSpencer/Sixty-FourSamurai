@@ -51,6 +51,7 @@ void fe_pace_skipped_frame(void);
 // ---- online play's screens (netplay.cpp) ----
 // One displayed frame of a message box over the last picture (or black before the game has drawn one).
 // Returns 1 when the player pressed Enter / A, 2 for Esc / B, else 0. Without a window: a short sleep, 0.
+// label "Join\tEsc\tDon't join" shows a second key hint after the first.
 int  fe_dialog_frame(const char* title, const char* body, const char* key, const char* label);
 // One displayed frame while the game waits for the other player: the last picture again with a notice at the
 // top; the pause menu still works. fe_stall_end() when the wait is over.

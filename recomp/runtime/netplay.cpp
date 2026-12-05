@@ -220,6 +220,7 @@ struct Net {
     // The boot (until frames can be saved steadily): no controls on either side, so neither copy waits for the
     // other there (netplay_frame). boot_end: the frame it ended (the same on both: the boot is deterministic).
     bool booting = true; uint32_t boot_end = 0, boot_run = 0;
+    bool connect_toast = false;   // "Connected" still to show (once the start-up is no longer running unseen)
     uint32_t remote_have = 0;      // theirs have arrived up to this frame
     uint32_t peer_ack = 0;         // they have ours up to this frame
     uint32_t applied = 0;          // newest frame whose controls the game has been given (on this timeline)
@@ -741,6 +742,8 @@ void netplay_set_vblank_hold(void) {
     if (g_vbl_hold_func) fprintf(stderr, "[netplay] frames end in %s (vblank hold)\n", g_vbl_hold_func);
 }
 
+void netplay_finish(void) { finish(); }
+bool netplay_supported(void) { return wait_sp_for_game() != 0; }
 bool netplay_active(void) { return n.active; }
 bool netplay_replaying(void) { return n.replaying; }
 bool netplay_is_host(void) { return n.host; }
@@ -974,7 +977,7 @@ bool netplay_start(const NetplayOptions& opt, const char** error) {
                         snprintf(ask, sizeof ask, "%s\n \nRestart in %s to join?\n(For this online game only: your own setting is not changed.)",
                                  reason, region_name(theirs));
                         for (;;) {
-                            const int k = fe_dialog_frame("THE HOST'S GAME IS IN ANOTHER LANGUAGE", ask, "Enter", "Restart and join");
+                            const int k = fe_dialog_frame("THE HOST'S GAME IS IN ANOTHER LANGUAGE", ask, "Enter", "Restart and join\tEsc\tDon't join");
                             if (k == 2) return failed(fail(""));
                             if (k == 1) break;
                         }
@@ -1010,7 +1013,7 @@ bool netplay_start(const NetplayOptions& opt, const char** error) {
                     static std::string text;
                     text = "The host's settings for this online game:\n \n" + settings_text(cfg.value, count) +
                            " \nThey apply to this game only and are not kept.";
-                    const int k = fe_dialog_frame("JOINING AN ONLINE GAME", text.c_str(), "Enter", "Join");
+                    const int k = fe_dialog_frame("JOINING AN ONLINE GAME", text.c_str(), "Enter", "Join\tEsc\tDon't join");
                     if (k == 2) return failed(fail(""));
                     if (k == 1) { accepted = true; last = -1e9; }
                     continue;
@@ -1051,13 +1054,17 @@ bool netplay_start(const NetplayOptions& opt, const char** error) {
     fprintf(stderr, "[netplay] connected: %s, input delay %d frames, settings at frame %u, wait point stack %08X\n",
             n.host ? "hosting (player 1)" : "joined (player 2)", n.delay, n.apply_frame, n.wait_sp);
     fe_dialog_off();
-    fe_toast(n.host ? "Connected: you are player 1" : "Connected: you are player 2");
+    n.connect_toast = true;
     return true;
 }
 
 void netplay_frame(void* ctx, const void* site, bool in_irq) {
     if (!n.active) return;
     const uint32_t frame = hw_frame_number();
+    if (n.connect_toast && !n.replaying && !video_turbo_active()) {   // (a toast during the unseen start-up would be gone)
+        n.connect_toast = false;
+        fe_toast(n.host ? "Connected: you are player 1" : "Connected: you are player 2");
+    }
     const bool saveable = !in_irq && n.wait_sp && (uint32_t)((recomp_context*)ctx)->r29 == n.wait_sp;
 
     if (n.replaying) {
