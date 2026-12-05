@@ -318,7 +318,7 @@ void fe_note_log_file(bool on) { g_log_file = on; }
     fe_log("restarting");
     fflush(stderr);
     d3d_shutdown();                  // give up exclusive full screen before the new copy wants it
-    // Let go of the log file first: the new copy keeps this session's log as buriki.old.log and starts its own,
+    // Let go of the log file first: the new copy keeps this session's log as <game>.old.log and starts its own,
     // which it can't do while this copy still has the file open.
     if (g_log_file) freopen("NUL", "w", stderr);
     if (CreateProcessW(exe, cmd, nullptr, nullptr, g_log_file ? FALSE : TRUE, 0, nullptr, nullptr, &si, &pi)) {

@@ -1,6 +1,6 @@
 """Build the selected game's big-endian program image and its RAM code image from the MAME ROM set.
 
-Usage: build_image_sams.py <game zip> <work dir>
+Usage: build_image_sams.py <game zip, or a folder of its files> <work dir>
 Writes <work>/<game>_program_be.bin (the whole program ROM as the CPU sees it at 0x04000000) and
 <work>/<game>_code_<vram>.bin (the block the loader copies to the start of the code range).
 Checks the header names the game, so a wrong zip fails early.
@@ -11,15 +11,20 @@ from games import GAME, G
 
 zip_path, work = sys.argv[1:3]
 os.makedirs(work, exist_ok=True)
-z = zipfile.ZipFile(zip_path)
-names = {os.path.basename(n): n for n in z.namelist()}
+if os.path.isdir(zip_path):   # a folder of the set's files under their MAME names (the installer's, checked by CRC)
+    names = {n: os.path.join(zip_path, n) for n in os.listdir(zip_path)}
+    read = lambda n: open(n, 'rb').read()
+else:
+    z = zipfile.ZipFile(zip_path)
+    names = {os.path.basename(n): n for n in z.namelist()}
+    read = z.read
 
 prg = bytearray(0x800000 * len(G['prg']))
 for k, (hi_name, lo_name) in enumerate(G['prg']):
     for side, name in ((2, hi_name), (0, lo_name)):
         if name not in names:
             sys.exit('%s is missing %s' % (zip_path, name))
-        data = z.read(names[name])
+        data = read(names[name])
         base = 0x800000 * k + side
         end = 0x800000 * (k + 1)
         # 16-bit words, byte-swapped, into every other 16-bit slot of a big-endian region.

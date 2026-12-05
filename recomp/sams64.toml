@@ -16,7 +16,7 @@ uses_mips3_float_mode = true
 [patches]
 # Low-level CPU control functions (see kernel_funcs.txt). Rewritten by hand in the runtime.
 ignored = [
-    "func_800C9F90",  # write a TLB entry (same job as Buriki's func_800C5C90)
+    "func_800C9F90",  # write a TLB entry (the runtime's kernel.cpp does it)
     "func_800CA018",  # cache mode (Config)
     "func_800CA03C",  # cache mode (Config)
     "func_800CA09C",  # cache line flush (cache instructions only)

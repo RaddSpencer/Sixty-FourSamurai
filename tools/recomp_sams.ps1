@@ -96,7 +96,7 @@ try {
     $objs = @(Get-ChildItem $obj -Filter gen_*.o | ForEach-Object FullName) + @($files | ForEach-Object { & $objOf $_ })
     # d3d11/dxgi: presentation; ole32: menu art (WIC). The shader compiler (d3dcompiler_47.dll) is loaded at run time.
     # -mwindows: a Windows program, as installed: no console window of its own (main.cpp prints to the terminal it was
-    # started from, or to a redirected stderr, else to buriki.log).
+    # started from, or to a redirected stderr, else to <game>.log).
     & clang++ $objs -o "$Game.exe" -static -mwindows -luser32 -lgdi32 -lwinmm -ld3d11 -ldxgi -lole32 -lwindowscodecs -ldinput8 -ldxguid -lws2_32 -lshell32 -lmfplat -lmfreadwrite -lmfuuid 2>&1 | Select-Object -First 30
     if ($LASTEXITCODE) { throw "link failed" }
     "built recomp\$Game.exe"

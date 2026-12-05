@@ -264,14 +264,14 @@ void fe_window_open(void) {
     wc.hInstance = GetModuleHandleA(nullptr);
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
-    wc.lpszClassName = "BurikiRecomp";
+    wc.lpszClassName = "HNG64Recomp";
     RegisterClassA(&wc);
     int ws = g_settings.window_size >= 0 && g_settings.window_size < k_nsizes ? g_settings.window_size : 2;
     int ww0, wh0;
     video_window_size(ws, &ww0, &wh0);
     RECT r = {0, 0, ww0, wh0};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    g_wnd = CreateWindowA("BurikiRecomp", g_game.title, WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+    g_wnd = CreateWindowA("HNG64Recomp", g_game.title, WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                           r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
     QueryPerformanceFrequency(&g_freq);
     timeBeginPeriod(1);              // 1 ms Sleep granularity (default is ~15.6 ms)

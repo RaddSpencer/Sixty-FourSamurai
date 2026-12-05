@@ -1,4 +1,4 @@
-// ---- Buriki One runtime: memory access goes through hw_mem.h instead of raw rdram ----
+// ---- HNG64 runtime: memory access goes through hw_mem.h instead of raw rdram ----
 // (Replaces N64Recomp's direct "rdram + address - 0x80000000" macros. The rdram argument
 // is unused; all memory lives in the runtime.)
 #include "hw_mem.h"
@@ -111,5 +111,5 @@ static inline void do_sdr(uint8_t* rdram, gpr offset, gpr reg, gpr val) {
     mem_w32(dword_address + 0, (uint32_t)(ret >> 32));
     mem_w32(dword_address + 4, (uint32_t)ret);
 }
-// ---- end of Buriki One memory section ----
+// ---- end of the HNG64 runtime's memory section ----
 

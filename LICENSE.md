@@ -1,13 +1,17 @@
 # Licences
 
-This project contains no game data and nothing made from the game. Buriki One and Hyper Neo Geo 64 are
-trademarks of their owners; this is an unofficial fan project.
+This project (Sixty-Four Samurai) contains no game data and nothing made from the games. Samurai Shodown,
+Samurai Shodown 64 and Hyper Neo Geo 64 are trademarks of their owners; this is an unofficial fan project.
+
+Sixty-Four Samurai grew from ReBuriki (https://github.com/QuietClubGames/ReBuriki), a PC recompilation of
+another Hyper Neo Geo 64 game: its runtime, front end, installer and tools are this project's starting point.
 
 ## This project's own code
 
 Everything not listed below: MIT License.
 
     Copyright (c) 2026 The ReBuriki project
+    Copyright (c) 2026 RaddSpencer (Sixty-Four Samurai)
 
     Permission is hereby granted, free of charge, to any person obtaining a copy
     of this software and associated documentation files (the "Software"), to deal

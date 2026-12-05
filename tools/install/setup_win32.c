@@ -1,10 +1,12 @@
 /*
- * Setup: builds Buriki One for PC from the player's own ROMs and installs it.
+ * Setup: builds Samurai Shodown 64 and Warriors Rage for PC from the player's own ROMs and installs them.
  *
- * Adapted from ReLayer's Setup (tools/install/setup_win32.c), Copyright (c) 2026 The ReLayer project, MIT License
- * (licenses/ReLayer-MIT.txt). Changes: two ROM sets (the game and the Hyper Neo Geo 64 system ROMs), a dark
- * window drawn by Setup itself with an optional picture down its right-hand side, names from product.h (written
- * by make_package.py from product.py).
+ * Adapted from ReBuriki's Setup (https://github.com/QuietClubGames/ReBuriki, MIT License), itself adapted from
+ * ReLayer's Setup, Copyright (c) 2026 The ReLayer project, MIT License (licenses/ReLayer-MIT.txt). Changes: the
+ * game ROM sets plus the Hyper Neo Geo 64 system ROMs, one or two games built and given shortcuts, a dark window
+ * drawn by Setup itself with the title logo on its right-hand side, names from product.h (written by
+ * make_package.py from product.py), and an uninstaller that runs from a copy in the temp folder (so it can remove
+ * its own folder without a script).
  *
  * Layout of the Setup folder (made by tools/install/make_package.py):
  *     Setup.exe
@@ -12,7 +14,7 @@
  *     files/clang/       64-bit clang++ + linker + Windows and C++ headers/libraries
  *     files/n64recomp/   N64Recomp.exe (the MIPS-to-C translator) and its recomp.h
  *     files/source/      this project's source (no ROM data)
- *     files/setup_art.png (optional) the picture on the right of the window
+ *     files/title_art.png (optional) the title logo on the right of the window (PNG with alpha)
  *
  * Setup runs files/source/tools/install/build_from_rom.py, shows its "@@progress" lines, writes everything
  * else to <install folder>/setup.log, then adds shortcuts and an "Apps & features" entry (per user, no admin).
@@ -24,7 +26,8 @@
  *
  * Command line (for testing):  /rom=<zip> /bios=<zip> /dest=<folder> /silent /noshortcuts /noregister /shot=<bmp>
  * Uninstall:  /uninstall  (or just running the copy named Uninstall.exe), with /silent for no questions
- * (settings are kept) and /purge to delete the settings and saves as well.
+ * (settings are kept) and /purge to delete the settings and saves as well. Uninstall.exe copies itself to the temp
+ * folder and runs that copy with /dir=<install folder>, which removes the games and then Uninstall.exe itself.
  */
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
@@ -41,7 +44,12 @@
 #include <stdlib.h>
 #include <wchar.h>
 
-#include "product.h"     /* P_PRODUCT, P_GAME, P_EXE, P_PUBLISHER, P_DISPLAY, P_VERSION: wide string literals */
+#include "product.h"     /* P_PRODUCT, P_GAME, P_EXE1/2, P_NAME1/2, P_PUBLISHER, P_DISPLAY, P_VERSION, P_CLASS */
+
+/* the games Setup may install (the build reports the ones it did with "@@game") */
+static const wchar_t *const k_exes[] = {P_EXE1, P_EXE2};
+static const wchar_t *const k_names[] = {P_NAME1, P_NAME2};
+#define N_GAMES 2
 
 #define APP_TITLE P_PRODUCT L" Setup"
 #define UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" P_PRODUCT
@@ -90,8 +98,10 @@ static wchar_t g_setup_dir[MAX_PATH], g_files[MAX_PATH];
 static HANDLE g_job, g_child;
 static volatile LONG g_running;
 static wchar_t g_error[1024], g_done_exe[MAX_PATH], g_log_path[MAX_PATH];
-static wchar_t g_status[1200] = L"Setup makes the game from your ROMs on this PC. It takes a minute or two (longer on an "
-                                L"older PC) and needs about 500 MB of free space.";
+static wchar_t g_built_exe[N_GAMES][MAX_PATH], g_built_name[N_GAMES][128];   /* "@@game" lines */
+static int g_built_n;
+static wchar_t g_status[1200] = L"Setup makes the games from your ROMs on this PC. It takes a few minutes (longer on an "
+                                L"older PC) and needs about 2 GB of free space while it works.";
 static int g_pct;
 static int g_want_desktop = 1, g_want_startmenu = 1;
 static int g_state;     /* 0 = ready, 1 = installing, 2 = finished, 3 = failed */
@@ -109,15 +119,16 @@ static int file_exists(const wchar_t *p) {
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
-/* ------------------------------------------------------------------ the picture (files/setup_art.png) */
+/* ------------------------------------------------------------------ the title logo (files/title_art.png) */
 static const GUID k_wic_clsid = {0xcacaf262, 0x9370, 0x4615, {0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a}};
 static const GUID k_wic_iid = {0xec5ec8a9, 0xc395, 0x4314, {0x9c, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70}};
 static const GUID k_wic_bgra = {0x6fddc324, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x0e}};
 
-/* Open the picture. With pixels == NULL only its size is read; otherwise it is scaled to w x h BGRA pixels. */
+/* Open the picture. With pixels == NULL only its size is read; otherwise it is scaled to w x h BGRA pixels
+ * (straight alpha). */
 static int load_art(UINT *iw, UINT *ih, uint32_t *pixels, int w, int h) {
     wchar_t art[MAX_PATH];
-    path_join(art, g_files, L"setup_art.png");
+    path_join(art, g_files, L"title_art.png");
     if (!file_exists(art)) return 0;
     IWICImagingFactory *f = NULL;
     IWICBitmapDecoder *dec = NULL;
@@ -148,18 +159,16 @@ static int load_art(UINT *iw, UINT *ih, uint32_t *pixels, int w, int h) {
     return ok;
 }
 
-/* How wide the picture is shown: as tall as the window, in its own shape, within sensible limits. */
+/* The logo gets a column of its own on the right. */
 static void measure_art(void) {
     UINT iw, ih;
     if (!load_art(&iw, &ih, NULL, 0, 0)) return;
-    g_art_w = (int)((double)WIN_H * iw / ih + 0.5);
-    if (g_art_w < 200) g_art_w = 200;
-    if (g_art_w > 520) g_art_w = 520;
+    g_art_w = 420;
     g_win_w = COL_X + COL_W + COL_X - ART_OVERLAP + g_art_w;
 }
 
-/* The background: the menu's dark panel; with a picture, it runs down the right-hand side under a dark overlay
- * that is solid at the picture's left edge (so it grows out of the panel) and lightest at the window's edge. */
+/* The background: the menu's dark panel with a faint gold light from the right, and the title logo whole in the
+ * right-hand column (scaled to fit, blended by its own alpha: nothing of it is cropped or tinted). */
 static HBITMAP make_background(int w, int h) {
     BITMAPINFO bi = {{sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB}};
     void *bits;
@@ -169,41 +178,39 @@ static HBITMAP make_background(int w, int h) {
     const int br = GetRValue(C_BG), bg = GetGValue(C_BG), bb = GetBValue(C_BG);
     for (int i = 0; i < w * h; i++) px[i] = (uint32_t)(br << 16 | bg << 8 | bb);
 
-    int aw = S(g_art_w), ok = 0;
-    uint32_t *art = NULL;
-    if (aw > 0 && aw <= w) {
+    /* a faint gold light from the right, as on the menu's plain panel */
+    for (int y = 0; y < h; y++)
+        for (int x = w / 2; x < w; x++) {
+            float t = (float)(x - w / 2) / (float)(w / 2), k = t * t * 0.10f * (1.0f - 0.6f * (float)y / (float)h);
+            int r = (int)(0xE8 * k + br * (1 - k)), g = (int)(0xB6 * k + bg * (1 - k)), b = (int)(0x4C * k + bb * (1 - k));
+            px[y * w + x] = (uint32_t)(r << 16 | g << 8 | b);
+        }
+
+    int aw = S(g_art_w - ART_OVERLAP), margin = S(24);
+    if (aw > 2 * margin && aw <= w) {
         UINT iw, ih;
         if (load_art(&iw, &ih, NULL, 0, 0)) {
-            /* cover aw x h: scale to the height, or to the width if that leaves a gap, and centre the crop */
-            int sw = (int)((double)h * iw / ih + 0.5), sh = h;
-            if (sw < aw) { sw = aw; sh = (int)((double)aw * ih / iw + 0.5); }
-            art = malloc((size_t)sw * sh * 4);
+            /* contain: as wide as the column allows (less a margin), no taller than the window, centred */
+            int box_w = aw - 2 * margin, box_h = h - 2 * margin;
+            int sw = box_w, sh = (int)((double)box_w * ih / iw + 0.5);
+            if (sh > box_h) { sh = box_h; sw = (int)((double)box_h * iw / ih + 0.5); }
+            uint32_t *art = sw > 0 && sh > 0 ? malloc((size_t)sw * sh * 4) : NULL;
             if (art && load_art(&iw, &ih, art, sw, sh)) {
-                int ox = (sw - aw) / 2, oy = (sh - h) / 4, x0 = w - aw;
-                for (int y = 0; y < h; y++)
-                    for (int x = 0; x < aw; x++) {
-                        /* how much of the picture shows: 0 at its left edge, rising smoothly, a little less
-                         * towards the bottom where the buttons' row ends */
-                        float t = (float)x / (float)aw, k = t < 0.5f ? t / 0.5f : 1.0f;
-                        k = k * k * (3 - 2 * k) * 0.80f * (1.0f - 0.30f * (float)y / (float)h);
-                        uint32_t c = art[(y + oy) * sw + x + ox];
-                        int r = (int)(((c >> 16) & 255) * k + br * (1 - k)), g = (int)(((c >> 8) & 255) * k + bg * (1 - k)),
-                            b = (int)((c & 255) * k + bb * (1 - k));
-                        px[y * w + x0 + x] = (uint32_t)(r << 16 | g << 8 | b);
+                int x0 = w - aw + (aw - sw) / 2, y0 = (h - sh) / 2 - S(20);
+                if (y0 < 0) y0 = 0;
+                for (int y = 0; y < sh && y0 + y < h; y++)
+                    for (int x = 0; x < sw; x++) {
+                        uint32_t c = art[y * sw + x], d = px[(y0 + y) * w + x0 + x];
+                        unsigned a = c >> 24;
+                        if (!a) continue;
+                        unsigned r = (((c >> 16) & 255) * a + ((d >> 16) & 255) * (255 - a)) / 255,
+                                 g = (((c >> 8) & 255) * a + ((d >> 8) & 255) * (255 - a)) / 255,
+                                 b = ((c & 255) * a + (d & 255) * (255 - a)) / 255;
+                        px[(y0 + y) * w + x0 + x] = r << 16 | g << 8 | b;
                     }
-                ok = 1;
             }
+            free(art);
         }
-    }
-    free(art);
-    if (!ok) {
-        /* no picture: a faint gold light from the right, as on the menu's plain panel */
-        for (int y = 0; y < h; y++)
-            for (int x = w / 2; x < w; x++) {
-                float t = (float)(x - w / 2) / (float)(w / 2), k = t * t * 0.10f * (1.0f - 0.6f * (float)y / (float)h);
-                int r = (int)(0xE8 * k + br * (1 - k)), g = (int)(0xB6 * k + bg * (1 - k)), b = (int)(0x4C * k + bb * (1 - k));
-                px[y * w + x] = (uint32_t)(r << 16 | g << 8 | b);
-            }
     }
     return bmp;
 }
@@ -236,6 +243,15 @@ static void handle_line(char *line) {
     } else if (!strncmp(line, "@@error ", 8)) {
         wchar_t *w = utf8_to_wide(line + 8);
         wcsncpy(g_error, w, 1023);
+        free(w);
+    } else if (!strncmp(line, "@@game ", 7) && g_built_n < N_GAMES) {   /* "<exe>|<shortcut name>" */
+        wchar_t *w = utf8_to_wide(line + 7), *bar = wcschr(w, L'|');
+        if (bar) {
+            *bar = 0;
+            wcsncpy(g_built_exe[g_built_n], w, MAX_PATH - 1);
+            wcsncpy(g_built_name[g_built_n], bar + 1, 127);
+            g_built_n++;
+        }
         free(w);
     } else if (!strncmp(line, "@@done ", 7)) {
         wchar_t *w = utf8_to_wide(line + 7);
@@ -350,15 +366,16 @@ static int start_build(const wchar_t *rom, const wchar_t *bios, const wchar_t *d
 }
 
 /* ------------------------------------------------------------------ shortcuts, Apps & features, uninstall */
-static void make_shortcut(int csidl, const wchar_t *exe, const wchar_t *dir) {
-    wchar_t folder[MAX_PATH], lnk[MAX_PATH];
+static void make_shortcut(int csidl, const wchar_t *exe, const wchar_t *dir, const wchar_t *name) {
+    wchar_t folder[MAX_PATH], lnk[MAX_PATH], desc[256];
     if (FAILED(SHGetFolderPathW(NULL, csidl, NULL, 0, folder))) return;
-    path_join(lnk, folder, P_PRODUCT L".lnk");
+    swprintf(lnk, MAX_PATH, L"%ls\\%ls.lnk", folder, name);
+    swprintf(desc, 256, L"%ls (%ls)", name, P_PRODUCT);
     IShellLinkW *sl;
     if (FAILED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&sl))) return;
     IShellLinkW_SetPath(sl, exe);
     IShellLinkW_SetWorkingDirectory(sl, dir);
-    IShellLinkW_SetDescription(sl, P_PRODUCT L": " P_GAME L" on PC");
+    IShellLinkW_SetDescription(sl, desc);
     IPersistFile *pf;
     if (SUCCEEDED(IShellLinkW_QueryInterface(sl, &IID_IPersistFile, (void **)&pf))) {
         IPersistFile_Save(pf, lnk, TRUE);
@@ -368,10 +385,10 @@ static void make_shortcut(int csidl, const wchar_t *exe, const wchar_t *dir) {
 }
 
 /* Removes the shortcut only if it starts the game in `dir` (another install's shortcut is left alone). */
-static void remove_shortcut(int csidl, const wchar_t *dir) {
+static void remove_shortcut(int csidl, const wchar_t *dir, const wchar_t *name, const wchar_t *exe) {
     wchar_t folder[MAX_PATH], lnk[MAX_PATH], target[MAX_PATH] = L"", mine[MAX_PATH];
     if (FAILED(SHGetFolderPathW(NULL, csidl, NULL, 0, folder))) return;
-    path_join(lnk, folder, P_PRODUCT L".lnk");
+    swprintf(lnk, MAX_PATH, L"%ls\\%ls.lnk", folder, name);
     if (!file_exists(lnk)) return;
     IShellLinkW *sl;
     if (FAILED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&sl))) return;
@@ -381,8 +398,18 @@ static void remove_shortcut(int csidl, const wchar_t *dir) {
         IPersistFile_Release(pf);
     }
     IShellLinkW_Release(sl);
-    path_join(mine, dir, P_EXE);
+    path_join(mine, dir, exe);
     if (!_wcsicmp(target, mine)) DeleteFileW(lnk);
+}
+
+/* Is one of the games installed in `dir`? */
+static int has_game(const wchar_t *dir) {
+    wchar_t p[MAX_PATH];
+    for (int i = 0; i < N_GAMES; i++) {
+        path_join(p, dir, k_exes[i]);
+        if (file_exists(p)) return 1;
+    }
+    return 0;
 }
 
 static void reg_str(HKEY k, const wchar_t *name, const wchar_t *v) {
@@ -403,7 +430,7 @@ static void register_uninstall(const wchar_t *dest, const wchar_t *exe) {
     reg_str(k, L"InstallLocation", dest);
     reg_str(k, L"UninstallString", cmd);
     reg_str(k, L"Publisher", P_PUBLISHER);
-    DWORD one = 1, kb = 180 * 1024;                 /* the game and its unpacked ROM data */
+    DWORD one = 1, kb = 600 * 1024;                 /* the games and their unpacked ROM data */
     RegSetValueExW(k, L"NoModify", 0, REG_DWORD, (const BYTE *)&one, sizeof one);
     RegSetValueExW(k, L"NoRepair", 0, REG_DWORD, (const BYTE *)&one, sizeof one);
     RegSetValueExW(k, L"EstimatedSize", 0, REG_DWORD, (const BYTE *)&kb, sizeof kb);
@@ -435,11 +462,29 @@ static void delete_scratch(const wchar_t *dir) {
     if (file_exists(mark)) delete_tree(dir, L"_build");
 }
 
+/* Uninstall.exe can't delete itself or its folder while it runs. So instead of a script that deletes it after it
+ * ends, it copies itself to the temp folder and runs the copy, which does the work (and removes Uninstall.exe once
+ * the original has ended). The copy stays in the temp folder, as other uninstallers' do. Returns 1 if the copy was
+ * started (this one just ends). */
+static int run_from_temp(const wchar_t *dir, int quiet, int purge) {
+    wchar_t self[MAX_PATH], tmp[MAX_PATH], copy[MAX_PATH], cmd[3 * MAX_PATH];
+    GetModuleFileNameW(NULL, self, MAX_PATH);
+    if (!GetTempPathW(MAX_PATH, tmp)) return 0;
+    swprintf(copy, MAX_PATH, L"%lsSixtyFourSamurai-Uninstall.exe", tmp);
+    if (!CopyFileW(self, copy, FALSE)) return 0;
+    swprintf(cmd, 3 * MAX_PATH, L"\"%ls\" /uninstall%ls%ls \"/dir=%ls\"", copy, quiet ? L" /silent" : L"",
+             purge ? L" /purge" : L"", dir);
+    STARTUPINFOW si = {sizeof si};
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessW(copy, cmd, NULL, NULL, FALSE, 0, NULL, tmp, &si, &pi)) return 0;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 1;
+}
+
 /* quiet: no questions and no message (settings are kept unless purge). */
 static int uninstall(const wchar_t *dir, int quiet, int purge) {
-    wchar_t game[MAX_PATH];
-    path_join(game, dir, P_EXE);
-    if (!file_exists(game)) {          /* not an install folder: never delete things from anywhere else */
+    if (!has_game(dir)) {              /* not an install folder: never delete things from anywhere else */
         if (!quiet) MessageBoxW(NULL, P_PRODUCT L" isn't installed in this folder.", P_PRODUCT, MB_OK | MB_ICONINFORMATION);
         return 1;
     }
@@ -449,26 +494,30 @@ static int uninstall(const wchar_t *dir, int quiet, int purge) {
                 MessageBoxW(NULL, L"Also delete your settings, controls and the game's saved settings and scores?\n\n"
                                   L"Choose No to keep them for next time.",
                             P_PRODUCT, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
-    static const wchar_t *files[] = {P_EXE, L"setup.log", L"buriki.log", L"buriki.old.log", L"nvram.bin.tmp",
+    static const wchar_t *files[] = {P_EXE1, P_EXE2, L"setup.log", L"sams64.log", L"sams64.old.log", L"sams64_2.log",
+                                     L"sams64_2.old.log", L"nvram.bin.tmp", L"nvram_sams64_2.bin.tmp",
                                      L"menu_art.png", L"menu_art.jpg", L"menu_art.jpeg"};
     for (unsigned i = 0; i < sizeof files / sizeof files[0]; i++) delete_in(dir, files[i]);
-    /* folders: the ROM data unpacked from the player's sets (just the two folders Setup made; "roms" itself only
-     * if that leaves it empty), a build that was interrupted, and the log folder the NVIDIA driver leaves in the
-     * folder a game runs from */
+    /* folders: the ROM data unpacked from the player's sets (just the folders Setup made; "roms" itself only if
+     * that leaves it empty), a build that was interrupted, and the log folder the NVIDIA driver leaves in the
+     * folder a game runs from. A music folder the player added is theirs and stays. */
     wchar_t roms[MAX_PATH];
     path_join(roms, dir, L"roms");
-    delete_tree(roms, L"buriki");
+    delete_tree(roms, L"sams64");
+    delete_tree(roms, L"sams64_2");
     delete_tree(roms, L"hng64");
     RemoveDirectoryW(roms);
     delete_scratch(dir);
     delete_tree(dir, L"NVIDIA Corporation");
     if (saves) {
-        delete_in(dir, L"settings.ini");
-        delete_in(dir, L"controls.ini");
-        delete_in(dir, L"nvram.bin");
+        static const wchar_t *mine[] = {L"settings.ini", L"controls.ini", L"nvram.bin", L"nvram_sams64_2.bin",
+                                        L"movelist.ini", L"movelist_sams64_2.ini", L"tracks.ini", L"tracks_sams64_2.ini"};
+        for (unsigned i = 0; i < sizeof mine / sizeof mine[0]; i++) delete_in(dir, mine[i]);
     }
-    remove_shortcut(CSIDL_DESKTOPDIRECTORY, dir);
-    remove_shortcut(CSIDL_PROGRAMS, dir);
+    for (int i = 0; i < N_GAMES; i++) {
+        remove_shortcut(CSIDL_DESKTOPDIRECTORY, dir, k_names[i], k_exes[i]);
+        remove_shortcut(CSIDL_PROGRAMS, dir, k_names[i], k_exes[i]);
+    }
     /* the Apps entry: only if it is this folder's (an older install elsewhere mustn't remove a newer one's) */
     HKEY k;
     if (!RegOpenKeyExW(HKEY_CURRENT_USER, UNINSTALL_KEY, 0, KEY_READ, &k)) {
@@ -482,17 +531,12 @@ static int uninstall(const wchar_t *dir, int quiet, int purge) {
         MessageBoxW(NULL, saves ? P_PRODUCT L" has been removed." :
                                   P_PRODUCT L" has been removed. Your settings were kept in its folder.",
                     P_PRODUCT, MB_OK | MB_ICONINFORMATION);
-    /* this program is <dir>\Uninstall.exe and can't delete itself while running: a hidden cmd does it after */
-    wchar_t cmd[3 * MAX_PATH], sysdir[MAX_PATH];
-    GetSystemDirectoryW(sysdir, MAX_PATH);
-    swprintf(cmd, 3 * MAX_PATH, L"\"%ls\\cmd.exe\" /c ping 127.0.0.1 -n 3 > nul & del \"%ls\\Uninstall.exe\" & rmdir \"%ls\"",
-             sysdir, dir, dir);
-    STARTUPINFOW si = {sizeof si};
-    PROCESS_INFORMATION pi;
-    if (CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, sysdir, &si, &pi)) {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-    }
+    /* This is the temp-folder copy (run_from_temp): Uninstall.exe in the install folder has ended, or is about to.
+     * Then the folder itself, if nothing of the player's is left in it. */
+    wchar_t un[MAX_PATH];
+    path_join(un, dir, L"Uninstall.exe");
+    for (int i = 0; i < 50 && file_exists(un) && !DeleteFileW(un); i++) Sleep(100);
+    RemoveDirectoryW(dir);
     return 0;
 }
 
@@ -533,6 +577,24 @@ static void browse_zip(HWND edit, const wchar_t *title) {
     if (GetOpenFileNameW(&of)) SetWindowTextW(edit, file);
 }
 
+/* hng64.zip next to the game's zip, when no system ROM is chosen yet (MAME keeps the sets in one folder). */
+static void bios_beside(const wchar_t *rom, wchar_t *bios) {
+    wchar_t p[MAX_PATH];
+    const wchar_t *slash = wcsrchr(rom, L'\\');
+    if (bios[0] || !slash || slash - rom + 11 >= MAX_PATH) return;
+    wcsncpy(p, rom, slash - rom + 1);
+    wcscpy(p + (slash - rom + 1), L"hng64.zip");
+    if (file_exists(p)) wcscpy(bios, p);
+}
+
+static void browse_game_zip(void) {
+    wchar_t rom[MAX_PATH], bios[MAX_PATH];
+    browse_zip(g_rom, L"Choose your " P_GAME L" ROM (sams64.zip or sams64_2.zip)");
+    GetWindowTextW(g_rom, rom, MAX_PATH);
+    GetWindowTextW(g_bios, bios, MAX_PATH);
+    if (!bios[0]) { bios_beside(rom, bios); if (bios[0]) SetWindowTextW(g_bios, bios); }
+}
+
 static void browse_dest(void) {
     IFileOpenDialog *d;
     if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog, (void **)&d)))
@@ -561,12 +623,11 @@ static void browse_dest(void) {
 }
 
 /* Does the folder hold anything that isn't Setup's? (No game exe, and more than a stopped install's leftovers.)
- * Setup replaces roms\buriki, roms\hng64 and _build inside its install folder, so it only installs into a folder
- * that is new, empty, or already this game's. build_from_rom.py checks the same. */
+ * Setup replaces roms\sams64, roms\sams64_2, roms\hng64 and _build inside its install folder, so it only installs
+ * into a folder that is new, empty, or already these games'. build_from_rom.py checks the same. */
 static int has_other_files(const wchar_t *dir) {
     wchar_t p[MAX_PATH];
-    path_join(p, dir, P_EXE);
-    if (file_exists(p)) return 0;
+    if (has_game(dir)) return 0;
     swprintf(p, MAX_PATH, L"%ls\\_build\\.setup-scratch", dir);
     int scratch_ok = file_exists(p);
     path_join(p, dir, L"*");
@@ -597,7 +658,7 @@ static void go(void) {
     GetWindowTextW(g_bios, bios, MAX_PATH);
     GetWindowTextW(g_dest, dest, MAX_PATH);
     if (!file_exists(rom)) {
-        if (!g_silent) MessageBoxW(g_wnd, L"Choose your " P_GAME L" ROM first: the MAME set buriki.zip.", APP_TITLE, MB_OK | MB_ICONINFORMATION);
+        if (!g_silent) MessageBoxW(g_wnd, L"Choose your game ROM first: the MAME set sams64.zip or sams64_2.zip.", APP_TITLE, MB_OK | MB_ICONINFORMATION);
         else g_exit_code = 2, DestroyWindow(g_wnd);
         return;
     }
@@ -639,6 +700,7 @@ static void go(void) {
     }
     g_error[0] = 0;
     g_done_exe[0] = 0;
+    g_built_n = 0;
     g_pct = 0;
     set_status(L"Starting");
     set_state(1);
@@ -656,13 +718,21 @@ static void finished(DWORD code) {
     if (code == 0 && g_done_exe[0]) {
         wchar_t dest[MAX_PATH];
         GetWindowTextW(g_dest, dest, MAX_PATH);
-        if (!g_no_shortcuts) {
-            if (g_want_desktop) make_shortcut(CSIDL_DESKTOPDIRECTORY, g_done_exe, dest);
-            if (g_want_startmenu) make_shortcut(CSIDL_PROGRAMS, g_done_exe, dest);
-        }
+        if (!g_no_shortcuts)
+            for (int i = 0; i < g_built_n; i++) {
+                if (g_want_desktop) make_shortcut(CSIDL_DESKTOPDIRECTORY, g_built_exe[i], dest, g_built_name[i]);
+                if (g_want_startmenu) make_shortcut(CSIDL_PROGRAMS, g_built_exe[i], dest, g_built_name[i]);
+            }
         if (!g_no_register) register_uninstall(dest, g_done_exe);
         g_pct = 100;
-        set_status(L"Installed. Press Play to start (Back + Start or Tab opens the menu in game).");
+        wchar_t msg[600];
+        if (g_built_n > 1)
+            swprintf(msg, 600, L"Installed %ls and %ls. Press Play to start %ls; each game has its own shortcut. "
+                     L"(Back + Start or Tab opens the menu in game.)", g_built_name[0], g_built_name[1], g_built_name[0]);
+        else
+            swprintf(msg, 600, L"Installed %ls. Press Play to start (Back + Start or Tab opens the menu in game).",
+                     g_built_n ? g_built_name[0] : P_GAME);
+        set_status(msg);
         set_state(2);
         g_exit_code = 0;
     } else {
@@ -807,10 +877,10 @@ static void paint_dc(HWND h, HDC out) {
     HBRUSH gold = CreateSolidBrush(C_GOLD);
     RECT bar = {S(COL_X), S(78), S(COL_X + 64), S(78 + 4)};
     FillRect(dc, &bar, gold);
-    text_at(dc, g_font_sub, C_DIM, COL_X, 94, P_GAME L" on PC: setup");
+    text_at(dc, g_font_sub, C_DIM, COL_X, 94, P_GAME L" and Warriors Rage on PC: setup, " P_VERSION);
 
     row(dc, ROW1_Y, L"Your " P_GAME L" ROM",
-        L"The MAME set buriki.zip (" P_GAME L", rev. B). It is checked before anything is installed.", g_rom);
+        L"sams64.zip or sams64_2.zip (Warriors Rage). The other game's zip in the same folder is installed too.", g_rom);
     row(dc, ROW2_Y, L"Your Hyper Neo Geo 64 system ROM",
         L"The MAME set hng64.zip: the arcade board's own startup and control programs.", g_bios);
     row(dc, ROW3_Y, L"Install to", NULL, g_dest);
@@ -889,7 +959,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         switch (LOWORD(wp)) {
-        case ID_ROM_BROWSE: browse_zip(g_rom, L"Choose your " P_GAME L" ROM (buriki.zip)"); break;
+        case ID_ROM_BROWSE: browse_game_zip(); break;
         case ID_BIOS_BROWSE: browse_zip(g_bios, L"Choose your Hyper Neo Geo 64 system ROM (hng64.zip)"); break;
         case ID_DEST_BROWSE: browse_dest(); break;
         case ID_DESKTOP: g_want_desktop = !g_want_desktop; InvalidateRect(g_desktop, NULL, FALSE); break;
@@ -923,9 +993,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             GetWindowTextW(g_dest, dest, MAX_PATH);
             Sleep(200);                     /* the compilers' files are released a moment after they stop */
             delete_scratch(dest);
-            wchar_t game[MAX_PATH];
-            path_join(game, dest, P_EXE);
-            if (!file_exists(game)) {       /* nothing was installed there before: leave no empty folder behind */
+            if (!has_game(dest)) {          /* nothing was installed there before: leave no empty folder behind */
                 delete_in(dest, L"setup.log");
                 RemoveDirectoryW(dest);
             }
@@ -975,7 +1043,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show) {
 
     int argc;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    wchar_t rom[MAX_PATH] = L"", bios[MAX_PATH] = L"", dest[MAX_PATH] = L"";
+    wchar_t rom[MAX_PATH] = L"", bios[MAX_PATH] = L"", dest[MAX_PATH] = L"", undir[MAX_PATH] = L"";
     int bios_given = 0, want_uninstall = 0, purge = 0;
     {   /* the copy Setup leaves in the install folder is named Uninstall.exe: run on its own, it uninstalls */
         wchar_t self[MAX_PATH];
@@ -990,14 +1058,22 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show) {
         else if ((v = arg_value(argv[i], L"/rom="))) wcsncpy(rom, v, MAX_PATH - 1);
         else if ((v = arg_value(argv[i], L"/bios="))) wcsncpy(bios, v, MAX_PATH - 1), bios_given = 1;
         else if ((v = arg_value(argv[i], L"/dest="))) wcsncpy(dest, v, MAX_PATH - 1);
+        else if ((v = arg_value(argv[i], L"/dir="))) wcsncpy(undir, v, MAX_PATH - 1);   /* (the uninstaller's copy) */
         else if ((v = arg_value(argv[i], L"/shot="))) wcsncpy(g_shot, v, MAX_PATH - 1);
         else if (!_wcsicmp(argv[i], L"/silent")) g_silent = 1;
         else if (!_wcsicmp(argv[i], L"/noshortcuts")) g_no_shortcuts = 1;
         else if (!_wcsicmp(argv[i], L"/noregister")) g_no_register = 1;
     }
-    if (want_uninstall) return uninstall(g_setup_dir, g_silent, purge);
-    if (!rom[0]) guess_rom(rom, L"buriki.zip");
+    if (want_uninstall) {
+        if (undir[0]) return uninstall(undir, g_silent, purge);              /* the temp copy: do it */
+        if (!has_game(g_setup_dir)) return uninstall(g_setup_dir, g_silent, purge);   /* (says it isn't installed) */
+        if (run_from_temp(g_setup_dir, g_silent, purge)) return 0;
+        return uninstall(g_setup_dir, g_silent, purge);   /* no temp folder: everything but Uninstall.exe itself */
+    }
+    if (!rom[0]) guess_rom(rom, L"sams64.zip");
+    if (!rom[0]) guess_rom(rom, L"sams64_2.zip");
     if (!bios_given) guess_rom(bios, L"hng64.zip");
+    if (!bios_given) bios_beside(rom, bios);
     if (!dest[0]) {
         wchar_t la[MAX_PATH];
         if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, la)))
@@ -1024,12 +1100,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show) {
     wc.hInstance = inst;
     wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
     wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
-    wc.lpszClassName = L"BurikiSetup";
+    wc.lpszClassName = P_CLASS;
     RegisterClassW(&wc);
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     RECT r = {0, 0, S(g_win_w), S(WIN_H)};
     AdjustWindowRect(&r, style, FALSE);
-    g_wnd = CreateWindowW(L"BurikiSetup", APP_TITLE, style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left,
+    g_wnd = CreateWindowW(P_CLASS, APP_TITLE, style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left,
                           r.bottom - r.top, NULL, NULL, inst, NULL);
     dark_title_bar(g_wnd);
     create_controls();

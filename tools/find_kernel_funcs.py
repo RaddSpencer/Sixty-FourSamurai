@@ -58,4 +58,4 @@ config = open(syms.replace('.syms.toml', '.toml')).read()
 missing = [name for name, _ in hits if '"%s"' % name not in config]
 if missing:
     sys.exit('these functions use CPU control instructions but are not in [patches] ignored: '
-             + ', '.join(missing) + '\nAdd them to buriki.toml and write them in runtime/kernel.cpp.')
+             + ', '.join(missing) + '\nAdd them to the game\'s .toml and write them in runtime/kernel.cpp.')

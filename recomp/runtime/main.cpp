@@ -35,7 +35,8 @@
 //
 // The game is built as a Windows program (installed, and by tools/recomp_sams.ps1), so it has no console
 // window. What it prints goes to a redirected stderr if there is one, else to the terminal it was started
-// from, else to buriki.log next to the exe (the run before is kept as buriki.old.log); a fatal error or
+// from, else to <game>.log next to the exe (sams64.log, sams64_2.log: both games can share a folder; the run
+// before is kept as <game>.old.log); a fatal error or
 // crash shows a message box.
 //
 // Window keys: Tab / Esc menu (or Back + Start on a pad), Alt+Enter / F11 full screen, F2 Test, 9 Service.
@@ -66,7 +67,7 @@ extern "C" recomp_func_t* get_function(int32_t vram);
 static recomp_context g_ctx;
 
 #ifdef _WIN32
-static bool g_log_to_file = false;     // no console: stderr goes to buriki.log
+static bool g_log_to_file = false;     // no console: stderr goes to <game>.log
 static bool g_no_console = false;      // no console at all (the installed game): errors are shown in a message box
 
 static std::string exe_dir() {
@@ -79,7 +80,7 @@ static std::string exe_dir() {
 static void fatal_box(const char* message) {
     if (!g_no_console) return;
     std::string text = std::string(g_game.title) + " has to stop:\n\n" + message +
-                       (g_log_to_file ? "\n\nThe details are in buriki.log, in the game's folder." : "");
+                       (g_log_to_file ? "\n\nThe details are in " + std::string(g_game.name) + ".log, in the game's folder." : "");
     MessageBoxA(nullptr, text.c_str(), g_game.title, MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
 }
 
@@ -97,7 +98,7 @@ static LONG WINAPI on_crash(EXCEPTION_POINTERS* e) {
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
-// The installed game has no console. Send everything it prints to buriki.log next to the exe.
+// The installed game has no console. Send everything it prints to <game>.log next to the exe.
 static void log_to_file_if_no_console() {
     HANDLE h = GetStdHandle(STD_ERROR_HANDLE);
     if (h != nullptr && h != INVALID_HANDLE_VALUE) return;      // a console, or redirected by a test
@@ -108,7 +109,7 @@ static void log_to_file_if_no_console() {
         if (freopen("CONOUT$", "w", stderr) && freopen("CONOUT$", "w", stdout)) return;
         FreeConsole();
     }
-    const std::string log = exe_dir() + "buriki.log", old = exe_dir() + "buriki.old.log";
+    const std::string log = exe_dir() + g_game.name + ".log", old = exe_dir() + g_game.name + ".old.log";
     MoveFileExA(log.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING);
     if (freopen(log.c_str(), "w", stderr)) {
         g_log_to_file = true;
@@ -193,7 +194,7 @@ int main(int argc, char** argv) {
     cfg.ticks_per_frame = 50000;
     cfg.io_log_limit = 300;
 #ifdef _WIN32
-    if (g_log_to_file) cfg.io_log_limit = 40;   // a player's buriki.log: enough to see the boot, without 300 lines of it
+    if (g_log_to_file) cfg.io_log_limit = 40;   // a player's <game>.log: enough to see the boot, without 300 lines of it
 #endif
     bool no_sound = false;
     FeOptions fe;

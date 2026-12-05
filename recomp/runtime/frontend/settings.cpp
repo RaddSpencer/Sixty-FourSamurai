@@ -119,7 +119,7 @@ int settings_load(Settings* s, const char* path) {
 int settings_save(const Settings* s, const char* path) {
     FILE* f = fopen(path, "w");
     if (!f) return 0;
-    fprintf(f, "# Buriki One settings (written by the in-game menu: Tab / Esc, or Back + Start on a pad)\n"
+    fprintf(f, "# Game settings (written by the in-game menu: Tab / Esc, or Back + Start on a pad)\n"
                "# region: 0 Japan (Japanese), 1 USA (English), 2 World (English)\n");
     for (auto& k : k_fields) fprintf(f, "%s = %d\n", k.key, *(const int*)((const char*)s + k.ofs));
     if (s->online_address[0]) fprintf(f, "online_address = %s\n", s->online_address);
