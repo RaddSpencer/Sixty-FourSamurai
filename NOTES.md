@@ -1202,6 +1202,482 @@ that stops online play on SS64 and Warriors Rage today.
 - **Recommended instead:** find SS64's and Warriors Rage's main-loop wait points (`WAIT_SP` and the function
   per game in `GameInfo`), run `tools\netplay_test.py` on each, then show the Online page for them; later,
   tune `pace` with frame-advantage averaging and add spectators if wanted.
+- **Superseded in part (2026-12-03):** see "Rollback netplay for SS64 and Warriors Rage" below (security, wait
+  points measured, GekkoNet, the save memory transfer to remove).
+
+## Rollback netplay for SS64 and Warriors Rage (2026-12-03): research and plan, nothing built
+
+Research only. Question: add GGPO-style rollback to the HNG64 recomp for `sams64` and `sams64_2`, under the
+user's security rule: **what a player receives may only carry controls and what keeps play smooth** (input frames,
+frame numbers and acknowledgements, timing / frame-advantage hints, desync fingerprints). Nothing received may
+lead to code running or remote access: no save state or memory from the peer that the game then runs, no scripts
+or paths from the network, no settings or files written from peer data. Every packet is parsed with strict bounds
+checks and fixed-size fields; anything unexpected is dropped.
+
+### 1. What is there today
+
+The runtime already has rollback netplay, inherited from ReBuriki: `recomp/runtime/netplay.cpp` (session, 710
+lines), `savestate.cpp` (whole-machine state), `pagestate.cpp` (Windows write-watch, only changed 4 KB pages
+copied). `main.cpp` parses `--netplay-host PORT`, `--netplay-join ADDR[:PORT]`, `--netplay-delay N`; before
+`hw_boot` it calls `netplay_start`, and `hw_events` calls `netplay_frame` at every vblank (where controls are
+read). Design and test results: `docs/ReBuriki-NOTES.md`, "Save states", "Sound board and rollback", "Online play".
+In short: direct UDP, input delay (default 2), up to 8 frames guessed (`MAX_PRED`), 12 saved states, unacknowledged
+inputs resent in every packet, RAM fingerprints compared every 60 frames ("OUT OF STEP"), the sound board outside
+the rollback (runs forward only; commands from replayed frames de-duplicated, new ones injected late), lockstep
+wherever the frame does not end at the main-loop wait point.
+
+Wire protocol (`RBK1`, `PROTO` 1), all packed structs, 5-byte header {u32 magic, u8 type}:
+| Type | Sent by | Contents |
+|---|---|---|
+| HELLO | joiner | u32 proto, u64 content hash (cart 0x04000000-0x05FFFFFF + BIOS), char build[24] |
+| CONFIG | host | u8 ok, delay, unlock (Silber), chunks; i64 clock; char reason[96] |
+| NV | host | u16 index, len; u8 data[1024] (16 chunks = the host's 16 KB save memory) |
+| READY / START / BYE | either | header only |
+| INPUT | either | u32 frame, ack, first, t_send, t_echo; u16 hold; u8 count, pad; 3 x {u32 frame, u64 hash}; u16 in[count <= 64] |
+
+**Not usable on SS64 / Warriors Rage as it stands** (the Online page is hidden for them, `menu.cpp` "online play
+is left out until it is checked"; the command-line switches still work):
+- `WAIT_SP` is Buriki One's 0x803FFFC0. Measured today (`BURIKI_LOGVBL=1`, 6,000 frames, versus script):
+  SS64 ends every vblank from about frame 600 on at stack pointer **0x80003F18** (in func_80000BD4, func_800C3594
+  or func_800C3604; the game logic runs at 30), Warriors Rage at **0x80007F68** (func_801003D4, func_80102018,
+  func_80102088; func_8010046C only, with 60 FPS fights on). With the Buriki value nothing is ever "saveable", so the session silently degrades to lockstep.
+- `BUILD` is still "ReBuriki netplay 1" for every game and every build; the content hash catches a different
+  game, but not a different recomp build of the same game.
+- Host-side hooks added since ReBuriki write game RAM: practice options, training dummy, character picks, versus
+  reselect, Warriors Rage 60 FPS, stage pick, debug menu. Most are switched off when `netplay_active()`, but one
+  by one (and `SAMS_PRACTICE` from the environment is not), and the ones with their own `static` state (60 FPS,
+  practice meters) are not in a save state, so they could never run inside a rollback anyway.
+
+**Against the security rule** (what the current code takes from the peer):
+- **The host's save memory is sent to the joiner and copied into the emulated board** (`T_NV`,
+  `memcpy(nv, nvbuf, NVRAM_SIZE)`). That is memory from the peer that the game then reads and acts on: exactly
+  what the rule forbids. A crafted 16 KB could drive the game's own code down paths nobody tested (indexes into
+  tables, jump tables chosen by stored values). The recompiled code's memory accesses go through the runtime's
+  region lookup, so this is not a host-memory exploit by itself, but it is the one input with that reach.
+- The host's clock (i64) and Unlock Silber flag are applied from the peer. The clock is only used for the
+  operator bookkeeping dates (`rtc_read`), Unlock Silber is Buriki-only.
+- `CONFIG.reason` (peer text, 96 bytes, NUL-terminated by the receiver) is shown in a dialog.
+- Peer controls are 16 bits; `input_sample_frame` takes bits 0..NUM_BTN-1 (stick, 4 buttons, start, coin) and has
+  no Service/Test online. Coin and start from the peer are by design (the arcade flow). Bits above NUM_BTN are
+  ignored but not rejected.
+- Parsing is mostly sound (length checked against the fixed part, `count <= 64`, inputs accepted only in sequence,
+  `ack` clamped to what was sent), but: the peer is identified only by source address and port (any spoofed
+  datagram from that address is accepted; no session nonce), the receive loop has no rate limit, HELLO is
+  accepted from anyone until a peer is chosen, and the joiner treats an INPUT as "start".
+
+What in the 2026-11-17 assessment is now out of date:
+- "the netplay already plays them in lockstep and only guesses where a state is kept" is true for Buriki only;
+  on SS64/WR there is no state at all until `WAIT_SP` is per game (measured values below).
+- It counted "the host's save memory sent at the start" as a feature. Under the security rule it must go.
+- It did not consider security at all; the GGPO protocol, read now, fails the rule's parsing requirements (3).
+- Its plan ("find the wait points, run `netplay_test.py`, show the Online page") still stands, now with the
+  hardening work in front of it, and the wait points are found (below).
+- GekkoNet did not exist in the comparison.
+
+### 2. Is rollback feasible here? Yes; measured today
+
+Headless, muted, `--no-throttle`, versus script (both players coin and start, fights from about frame 2,500),
+`BURIKI_SAVETEST=2500,8,400,loop,novideo,...` = 400 cycles of "save, play 8 frames, load, play them again,
+compare", over 3,200 frames of fights and screens between them. Exes of 2026-12-01 (commit d2b4bec).
+
+| | SS64 | Warriors Rage, fights at 30 | Warriors Rage, "60 FPS fights" on |
+|---|---|---|---|
+| Cycles (8 frames each) | 400 identical, 0 different, 0 skipped | 150: 27 identical, **0 different**, 123 skipped | 400: 10 identical, **390 different** |
+| Save, full copy, board left out | 1.0-1.1 ms | 1.1 ms | 1.0 ms |
+| Load | 0.9-1.0 ms | 1.0 ms | 0.9 ms |
+| Replayed frame, no picture, board left out | **0.6 ms** | **0.64 ms** | 0.69 ms |
+| Replayed frame, board in the state and run | 1.7-1.8 ms | 2.2 ms | 2.3 ms |
+| Ordinary frame, headless (software picture) | 4.0 ms | 4.9 ms | 4.9 ms |
+| State size | 19.7 MB (23.8 MB with the sound board) | same | same |
+
+(The savetest copies the whole state; netplay copies only changed pages, 0.14 ms a save in Buriki. Save "worst"
+values of 9-11 ms are the first save, when the buffer is allocated.)
+
+**Warriors Rage with "60 FPS fights" is not rollback-safe**: `wr60_frame` keeps `static` state on the host side
+(`clear_frames`, `forced`, the clock / rage / life "every other step" trackers) that is not in a save state, so a
+replay differs from the first pass. Online it is already switched off (`!netplay_active()`), and the user's
+`recomp\settings.ini` has `fights_60fps = 1`, **which headless test runs also load**: that is why the first WR
+runs failed. With `--set fights_60fps=0` WR is deterministic. (Test hygiene: headless runs are not independent of
+the player's settings.ini; worth a `--set` in every scripted test or a headless default.) If 60 FPS fights online
+are ever wanted, those trackers must live in emulated memory or in the saved state.
+
+**Warriors Rage's frame ends in three places**: at 30, the vblank arrives in func_801003D4 (every other frame),
+func_80102018 or func_80102088, all at stack pointer 0x80007F68 but at different host return addresses (`site`).
+A state can only be loaded at the same site, so 123 of 150 cycles could not be loaded 8 frames later. SS64 has
+the same pattern (func_80000BD4 / func_800C3594 / func_800C3604 at 0x80003F18) but the test happened to save in
+func_80000BD4, which comes every other frame exactly, so every 8-frame cycle matched. The netplay copes (it keeps
+states for each site and rolls back at the next boundary that matches; until then it postpones), but it means
+deeper rollbacks and more postponing. The fix is in step 1 of the plan: make the frame boundary that netplay uses
+always the same site, e.g. act on a vblank only when the game reaches its idle wait (one function, one site), or
+key the states by (site, stack pointer) and save at every boundary.
+
+- **Determinism:** every cycle that could be loaded was identical, frame by frame (RAM fingerprint per frame in
+  the `hash` runs) and the whole machine at the end, except WR with 60 FPS fights (above). Repeated plain
+  6,000-frame runs gave the same fingerprints (SS64 560CF84A117FF816, WR at 30 3973A5EEB81AE790 with this
+  script); SS64's 3,000-frame attract fingerprint is still AEA96BFD898AFBC4.
+- **What a state holds** (`hw_state`, `sound_state`, `io_board_state`, `input_state`): every writable region
+  (16 MB main RAM, video/sprite/tilemap/palette, framebuffer region, 4 MB sound RAM, save memory, dual-port RAM,
+  registers), the R4300 `recomp_context`, TLB, interrupts, DMA and timing; the V53A sound CPU and L7A1045 as raw
+  objects plus 128 KB sample RAM; the TLCS-870 I/O board MCU. The 3D renderer and the 2D picture are rebuilt
+  every frame and not saved. 19.7 MB without the sound board, about 24 MB with it; netplay copies only the
+  changed pages (about 275 KB a frame in a Buriki fight).
+- **Sound:** as in Buriki, the sound board can stay out of the rollback (`nosound` cycles identical). In the
+  netplay the board runs forward and the commands are reconciled. The arranged soundtrack (`music.cpp`) is also
+  forward-only host audio and needs nothing.
+- **Cost:** one replayed frame without drawing or sound is about 0.6 ms; an 8-frame rollback is then about
+  1 ms load + 8 x 0.65 + the live frame (4-5 ms) + a page save (about 0.15 ms) = roughly 11 ms, inside a 16.7 ms
+  frame with room for the graphics card. Keeping the sound board in the rollback (2.2 ms a frame) would make
+  8 frames about 23 ms: too much, so it stays out, as in Buriki.
+- **The stack rule:** a state can only be loaded where the host stack is the same, i.e. at the main-loop wait.
+  Every vblank from about frame 600 on ended at the one stack pointer per game (0x80003F18 / 0x80007F68), so no
+  frame is unsaveable for stack reasons; the site issue above is the only limit.
+- **30 FPS logic:** both games run their logic every other vblank. Rollback still works per vblank (inputs are
+  latched per vblank; a guess on the "off" vblank is often harmless). Nothing to change; just means mispredicts
+  cost half as much game logic as they could.
+
+### 3. GGPO, GekkoNet, or our own
+
+**GGPO SDK** (pond3r/ggpo, MIT; read `udp_msg.h`, `udp_proto.cpp`, `udp.cpp`, `bitvector.cpp` today):
+- Messages: header {u16 magic, u16 sequence, u8 type}; SyncRequest {u32 random}, SyncReply {u32 random},
+  Input {4 x connect status (1-bit disconnected, 31-bit last frame), u32 start_frame, 1-bit disconnect request,
+  31-bit ack_frame, u16 num_bits, u8 input_size, u8 bits[4096/8]}, QualityReport {i8 frame advantage, u32 ping},
+  QualityReply {u32 pong}, KeepAlive, InputAck {31-bit ack}. No state, no free payload.
+- What it would accept from a peer, and why that fails the rule: **the datagram length is never compared with
+  the message type's size** (a 5-byte packet is read as a full Input); **`num_bits` (u16, up to 65,535) is not
+  checked against the 4,096-bit array or the packet**, and the decoder reads bits until it says stop, so a peer
+  makes it read past the buffer; `input_size` is not checked against the session's; `start_frame`, frame numbers
+  in the connect status and `ack_frame` are not range-checked, and several `ASSERT`s on them are reachable from
+  peer data (a crash in a debug build, undefined behaviour in release); unknown types hit `ASSERT(FALSE)`; before
+  sync completes the expected magic is 0; there is no game, version or checksum in the handshake.
+- It also drives the frame loop through callbacks (`advance_frame` must run one whole frame and return), which
+  does not fit native code that only gives control back at the vblank hook (2026-11-17 assessment, still true).
+- Verdict: usable only as a source of ideas (frame-advantage averaging, quality reports). Its parser would have to
+  be rewritten to pass the rule; by then it is our own layer.
+
+**GekkoNet** (HeatXD/GekkoNet, BSD-2-Clause, C++20, CMake, no tagged releases; its README lists 3sx and bsnes-netplay as users):
+- Event model: `gekko_update_session` returns Save / Load / Advance events and the game carries them out itself.
+  That fits our hook better than GGPO's callbacks, but it still assumes any frame can be saved and loaded; it has
+  no "not at a wait point, wait for real inputs".
+- Messages: header {u8 type, u32 magic} + a `zpp_bits` variant: Inputs / SpectatorInputs {frame, u16 count,
+  u16 total_size, bool compressed, vector<u8> inputs}, InputAck {frame, i8 advantage}, SyncRequest/Response
+  {u32 random}, SessionHealth {frame, u32 checksum}, NetworkHealth {u64 time, bool}, Disconnect,
+  DisconnectClaim {player, frames, vector<u8> inputs}, **SpectatorState {frame, u32 total, u32 offset,
+  vector<u8> state}** (the whole game state, in chunks, for late spectators).
+- What it accepts: variable-length vectors with a 64 KB allocation cap; inputs checked against
+  count x players x input size with 64-bit maths; sequential frames only; magic checked. Gaps found by reading:
+  `total_size` unchecked, the RLE decoder's output not capped, per-peer checksum map growth from future frames
+  unverified, no source authentication beyond a cleartext u32 magic, echo of health packets with no rate limit.
+- **SpectatorState is a save state received from the network and loaded by the game: forbidden by the rule.**
+  It would have to be compiled out, and the rest re-audited after every upgrade.
+- Verdict: the best of the libraries, but variable-length, library-defined parsing plus a state-transfer
+  message means we would be trusting code we do not own on the one surface the rule cares about.
+
+**Our own layer (the existing `netplay.cpp`, hardened):** it already has every piece GGPO would add except
+spectators, more than two players and a tuned time sync; it already copes with frames that cannot be saved and
+with the sound board; its packets are small, fixed and ours. **Recommended.**
+
+### 4. Threat model and packet design
+
+Assets: the player's PC (no code execution, no file writes, no reads of files or memory sent back), the game's
+fairness (secondary: a peer can always play badly or cheat with its own inputs; that is out of scope), and
+availability (a peer or an off-path attacker can end a session; that is acceptable, crashing or hanging the
+program is not).
+
+Attackers: (a) the other player, fully in control of their packets; (b) anyone on the path (can read and
+change packets: no confidentiality is promised; inputs are not secret); (c) off-path senders spoofing the peer's
+address and port; (d) anyone scanning the host's open UDP port while it waits.
+
+Rules:
+1. **Nothing but this list is ever read from a packet:** controls (u16, only the defined bits), frame numbers,
+   acknowledgements, timestamps for the ping, an i8 frame-advantage hint, u64 fingerprints with their frame,
+   protocol / build / content identifiers to compare, a session nonce, a goodbye, and (host to joiner, once) the
+   session settings of rule 2a as small option numbers. No strings, no paths, no memory, no states, no counts
+   that size an allocation.
+2. **Session parameters are never taken from the peer**: save memory = a clean default image built locally
+   (the game's own factory settings: start both sides with no save memory, `--no-nvram`, so the game initialises
+   it itself, identically on both); the clock = fixed (all zeros, as in headless runs; only bookkeeping dates read
+   it); operator settings = defaults (or a small fixed list of named presets, each side applying its own copy of
+   the preset by number, refusing if the numbers differ); input delay = each side's own choice for its own inputs
+   (as GGPO does), sent only as a hint and clamped 0..8. Neither side ever writes anything to disk because of
+   the peer.
+2a. **Exception agreed with the user (2026-12-03): the host's game-play settings for the session.** The user
+   accepts settings from the host for this session of this app, provided they are session-only, do not outlive
+   the app being closed or the connection dropping, and touch nothing that is not specifically about playing the
+   game. Design:
+   - **What is sent:** one fixed-size SETTINGS packet, host to joiner, during the handshake: format version,
+     setting count, one u8 per entry of the game's own operator-settings table (`k_settings` in
+     `games/sams64.cpp` / `games/sams64_2.cpp`: free play, difficulty, continue, rounds to win 1P / VS, violence,
+     VS mode, 1 coin VS, credit display, attract sound), each the *index* of the chosen value, and a u8 of flags
+     for host-side play options on a fixed list (bit 0: Warriors Rage 60 FPS fights, only once step 8 makes it
+     rollback-safe). Nothing else: no offsets, no raw bytes, no text.
+   - **Checks on the joiner:** `len == sizeof`, format version equal, count equal to this build's own table
+     size, every value `< count` from the joiner's own table, unknown flag bits zero. Any failure: the session
+     does not start (reason code, the joiner's own message). The values are applied by the joiner's own code
+     (`fe_setting_set` / `setting_written`, which keep Warriors Rage's second copy and checksum right) to a fresh
+     default save memory, at offsets from its own table only.
+   - **Session-only:** held in memory, never written: the joiner's save memory file is already not used online
+     (`nvram = nullptr` in `main.cpp`); the session settings sit in a separate overlay, not in `g_settings`, so
+     `settings.ini` and `nvram.bin` cannot pick them up; the menu rows stay locked while online. When the
+     session ends (leave, peer gone, connection lost, error) the program restarts for ordinary play as it does
+     now (`fe_relaunch`), so the player's own settings and save memory come back; closing the app leaves nothing
+     behind. A test checks that `settings.ini` and `nvram.bin` are byte-identical before and after a session.
+   - **Shown to the joiner:** the joining screen lists the host's choices in the joiner's own words
+     ("Difficulty: Hard, Rounds to win, versus: 3, ..."), and the joiner can decline.
+   - **Not sent:** region / language (needs a restart: compared in HELLO), coin rates, high scores and
+     bookkeeping (both start from the default save memory), the clock (fixed), anything about display, audio,
+     controls, paths or files. The host also never receives settings from the joiner.
+3. **Handshake compares, never loads.** HELLO carries: protocol version, game id (`sams64` / `sams64_2`), a build
+   id (hash of the exe's code section, or the git commit baked in at build time), the ROM content hash, a preset
+   number (replaced by the SETTINGS packet of rule 2a) and a random 64-bit nonce. Each side computes its own values and compares; a mismatch gives a fixed
+   reason code (u8) and both sides show their own message text for that code. The two nonces form the session id
+   that every later packet must carry.
+4. **Fixed-size datagrams per type**, parsed with `len == sizeof(T)` (not `>=`), magic + protocol + type + session
+   id checked first, then every field range-checked: `count <= 32`, `first` within [known - 64, known + 64],
+   frames within a window of the local frame, `ack` no greater than what was sent, advantage clamped, input bits
+   masked to the defined ones (unknown bits = drop the packet, not just ignore them). No pointer or index into any
+   array is ever taken from the packet without a modulo or a range check against a constant.
+5. **Whitelist:** HELLO, HELLO_REPLY (accept / reason code), SETTINGS (host to joiner, handshake only), READY,
+   INPUT, BYE. Anything else: dropped, counted.
+6. **Source pinning and nonce:** after the handshake only datagrams from the peer's address and port with the
+   session id are read. This stops off-path injection (they would need the nonce); on-path attackers can still
+   change packets. Optional later: a per-session key from an X25519 exchange and a MAC on each packet (libsodium,
+   ISC) if that matters; the rule does not need it.
+7. **Rate limits:** read at most N (say 64) datagrams per poll; a peer sending more than about 4 x the expected
+   rate (60 a second) for several seconds is disconnected; the host while waiting answers each new address at
+   most once a second and keeps no state for it beyond a small fixed table (no amplification: the reply is no
+   larger than the request).
+8. **Bad data:** drop silently and count by reason. After K malformed packets from the pinned peer (say 32 in a
+   session), end the session with "The connection was not reliable" and go back to ordinary play. Never assert,
+   never abort on peer data.
+9. **Desync:** fingerprints only compared, never "corrected" from the peer. A mismatch ends the session with
+   "The two games went out of step" (and logs locally).
+10. **No address from the network is ever contacted** except the one the user typed (joiner) or the one that
+   sent a valid HELLO (host). No relay or lobby lists from peers.
+11. **Tests:** a fuzz harness that feeds the parser random and mutated datagrams (truncated, extended, every
+   field at its extremes) under AddressSanitizer / UBSan where the toolchain allows, plus the existing
+   `netplay_test.py` with `BURIKI_NET_SIM`.
+
+NAT and relays: today it is a direct link; the host forwards a UDP port (the Online page says so). Options, in
+rising cost: (a) keep port forwarding; (b) UDP hole punching through a tiny rendezvous server that only swaps
+the two public addresses (it sees addresses, nothing else; needs a server we run); (c) a relay (TURN-style, or a
+user-run one) that forwards the same packets. With (b) and (c) the relay is just another on-path party: the
+packet rules above already assume that, nothing it sends is trusted beyond them, and it adds no new message
+types. A VPN overlay the players run themselves (Tailscale, ZeroTier, Radmin) works today with no code. Steam
+Networking or similar SDKs bring their own identity and relays but tie the build to them; not recommended here.
+
+### 5. Recommendation and steps
+
+Keep and harden our own layer; do not adopt GGPO or GekkoNet. Borrow GGPO's frame-advantage averaging for `pace`.
+
+1. **Per-game wait point**: move `WAIT_SP` into `GameInfo` (`game.h`): SS64 0x80003F18, Warriors Rage
+   0x80007F68; Buriki keeps 0x803FFFC0. Then one frame-boundary site per game (see "three places" above), so
+   any saved state can be loaded at any later boundary. `netplay_test.py` needs the exe as a parameter (it already
+   has `--exe`), its scripts in these games' control names, and `--set fights_60fps=0`. Done = rollbacks (not only
+   waits) on both games, 0 postponed, fingerprints equal to a solo run of the merged scripts.
+2. **Session without the peer's memory**: drop `T_NV`, the clock and Unlock Silber from CONFIG; both sides start
+   from no save memory (or a built-in default image) and a fixed clock, then apply the host's SETTINGS packet
+   (rule 2a; agreed with the user 2026-12-03), so online games still play with the host's operator settings.
+   Done = a session with non-default host settings plays them on both sides, no OUT OF STEP, and the joiner's
+   `settings.ini` / `nvram.bin` unchanged afterwards.
+3. **New protocol `HNG2`**: the whitelist, fixed sizes with `len == sizeof`, session nonce, build id from the
+   build, reason codes instead of text, input bits masked, rate limits, malformed-packet counter, no asserts on
+   peer data. Bump `BUILD` automatically from the build.
+4. **One switch for "sync-safe"**: a single function that every host-side hook writing game RAM consults
+   (`netplay_active()` checks today are scattered); include `SAMS_PRACTICE` and any env-driven hook; a test that
+   runs a netplay session with every menu option set on one side only and expects no OUT OF STEP.
+5. **Fuzz and soak**: a parser fuzz target (standalone, no game) and `netplay_test.py` for both games (perfect
+   link, 50 ms + 20 / 5 % loss, 120 ms + 40 / 10 %), checking fingerprints against a merged-script solo run.
+6. **Show the Online page** for SS64 and Warriors Rage once 1-5 pass; label it experimental.
+7. Later, optional: time sync from GGPO's averaging, a rendezvous server for hole punching, spectators (inputs
+   only, never a state: a spectator joins at power-on or not at all), packet MACs.
+8. **Warriors Rage 60 FPS fights online** (looks feasible, untested). What breaks it today is only `wr60_frame`'s
+   host-side `static` state (`forced`, `clear_frames`, the clock / rage / life "every other step" trackers),
+   which a rollback does not put back. Fix: a per-game save-state callback (e.g. `GameInfo::state(StateIO&)`,
+   called from `savestate_machine`) holding those few dozen bytes; the hook reads only game memory and that
+   state, so replays should then be exact. In its favour: with 60 FPS on, every WR frame ended in one function
+   (func_8010046C, stack 0x80007F68), so the "three places" problem goes away, and a replayed frame cost
+   0.69 ms against 0.64 at 30. Costs: more frames where a wrong guess changes the game, so more (not deeper)
+   rollbacks. Both players must have the setting the same: compared in the handshake as part of the preset,
+   never taken from the peer. First check: `BURIKI_SAVETEST=2500,8,400,loop,novideo,nosound` with
+   `--set fights_60fps=1` after the change must give 400 of 400 identical (today 10 of 400). SS64 has no 60 FPS
+   mode.
+
+### Implementation, first pass (2026-12-04): steps 1-5 done, headless-tested; windowed screens not yet tried
+
+What was built (`recomp/runtime/netplay.cpp` rewritten around the old session logic; `netplay.h`, `main.cpp`,
+`hw.cpp`, `fe_menu_host.cpp`; `tools/netplay_test.py` updated, `tools/netplay_fuzz.py` new):
+- **Wait points per game** (`wait_sp_for_game`, by `g_game.name`): Buriki 0x803FFFC0, SS64 0x80003F18, WR
+  0x80007F68. **Several frame-end places**: states are kept per place (`site`); the ring (16) never drops the
+  newest state of each place that a rollback may need; a rollback at a rare place whose newest state is more than
+  2 frames older than the newest state of any place waits up to 4 boundaries for a better one (`postpone_since`);
+  a guess is allowed only with a state no more than `MAX_PRED` frames old (in long unsaveable stretches the game
+  plays in step instead of guessing far ahead).
+- **Protocol `HNG2`** (proto 2; 3 since INPUT's padding byte became the pacing `lead`, below), every packet a fixed size checked with `==`, header {magic, type, proto, zero,
+  u64 session}: HELLO 72 B (game name, exe-file hash, ROM hash, BIOS hash, region, random nonce), REJECT 24 B
+  (reason code, host region: the joiner shows its own text), SETTINGS 72 B (host to joiner: both nonces, version,
+  input delay 0..8, count, flags, one option number per entry of the game's own settings table), READY, INPUT
+  (76 B + 2 per control frame, count <= 64), BYE. Session id = mix of both nonces; after the handshake only the
+  pinned address with that id is read. INPUT checks: control bits only the 10 defined ones; `ack` <= what was
+  sent; `first` in 1..received+1; frame numbers no more than 1,000 ahead; controls kept at most ~80 frames ahead.
+  At most 64 datagrams read per poll; over 600 a second for 3 seconds, or 64 malformed packets, ends the session
+  with a message; the host answers a stranger at most once a second, never with more bytes than it sent.
+  No text, memory, state, path or file crosses the link. `stderr` is unbuffered online (logs survive a kill).
+- **Session settings (rule 2a)**: online, neither copy loads or saves `nvram.bin` (both start blank; the game sets
+  up its defaults identically). The host reads its option numbers from its own `nvram.bin` (read only; an option
+  it doesn't have = the game's default); the joiner checks them against its own table and shows them in its own
+  words before joining (Esc declines). Both write them at the same frame (`g_game.boot_frames`: SS64 1350, WR
+  1200), again inside a replay that crosses it. Nothing is written to `settings.ini` or `nvram.bin`; leaving or
+  losing the session restarts for ordinary play. Practice options are off online (not called, `g_practice` cleared
+  in memory); the clock is fixed (2000-01-01).
+- **Region mismatch**: the host compares the joiner's region with its own; the joiner is told "The host plays the
+  X version. Your game is set to Y" and asked "Restart in X to join? (For this online game only)". Enter restarts
+  it with `--netplay-join ADDR:PORT --netplay-region N` (the host's BIOS for that run, winning over `--bios`; not
+  saved; `fe_relaunch` drops it again when the session ends). If that BIOS file is missing it says so instead.
+  The host's waiting screen says a player tried to join with X and has been asked to restart in the host's
+  language, plus a toast.
+- Still Buriki-capable (Unlock Silber travels as a flag), but Buriki's settings table isn't in `g_game.settings`,
+  so a Buriki session uses the game's defaults.
+
+Tests (headless, `tools\netplay_test.py`; pass = host, joiner and an ordinary run of the merged scripts end with
+the same RAM and every memory comparison on the way matched; all with `--set fights_60fps=0 versus_reselect=0
+single_player_themes=0`, which the script now passes, since headless runs follow `settings.ini`):
+
+| Run (5,000 frames unless noted) | Rollbacks host / joiner | Longest rollback | Result |
+|---|---|---|---|
+| SS64, 4,000, perfect link, fast | 28 / 13 | 3.2 ms | pass, 56 of 56 |
+| WR, 4,000, perfect link, fast | 215 / 52 | 13.8 ms | pass, 56 of 56 |
+| SS64, 50 ms +20, 5 % loss | 390 / 282 | 27.6 ms (39 frames) | pass, 73 of 73 |
+| WR, 50 ms +20, 5 % loss | 402 / 402 | 29.4 ms (44 frames) | pass, 73 of 73 |
+| SS64, 120 ms +40, 10 % loss, fast | 373 / 390 | 53.2 ms (80 frames) | pass, 48 of 48 |
+| WR, 120 ms +40, 10 % loss, fast | 382 / 398 | 23.7 ms | pass, 73 of 73 |
+| SS64, delay 0, 30 ms +10, 2 % loss | 348 / 412 | 34.3 ms | pass, 73 of 73 |
+| SS64, host settings from a save file (Hardest, versus 4 rounds, free play) | | | pass: both apply them at 1350 |
+
+`tools\netplay_fuzz.py` (a proxy between the two copies damaging packets; a stranger sending HELLOs and junk):
+`handshake` (strangers turned away: "different versions", "already playing"), `shape` (5 % damaged: each dropped
+and counted, the session ended at 64 with "sent data this game does not accept", the other side "left"),
+`controls` (well-formed packets with other controls: OUT OF STEP from the first comparison), `mixed`. No crash or
+hang in any. Region: a USA joiner against a Japan host is turned away with the region message on both sides; the
+same joiner started with `--netplay-region 0` (and even `--bios bios_us.bin`) boots the Japan BIOS and plays.
+SS64's 3,000-frame attract fingerprint is still AEA96BFD898AFBC4.
+
+Not done / open:
+- **Windowed screens not tried**: the joiner's settings screen, the region question and restart, the host's
+  waiting-screen note and toast, and "The two games went out of step" (windowed sessions now end on a mismatch).
+  Two windows on one PC: `tools\netplay_demo.bat` style, or `netplay_test.py --windowed`.
+- ~~Deep rollbacks~~: fixed 2026-12-04, see "One frame-end place" below (deepest now 8-10 frames at 300 ms ping).
+- ~~`pace` untuned~~: done 2026-12-04, see "Pacing" below. The Online page is still hidden for SS64 and WR
+  (step 6) until the windowed checks are done.
+- Offline-only gameplay options that a host might want online: versus reselect (WR, on by default) and 60 FPS
+  fights. Both need their host-side `static` state in the save state first (step 8), then a SETTINGS flag bit.
+
+### One frame-end place (2026-12-04): deep rollbacks fixed
+
+Measured with a probe calling hw_events every tick around the vblank (now `SAMS_VBLSITES=1`, which prints where
+each frame ended): at 30 fps each game frame spans two vblanks. The first lands in the wait for the vblank interrupt,
+always at one place. The second lands in a 6-tick idle loop at the main-loop stack pointer, at any of its 6 places
+(SS64: calls of func_800C3594 / func_800C3604 and the loop's own labels; WR: func_80102018 / func_80102088). A
+state loads only at the place it was saved, so a rollback from one of those often had no state to load, which
+caused the postponing and the deep rollbacks.
+
+Fix (`hw.cpp`, the vblank hold; `netplay_set_vblank_hold` in `netplay.cpp`): online, a vblank that comes due while
+the game is at its main-loop stack pointer (not in an interrupt) waits until the game next enters one function of
+that loop (SS64 func_800C3604, WR func_80102088: leaves called once a pass), at most 64 ticks. Then frames end at
+two places, alternating, so the state a rollback needs is at most one frame older. Both copies do the same, so
+it is deterministic. The vblank moves by at most a few ticks of about 45,000 a frame, and only online. With
+`SAMS_VBLHOLD=1` an ordinary run does the same; `netplay_test.py` sets it for the solo run it compares with.
+Offline nothing changes: SS64's 3,000-frame attract fingerprint is still AEA96BFD898AFBC4. In a 5,000-frame run,
+the frames that ended at the wait point ended at 2 places (SS64 2,225 / 2,161, plus 44 rare ones; WR 2,197 / 2,193).
+
+| Run (as in the table above) | Rollbacks host / joiner | Deepest | Longest rollback | Result |
+|---|---|---|---|---|
+| SS64, 4,000, perfect link, fast | 35 / 5 | 2 | 2.1 ms | pass, 56 of 56 |
+| WR, 4,000, perfect link, fast | 221 / 61 | 8 | 8.1 ms | pass, 56 of 56 |
+| SS64, 50 ms +20, 5 % loss | 404 / 154 | 8 | 6.8 ms | pass, 73 of 73 |
+| WR, 50 ms +20, 5 % loss | 166 / 415 | 8 | 6.6 ms | pass, 73 of 73 |
+| SS64, 120 ms +40, 10 % loss, fast | 387 / 400 | 8 | 8.6 ms (was 53 ms / 80 frames) | pass, 73 of 73 |
+| WR, 120 ms +40, 10 % loss, fast | 381 / 404 | 10 | 8.5 ms | pass, 73 of 73 |
+| SS64, delay 0, 30 ms +10, 2 % loss | 392 / 417 | 7 | 6.8 ms | pass, 73 of 73 |
+
+(The delay-0 run's first try had one 498 ms rollback of at most 8 frames: a stall on the PC, gone on the rerun.)
+Postponements are now rare (0-18 a run, from frames that end elsewhere, e.g. busy frames or the rare places).
+WR's perfect-link run rolls back more than SS64's because its "theirs" frames come in bursts.
+
+### Pacing (2026-12-04): GGPO-style, and it now actually slows the copy that is ahead
+
+The first `pace()` slept 1-8 ms in any frame where this copy seemed ahead. **It did nothing**, because both frame
+timers keep a fixed schedule and make lost time up: the headless one (`n.next_tick`) only resyncs after 100 ms
+behind, and the window's `timer_pace` only after 4 frames. With vsync, a frame has enough slack that a short sleep
+still makes the same vblank. So one side stayed ahead for a whole session: in the tests the host replayed 727
+frames and the joiner 1,762 (SS64, 140 ms ping), or 2,354 against 208 (WR).
+
+Now (`pace()` in `netplay.cpp`, `fe_pace_skipped_frame` in `fe_window.cpp`): every frame, this copy's lead =
+its frame number minus the other's estimated now (the newest packet's frame + (time since + half the ping) /
+frame time). No new packet field: each side works it out for itself. It is averaged over 60 frames (1 s), and if
+the average is 1 frame or more, the copy stands still for one whole frame. It keeps polling and the window keeps
+answering, and the frame timer is moved on a frame so it doesn't hurry to make up the time. At most 1 frame in 60. A
+PC that can't keep up makes the other wait rather than slow down for good. Tried first: 15 frames and 0.75, which
+balanced the sides but stood still ~85 times a run on both sides from noise (a repeated frame about once a second
+in a window); then skipping windows that contained a wait, which never corrected at 300 ms ping (the side ahead
+waits nearly every window). `SAMS_NETPACE=old` brings back the first version for comparisons (`netplay_test.py`
+passes it through). The end-of-run log has a `pace:` line (average lead, either way, frames stood still), and
+the progress lines show "stood still".
+
+| Run (5,000 frames, throttled) | Frames replayed host / joiner, old → new | Waited host + joiner, old → new | Stood still (new) |
+|---|---|---|---|
+| SS64, 50 ms +20, 5 % loss | 727 / 1,762 → 1,251 / 1,179 | 25.7 s → 25.5 s | 1 / 1 |
+| WR, 50 ms +20, 5 % loss | 2,354 / 208 → 1,100 / 1,282 | 28.7 s → 27.8 s | 2 / 0 |
+| SS64, 120 ms +40, 10 % loss | 2,714 / 3,132 → 2,982 / 3,036 | 78.8 s → 67.3 s | 0 / 2 |
+| WR, 120 ms +40, 10 % loss | 2,766 / 3,016 → 2,978 / 3,078 | 85.7 s → 71.0 s | 1 / 0 |
+| SS64, delay 0, 30 ms +10, 2 % | 1,278 / 1,717 → 1,241 / 1,597 | 56.5 s → 57.3 s | 14 / 12 |
+| SS64, uneven (host 20 ms, joiner 120 ms) | 1,268 / 2,012 → 1,506 / 1,748 | 31.3 s → 30.5 s | 7 / 1 |
+
+All pass (same RAM as the solo run, every memory comparison matched). Delay 0 stands still most (14 / 12 in
+5,000 frames, about one every 6 s): with no delay every packet's jitter shows in the estimate. The waiting is mostly the boot, which
+plays in step (no frame there can be saved, so no guesses): about 12 s at 140 ms ping and 27 s at 300 ms before
+frame 600, against little after it. Making the boot frames saveable, or starting online play from a later frame,
+would remove most of it. (Done the same day: next section.)
+
+### Boot without waiting, and a lead hint (2026-12-04)
+
+**Boot**: until frames can be saved steadily, a guess there could never be undone, so the copies played the boot
+in step, a round trip a frame. Now (`netplay.cpp`, `n.booting`) both sides' controls are nothing by agreement
+until `BOOT_SAVEABLE` (60) saveable frames in a row. Each copy samples nothing, the other side's controls count as
+nothing whatever arrives, and nobody waits. Each copy plays the boot at its own pace, and they meet at the end.
+The end frame is the same on both, since the boot is deterministic: SS64 667, WR 668. Not "the first saveable
+frame": SS64 can be saved at 123-165 inside its boot, then not until ~603 (measured with `SAMS_VBLSITES`). Once a
+copy knows where the boot ended, non-zero controls the other sends for those frames are malformed. Before that,
+they can't count as a wrong guess: the fuzz run had found an endless postponement from damaged boot controls,
+since no state exists to undo them from. Effect for players: buttons do nothing for the first ~11 s online (the
+boot screens). A game with no known wait point never boots (`n.booting = false`) and plays in step as before.
+
+**Lead hint (PROTO 3)**: with the boot no longer lining the copies up, both sides read themselves as ahead by
+~0.3-1 frame in every run. That is a bias both estimates share: each reads packets once a frame, so each sees the
+other about half a frame late. So the INPUT packet's padding byte is now `int8_t lead`: the sender's own lead,
+smoothed (an EMA over 30 frames), in quarter frames. `pace()` uses half the difference of the two figures, which
+cancels the shared part (GGPO does this too), and stands still at 0.75 frames or more. The peer's figure is only a
+hint: any value is accepted, clamped to +-8 frames, and at worst makes this copy stand still once a second.
+
+| Run (5,000 frames) | Waited host + joiner: before boot change → now | Stood still host / joiner |
+|---|---|---|
+| SS64, 50 ms +20, 5 % loss | 25.5 s → 1.7 s | 5 / 0 |
+| WR, 50 ms +20, 5 % loss | 27.8 s → 1.5 s | 7 / 0 |
+| SS64, 120 ms +40, 10 % loss | 67.3 s → 13.9 s | 9 / 0 |
+| WR, 120 ms +40, 10 % loss | 71.0 s → 12.2 s | 12 / 0 |
+| SS64, delay 0, 30 ms +10, 2 % | 57.3 s → 2.8 s | 4 / 0 |
+| SS64, uneven (host 20 ms, joiner 120 ms) | 30.5 s → 2.0 s | 7 / 0 |
+
+All pass (same RAM as the solo run, every memory comparison the same), including both perfect-link fast runs.
+Fuzz (`shape`, `mixed`, `controls`): no crash or hang; damaged sessions end at 64 malformed packets as before,
+and `controls` (well-formed, other buttons) is caught as OUT OF STEP (frame 840, just after the boot). The
+host still keeps a lead just under the 0.75 threshold (its raw figure ~+1, the joiner's ~-0.5), so it replays
+somewhat more than the joiner on some links (SS64 at 140 ms: 1,415 against 924 frames).
+
+`PACE_LEAD` 0.5 tried (same six runs) and dropped: the replay gap just changed sides (SS64 140 ms 1,020 / 1,376;
+WR 140 ms 1,030 / 1,352; delay 0 1,246 / 1,624), while stand-stills rose in four of six runs (WR 140 ms 12 / 6,
+delay 0 8 / 4). Waits were the same (0.7-1.7 s per side at 140 ms, 4-9 s at 300 ms). So the gap is not a pacing
+lead: a copy rolls back when the *other* player's controls change, so the two test scripts' button changes
+decide it. 0.75 stays.
 
 ## SS64 win quotes and 2D pictures (2026-11-17): extracted
 

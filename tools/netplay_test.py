@@ -4,8 +4,13 @@ Each copy gets its own script of random controls. A third, ordinary run is given
 shifted by the input delay, as online play applies them). All three must end with the same memory
 fingerprint, and the two linked copies must agree every time they compare memory on the way.
 
-    python tools/netplay_test.py [--frames N] [--delay D] [--sim "ms,jitter,loss%"] [--sim2 ...] [--seed S]
-                                 [--fast] [--windowed] [--exe PATH]
+    python tools/netplay_test.py [--game sams64|sams64_2] [--frames N] [--delay D] [--sim "ms,jitter,loss%"]
+                                 [--sim2 ...] [--seed S] [--fast] [--windowed] [--exe PATH] [--host-nvram FILE]
+
+--host-nvram gives the host a save memory file to take the session's settings from (they are then applied on
+both linked copies but not in the ordinary run, so that comparison is left out).
+Every run gets --set fights_60fps=0 versus_reselect=0 single_player_themes=0: headless runs otherwise follow
+settings.ini, and those are offline-only options that change the game (or its sound requests) in the ordinary run.
 
 --sim is the host's outgoing connection and --sim2 the joiner's (default: the same). --fast runs the linked
 copies as fast as they can instead of at 60 frames a second (a harsher test of the waiting logic).
@@ -21,12 +26,15 @@ ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--port', type=int, default=7611)
 ap.add_argument('--fast', action='store_true')
 ap.add_argument('--exe', default=None)
+ap.add_argument('--game', default='sams64')
+ap.add_argument('--host-nvram', default=None)
+ap.add_argument('--timeout', type=float, default=0, help='seconds before the copies are stopped (default frames / 50 + 120)')
 ap.add_argument('--no-solo', action='store_true')
 ap.add_argument('--windowed', action='store_true', help='two real windows (no ordinary run to compare with: the clock and save memory are live)')
 a = ap.parse_args()
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-exe = os.path.abspath(a.exe) if a.exe else os.path.join(root, 'recomp', 'buriki.exe')
+exe = os.path.abspath(a.exe) if a.exe else os.path.join(root, 'recomp', a.game + '.exe')
 cwd = os.path.dirname(exe)
 out = os.path.join(root, 'recomp', 'nettest')
 os.makedirs(out, exist_ok=True)
@@ -87,16 +95,22 @@ write_script(paths['host'], local_script(host_steps))
 write_script(paths['join'], local_script(join_steps))
 write_script(paths['merged'], merged_script(host_steps, join_steps, a.delay))
 
-base = [exe] + (['--scale', '1'] if a.windowed else ['--headless']) + ['--no-sound', '--frames', str(a.frames)]
-if a.windowed:
+base = [exe] + (['--scale', '1'] if a.windowed else ['--headless']) + ['--no-sound', '--frames', str(a.frames),
+                                                                     '--set', 'fights_60fps=0', '--set', 'versus_reselect=0',
+                                                                     '--set', 'single_player_themes=0']
+if a.windowed or a.host_nvram:
     a.no_solo = True
 
 
 def start(name, extra, sim=None):
     env = dict(os.environ)
-    env.pop('BURIKI_NET_SIM', None)
+    for k in list(env):
+        if (k.startswith('BURIKI_') or k.startswith('SAMS_')) and k != 'SAMS_NETPACE':   # (=old: the first pacing, to compare)
+            env.pop(k)
     if sim:
         env['BURIKI_NET_SIM'] = sim
+    if name == 'solo':
+        env['SAMS_VBLHOLD'] = '1'   # frames end where netplay ends them (hw.cpp's vblank hold), as online
     log = open(os.path.join(out, name + '.log'), 'w')
     return subprocess.Popen(base + extra, cwd=cwd, stderr=log, stdout=log, env=env), log
 
@@ -112,12 +126,12 @@ procs = []
 if not a.no_solo:
     procs.append(start('solo', ['--input-script', '@' + paths['merged']]))
 pace = ['--no-throttle'] if a.fast else []
-host_nv = ['--nvram', os.path.join(out, 'host_nvram.bin')] if a.windowed else []
+host_nv = ['--nvram', os.path.abspath(a.host_nvram)] if a.host_nvram else     ['--nvram', os.path.join(out, 'host_nvram.bin')] if a.windowed else []
 procs.append(start('host', pace + host_nv + ['--input-script', '@' + paths['host'], '--netplay-host', str(a.port), '--netplay-delay', str(a.delay)], a.sim))
 time.sleep(0.5)
 procs.append(start('join', pace + ['--input-script', '@' + paths['join'], '--netplay-join', '127.0.0.1:%d' % a.port],
                    a.sim if a.sim2 is None else a.sim2))
-limit = a.frames / 50.0 + 120
+limit = a.timeout or a.frames / 50.0 + 120
 for p, log in procs:
     try:
         p.wait(timeout=max(5, limit - (time.time() - t0)))
@@ -132,7 +146,8 @@ for nme in names:
     prints[nme] = fp
     print('%-5s fingerprint %s' % (nme, fp))
     for l in lines:
-        if 'rollbacks' in l or 'sound:' in l or 'memory compared' in l or 'OUT OF STEP' in l or 'not settled' in l or 'lost' in l:
+        if any(k in l for k in ('rollbacks', 'sound:', 'memory compared', 'OUT OF STEP', 'not settled', 'lost',
+                                'malformed', 'settings:', 'turned', 'connected', 'deep rollback')):
             print('      ' + l)
     if fp is None:
         print('      (did not finish) last lines:')

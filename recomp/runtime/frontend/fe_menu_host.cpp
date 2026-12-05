@@ -352,7 +352,7 @@ static void append_arg(std::wstring& cmd, const wchar_t* a) {
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     std::wstring cmd;
     for (int i = 0; argv && i < argc; i++) {
-        if (i > 0 && (!wcscmp(argv[i], L"--netplay-host") || !wcscmp(argv[i], L"--netplay-join") || !wcscmp(argv[i], L"--netplay-delay"))) { i++; continue; }
+        if (i > 0 && (!wcscmp(argv[i], L"--netplay-host") || !wcscmp(argv[i], L"--netplay-join") || !wcscmp(argv[i], L"--netplay-delay") || !wcscmp(argv[i], L"--netplay-region"))) { i++; continue; }
         if (i > 0 && !wcscmp(argv[i], L"--jukebox")) continue;   // (entering / leaving jukebox mode adds it back or not)
         append_arg(cmd, argv[i]);
     }

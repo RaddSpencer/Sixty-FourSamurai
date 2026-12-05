@@ -44,6 +44,9 @@ uint64_t fe_activity(void);
 // While the game is made to wait on purpose (online play, for the other player): keeps the window
 // answering and tells the watchdog the wait is meant.
 void fe_wait_pump(void);
+// Online play's pacing: this copy has just stood still for one frame's time on purpose (it was ahead of the other
+// player). Moves the frame timer's schedule on by a frame, so it doesn't make the time up again by hurrying.
+void fe_pace_skipped_frame(void);
 
 // ---- online play's screens (netplay.cpp) ----
 // One displayed frame of a message box over the last picture (or black before the game has drawn one).

@@ -843,14 +843,46 @@ void hw_boot(recomp_context* ctx) {
     fprintf(stderr, "[boot] entry point %08X\n", hw_cart_read32(0x5C));
 }
 
+// Online play: one place in the code for frame ends (NOTES.md, "One frame-end place"). A save state can only be
+// loaded at the place it was saved (the host call stack must match), and in its idle wait the game runs a loop of
+// a few calls, so a vblank could land at any of ~6 places and a rollback often had no state to go back to. With
+// a hold set, a vblank that comes due while the game is at its main-loop level (`g_vbl_hold_sp`) waits, at most
+// VBL_HOLD_MAX ticks, until the game enters `g_vbl_hold_func` (one call of that idle loop) and ends the frame
+// there. Both copies do the same, so it is deterministic; it moves the vblank by a few ticks of ~45,000 a frame.
+// Off for ordinary play (it is set by netplay, or by SAMS_VBLHOLD=1 for the solo run netplay tests compare with).
+const char* g_vbl_hold_func = nullptr;
+uint32_t g_vbl_hold_sp = 0;
+static constexpr uint32_t VBL_HOLD_MAX = 64;
+static uint32_t s_hold_ticks = 0;      // > 0: a vblank is due and held
+static uint32_t s_hold_ring = 0;       // g_func_ring_pos at the previous held call
+
 void hw_events(uint8_t* rdram, recomp_context* ctx) {
+    static bool env_hold = [] { if (getenv("SAMS_VBLHOLD")) netplay_set_vblank_hold(); return true; }();
+    (void)env_hold;
+    bool vbl = g_ticks >= g_next_vblank;
+    if (vbl && g_vbl_hold_func) {
+        if (s_hold_ticks == 0) {
+            // Hold only if the game is waiting at its main-loop level (otherwise it is busy: end the frame now).
+            if (!g_in_irq && (uint32_t)ctx->r29 == g_vbl_hold_sp) { s_hold_ticks = 1; s_hold_ring = g_func_ring_pos; vbl = false; }
+        } else {
+            // Called every tick while held: the ring position moved = a function was entered on this very tick.
+            const bool entry = g_func_ring_pos != s_hold_ring && !g_in_irq && (uint32_t)ctx->r29 == g_vbl_hold_sp
+                               && !strcmp(cur_func(), g_vbl_hold_func);
+            s_hold_ring = g_func_ring_pos;
+            if (!entry && ++s_hold_ticks < VBL_HOLD_MAX) vbl = false;
+        }
+        if (vbl) s_hold_ticks = 0;
+    }
     // Vblank start/end.
-    if (g_ticks >= g_next_vblank) {
+    if (vbl) {
         g_next_vblank += g_cfg.ticks_per_frame;
         schedule_raster();               // the raster interrupt's line in the coming frame
         g_vblank_end = g_ticks + g_cfg.ticks_per_frame / 12;
         g_in_vblank = true;
         g_frame++;
+        { // Diagnostics (env SAMS_VBLSITES): where each frame ended (host return address = `site` for save states)
+          static bool vl = getenv("SAMS_VBLSITES") != nullptr;
+          if (vl) fprintf(stderr, "[VBL] f%u ra %p %s sp %08X irq %d\n", g_frame, __builtin_return_address(0), cur_func(), (uint32_t)ctx->r29, (int)g_in_irq); }
         if (!savestate_skip_video()) { PerfTimer t(g_perf_video); video_frame(); }   // draw + present the frame the game just built
         // Online play: exchange controls with the other player; may put the machine back to an earlier
         // frame (a rollback), after which the frames up to this one play again without being drawn.
@@ -859,7 +891,7 @@ void hw_events(uint8_t* rdram, recomp_context* ctx) {
         jukebox_frame();             // jukebox mode: its requests to the sound board (nothing otherwise)
         if (g_game.training_frame) g_game.training_frame(g_training_mode);
         if (g_game.frame_hook) g_game.frame_hook();
-        if (g_game.practice_frame) g_game.practice_frame();
+        if (g_game.practice_frame && !netplay_active()) g_game.practice_frame();   // online: none (netplay.cpp)
         fe_debug_menu_frame();       // the debug menu's cart flag back once the game leaves the menu
         { PerfTimer t(g_perf_sound); sound_frame(); }   // this frame's audio to the speakers / WAV
         raise_irq(1u << 0);
@@ -945,6 +977,7 @@ void hw_events(uint8_t* rdram, recomp_context* ctx) {
     if (g_fifo_irq_at < next) next = g_fifo_irq_at;
     if (g_raster_at < next) next = g_raster_at;
     if (g_irq_pending && g_ticks + 64 < next) next = g_ticks + 64;   // re-check masked irqs
+    if (s_hold_ticks) next = g_ticks + 1;   // a held vblank: look again at the next tick
     g_next_event = next;
 }
 

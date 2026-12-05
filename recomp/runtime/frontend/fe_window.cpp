@@ -345,9 +345,13 @@ static void present(const uint32_t* rgb, int w, int h) {
 }
 
 // Wait for the next tick of a fixed schedule (no drift). Needs timeBeginPeriod(1) for Sleep(1) to be ~1 ms.
+static double g_timer_next;            // timer_pace's schedule (QPC units; 0 = not started)
+void fe_pace_skipped_frame(void) {
+    if (g_timer_next != 0) g_timer_next += (double)g_freq.QuadPart * 0.016826519;
+}
 static void timer_pace() {
     const double frame = (double)g_freq.QuadPart * 0.016826519;      // HNG64: ~59.43 Hz (MAME tcram_w)
-    static double next;
+    double& next = g_timer_next;
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     if (next == 0 || (double)now.QuadPart - next > 4 * frame) next = (double)now.QuadPart;   // fell far behind: resync

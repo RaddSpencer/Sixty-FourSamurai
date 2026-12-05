@@ -16,11 +16,15 @@ struct NetplayOptions {
     int delay = 2;                // --netplay-delay N: frames between pressing and the game seeing it (host decides)
     uint32_t max_frames = 0;      // --frames (tests): stop there, once every frame before it is settled
     bool unlock_silber = false;   // the host's setting; the joiner gets it from the host
+    const char* nvram_path = nullptr;   // the host's save memory file: its settings are read from it (never written)
+    const char* rom_dir = nullptr;      // for the joiner: is the host's region's BIOS here (to restart in it)?
 };
 
-// After hw_init (the ROMs are loaded) and after the host's save memory is loaded, before the game boots.
-// Waits for the other player, checks both have the same game and build, and gives the joiner the host's
-// save memory, options and clock. Returns false (with a message in *error) if that fails.
+// After hw_init (the ROMs are loaded), before the game boots. Online, neither copy loads or saves its save memory
+// file: both start from blank and the game sets it up. Waits for the other player, checks both have the same
+// program, game, ROMs and region (a joiner in another region is offered a restart in the host's, for the
+// session only), and gives the joiner the host's game-play settings as option numbers, which both copies
+// write into the session's save memory at the same frame. Returns false (with a message in *error) if that fails.
 bool netplay_start(const NetplayOptions& opt, const char** error);
 
 bool netplay_active(void);
@@ -30,6 +34,10 @@ bool netplay_is_host(void);
 // hw_events, once per frame, where the controls are read. May put the machine back to an earlier frame.
 // `site` is where in the recompiled code the frame ended (see savestate.h).
 void netplay_frame(void* recomp_ctx, const void* site, bool in_irq);
+// Make every frame end at one place in the code (hw.cpp's vblank hold; NOTES.md "One frame-end place"), so a
+// rollback always finds a state it can load. netplay_start does it; SAMS_VBLHOLD=1 does it in an ordinary run (the
+// solo run that netplay tests compare with). No effect for a game without a known idle-loop function.
+void netplay_set_vblank_hold(void);
 // input.cpp: the two players' controls for the frame that is starting (bit i = control i of input.cpp's list).
 void netplay_frame_inputs(uint16_t bits[2]);
 // The agreed clock: seconds since 1970 as the host's local time, advancing with the frame number.

@@ -202,6 +202,7 @@ int main(int argc, char** argv) {
     std::vector<const char*> overrides;
     NetplayOptions net;
     bool netplay = false;
+    int net_region = -1;
     for (int i = 1; i < argc; i++) {
         auto arg = [&](const char* name) { return !strcmp(argv[i], name) && i + 1 < argc; };
         if (arg("--frames")) cfg.max_frames = (uint32_t)atoi(argv[++i]);
@@ -233,6 +234,7 @@ int main(int argc, char** argv) {
         else if (arg("--netplay-host")) { netplay = true; net.host = true; net.port = atoi(argv[++i]); }
         else if (arg("--netplay-join")) { netplay = true; net.join = argv[++i]; }
         else if (arg("--netplay-delay")) net.delay = atoi(argv[++i]);
+        else if (arg("--netplay-region")) net_region = atoi(argv[++i]);   // the host's region, for this session only
         else if (arg("--dump-frames")) {
             for (char* t = strtok(argv[++i], ","); t; t = strtok(nullptr, ",")) g_video_cfg.dump_frames.push_back((uint32_t)atoi(t));
         }
@@ -254,6 +256,12 @@ int main(int argc, char** argv) {
     fe_init(fe);
     for (const char* o : overrides)
         if (!fe_override_setting(o)) fprintf(stderr, "[frontend] --set %s: unknown setting\n", o);
+    // Online, joining a host whose game is in another region: its BIOS for this run (not saved in settings.ini;
+    // it wins over --bios, which the restart keeps on the command line).
+    if (netplay && net_region >= 0 && net_region < REGION_COUNT) {
+        cfg.bios_file = settings_region_bios(net_region);
+        bios_given = true;
+    }
     if (!bios_given && !g_video_cfg.headless) {
         static std::string bios;
         bios = fe_bios_file();
@@ -272,9 +280,10 @@ int main(int argc, char** argv) {
     // The arcade's save memory (operator settings, high scores), before the game boots and reads it.
     static std::string nvram_default;
     if (!nvram && !g_video_cfg.headless && !fe.menu_test) { nvram_default = fe_default_nvram_path(); nvram = nvram_default.c_str(); }
-    // Online play: the host uses its own save memory and the joiner is given a copy for the session (and
-    // never writes it to its own file).
-    if (netplay && !net.host) nvram = nullptr;
+    // Online play: neither copy loads or saves its save memory file. Both start blank (the game sets it up the
+    // same way on both), and the host's game-play settings, read from its file, are applied for the session.
+    if (netplay) { net.nvram_path = nvram; nvram = nullptr; }
+    net.rom_dir = cfg.rom_dir;
     if (!no_nvram) fe_nvram_init(nvram);
     if (netplay) {
         net.max_frames = cfg.max_frames;
