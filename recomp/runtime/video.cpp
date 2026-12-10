@@ -813,8 +813,12 @@ void draw_3d_layer() {
             if (srcpix & 0x07ff) {
                 if (srcpix & 0x0800) *dst = alpha_blend_r32(*dst, pal_3d[(srcpix & 0xf7ff) | palbase], 0x80);
                 else *dst = pal_3d[(srcpix & 0xf7ff) | palbase];
-                // a translucent 3D pixel over it: 50% of each (video3d.cpp)
-                if (over[bx]) *dst = alpha_blend_r32(*dst, pal_3d[(over[bx] & 0xf7ff) | palbase], 0x80);
+            }
+            // a translucent 3D pixel over the 3D, or over the 2D picture where no 3D is drawn: 50% of each. A black
+            // one adds nothing (WR's shadow meshes past the floor's edge; video3d.cpp).
+            if (over[bx]) {
+                const u32 c = pal_3d[(over[bx] & 0xf7ff) | palbase];
+                if (c & 0x00ffffff) *dst = alpha_blend_r32(*dst, c, 0x80);
             }
         }
     }

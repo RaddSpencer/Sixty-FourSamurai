@@ -327,15 +327,17 @@ void render_texture_scanline(s32 scanline, s32 startx, s32 stopx, const float* s
                 const u8 lightval = (u8)(rCorrect / 16.0f);
                 u16 color = ((rd.palOffset + paletteEntry) & 0x7ff) | (lightval << 12);
                 // DEVIATION FROM MAME (env BURIKI_MAME_BLEND_DEPTH=1 restores MAME's rule): a 50%-blended
-                // (translucent) pixel blends with the 3D already drawn there, not with the 2D picture. Over no
-                // 3D it draws nothing. Warriors Rage draws translucent black shadow meshes that reach past the
-                // ground's far edge: blended with the 2D backdrop (MAME) they made a dark band where the floor
-                // meets the backdrop, which hardware footage doesn't show (NOTES.md). It still writes depth, as
-                // in MAME: WR's curved pieces of that mesh, drawn before the ground, hide the ground behind them,
-                // which gives the floor the rounded far edge seen on hardware.
+                // (translucent) pixel is kept apart in the blend buffer and mixed over whatever ends up below it
+                // in the composite (3D drawn there, else the 2D picture), and a black one adds no colour at all
+                // (video.cpp). Warriors Rage draws translucent black shadow meshes that reach past the ground's
+                // far edge: blended with the 2D backdrop (MAME) they made a dark band where the floor meets the
+                // backdrop, which hardware footage doesn't show (NOTES.md). Translucent bodies (Yuga's second
+                // form) still show over the backdrop. It writes depth, as in MAME: WR's curved pieces of that
+                // mesh, drawn before the ground, hide the ground behind them, which gives the floor the rounded
+                // far edge seen on hardware.
                 if (rd.blend && !g_mame_blend_depth) {
                     if (g_blendstats_on) blendstats_add(rd.palOffset & 0x7ff, g_probe_rom, (colorBuffer[x & 511] & 0x07ff) != 0);
-                    if (colorBuffer[x & 511] & 0x07ff) blendBuffer[x & 511] = color;
+                    blendBuffer[x & 511] = color;
                     if (!g_blend_nodepth) depthBuffer[x & 511] = z;
                 } else {
                     if (rd.blend) color |= 0x800;

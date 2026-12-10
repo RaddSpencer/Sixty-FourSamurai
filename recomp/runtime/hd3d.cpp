@@ -51,7 +51,7 @@ ID3D11DepthStencilState* g_dss_3d = nullptr;  ID3D11DepthStencilState* g_dss_off
 ID3D11DepthStencilState* g_dss_3d_blend = nullptr;   // translucent triangles (now the same as g_dss_3d unless SAMS_BLEND_NODEPTH)
 float g_hd_wide = 1.0f;   // the last frame's widescreen factor (hd3d_wide_factor)
 ID3D11BlendState* g_bs_off = nullptr;
-ID3D11BlendState* g_bs_3dblend = nullptr;   // translucent triangles: half of the 3D drawn there, none over empty
+ID3D11BlendState* g_bs_3dblend = nullptr;   // translucent triangles: "over" (half of the 3D there; alpha 0.5 over empty)
 bool mame_blend() { static const bool on = getenv("BURIKI_MAME_BLEND_DEPTH") != nullptr; return on; }
 ID3D11SamplerState* g_samp_point = nullptr;  ID3D11SamplerState* g_samp_linear = nullptr;
 ID3D11SamplerState* g_samp_linear_clamp = nullptr;
@@ -145,10 +145,13 @@ float4 ps(VO i) : SV_Target {
         }
     }
     if (cov < 0.5) discard;
-    // Translucent: 50% of this colour (premultiplied), blended into the 3D target by g_bs_3dblend (half of what's
-    // there, and nothing where the target is empty), as the software renderer. MAME's rule (env
-    // BURIKI_MAME_BLEND_DEPTH): written as it is (alpha 0.5), blended with the 2D picture in the composite.
-    return premul(float4(acc.rgb / cov, blend ? 0.5 : 1.0));
+    // Translucent: 50% of this colour (premultiplied), laid over the 3D target by g_bs_3dblend: half of the 3D
+    // there, or, where the target is empty, alpha 0.5, so the composite mixes it with the 2D picture. A black one
+    // adds nothing (WR's shadow meshes past the floor's edge), but still writes depth. As the software renderer.
+    // MAME's rule (env BURIKI_MAME_BLEND_DEPTH): written as it is (alpha 0.5, no blend state), black included.
+    float3 rgb = acc.rgb / cov;
+    if (blend && mame_blend < 0.5 && max(rgb.r, max(rgb.g, rgb.b)) <= 0.0) return float4(0, 0, 0, 0);
+    return premul(float4(rgb, blend ? 0.5 : 1.0));
 }
 )";
 
@@ -379,12 +382,13 @@ bool init_once() {
     D3D11_BLEND_DESC bd = {};
     bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     if (FAILED(g_dev->CreateBlendState(&bd, &g_bs_off))) return false;
-    // The shader outputs half the colour, alpha 0.5: colour = src * dst.a + dst * 0.5, alpha kept. Where the 3D
-    // target is empty (dst = 0) it stays empty, as in the software renderer.
+    // The shader outputs half the colour, alpha 0.5 (premultiplied): "over", colour = src + dst * 0.5 and alpha =
+    // 0.5 + dst.a * 0.5. Over 3D: half of each. Over an empty target: half the colour at alpha 0.5, which the
+    // composite mixes with the 2D picture. A black pixel comes as 0, 0, 0, 0 and leaves the target as it was.
     bd.RenderTarget[0].BlendEnable = TRUE;
-    bd.RenderTarget[0].SrcBlend = D3D11_BLEND_DEST_ALPHA; bd.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+    bd.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE; bd.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
     bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
-    bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO; bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+    bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE; bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
     bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
     if (FAILED(g_dev->CreateBlendState(&bd, &g_bs_3dblend))) return false;
     D3D11_SAMPLER_DESC sd = {};

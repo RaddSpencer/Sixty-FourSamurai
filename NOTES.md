@@ -1911,6 +1911,29 @@ Test switch `SAMS_BLEND_NODEPTH=1` brings back the old rule (both renderers).
 - Testing tip: while other sessions were testing, hidden-window runs of `recomp\sams64_2.exe` ended early with an
   empty log (cause not found); a copy of the exe under another name ran through every time.
 
+## Warriors Rage: Yuga's second form half missing (fixed 2026-12-09)
+
+**Symptom** (user, screenshots): Yuga's second (female) form showed only the parts in front of the 3D floor; everything
+over the 2D backdrop was missing (the fight on the torii field, and her stage's "PLEASE WAIT" intro).
+**Cause:** not the arc (same with `SAMS_BLEND_NODEPTH=1`) but the dark-band rule of 2026-11-18: translucent pixels
+drew nothing over empty 3D. Her body is translucent (palette 000, models 0x16B625-0x16B687; `SAMS_BLENDSTATS=1` with
+her as player 1: hundreds of thousands of pixels "dropped"). The rule's own note warned of exactly this.
+**Fix:** a translucent pixel is mixed 50% over whatever ends up below it, the 3D drawn there or else the 2D picture
+(MAME's rule), and a **black** translucent pixel adds no colour at all (it still writes depth). WR's shadow mesh is
+palette 0x410, all black, so it still leaves no dark band past the floor and still cuts the floor's arc.
+- Software: `video3d.cpp` stores every translucent pixel in `g_blend_buffer_3d` (not only over 3D); `video.cpp`'s
+  composite mixes it over the 3D pixel or the 2D picture, skipping black.
+- HD: `g_bs_3dblend` is a premultiplied "over" (ONE, INV_SRC_ALPHA for colour and alpha): over 3D, half of each; over
+  an empty target, half the colour at alpha 0.5, which the composite mixes with the 2D picture. The shader sends a
+  black translucent pixel as 0, 0, 0, 0 (target unchanged, depth written). Translucent over opaque 3D comes out as
+  before.
+- Checked headless (1P script, `BURIKI_POKE=1-99999:802FC863=1B` for Yuga 2, `=0B` for Yuga 1): Yuga 2 now whole,
+  as with `BURIKI_MAME_BLEND_DEPTH=1` (frames 2500 / 2800); the Yuga 1 run (bridge stage, arc and floor edge) is
+  pixel-identical to before at frames 1800-2900. HD hidden windows 1280x960 and 1280x720 (16:9): Yuga 2 whole, floor
+  edge with the backdrop's ground beyond it, no dark band. SS64 fingerprint unchanged (AEA96BFD898AFBC4). Pictures in
+  `work/yuga2_after/`, `work/yuga2_hd_43/`, `work/yuga2_hd_wide/`.
+- Earlier text above ("draw nothing over empty 3D", "an empty target stays empty") describes the rule before this.
+
 ## Dark outline round 3D shapes in Enhanced graphics (fixed 2026-11-30)
 
 **Symptom** (user): SS64's start-up logo has a dark outline before it turns into the 2D picture (it's the edge of a
