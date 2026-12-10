@@ -17,7 +17,7 @@ tools and online play with rollback.
 > data from the games. You need your own copies of the MAME ROM sets. Setup builds the games from those ROMs
 > on your own PC.
 
-**Status: beta (0.1.0 beta 1).** Both games can be played from start to finish. Please report anything that
+**Status: beta (0.1.0 beta 2).** Both games can be played from start to finish. Please report anything that
 looks or plays differently from the arcade (see [Reporting a problem](#reporting-a-problem)).
 
 ## Contents
