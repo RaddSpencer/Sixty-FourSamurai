@@ -693,6 +693,11 @@ const char* bind_pad_at(int action, int i) {
 }
 const char* bind_src_name(int action, int src) { return player_src_name(action_pl(action), src); }
 const char* bind_pad_name(int action) { return bind_pad_at(action, 0); }
+bool bind_uses_game_key(int vk) {
+    for (const auto& player : g_b.key)
+        for (int key : player) if (key == vk) return true;
+    return false;
+}
 const char* bind_key_name(int action) { return key_name(g_b.key[action_pl(action)][action_fb(action)], true); }
 // A controller button pressed while remapping: one that is already on this control comes off it; another is
 // added. 1 added, 0 taken off, -1 the control is full. (The scheme becomes Custom.)

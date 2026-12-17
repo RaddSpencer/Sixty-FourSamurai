@@ -563,3 +563,41 @@ static bool save_backbuffer_png(const char* path, int x, int y, int w, int h) {
     if (ok) fe_log("screenshot: %s (%dx%d)", path, w, h);
     return ok;
 }
+
+// Offline screenshot path. Reuse the actual D3D11 renderer, MSAA and PNG writer,
+// without creating a window or touching a desktop swap chain.
+extern "C" bool ss64_export_hd(const char* path) {
+    constexpr UINT w=1280,h=960;
+    if (!g_hd_draw || swap) return false;
+    if (!dev) {
+        if (FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,nullptr,0,
+                    D3D11_SDK_VERSION,&dev,nullptr,&ctx)) &&
+            FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,
+                    D3D11_SDK_VERSION,&dev,nullptr,&ctx))) return false;
+    }
+    D3D11_TEXTURE2D_DESC desc={};
+    desc.Width=w; desc.Height=h; desc.MipLevels=1; desc.ArraySize=1;
+    desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count=1;
+    desc.BindFlags=D3D11_BIND_RENDER_TARGET;
+    ID3D11Texture2D *target=nullptr,*staging=nullptr;
+    ID3D11RenderTargetView* view=nullptr;
+    bool ok=false;
+    if (SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&target)) &&
+        SUCCEEDED(dev->CreateRenderTargetView(target,nullptr,&view)) &&
+        g_hd_draw(view,0,0,w,h)) {
+        ctx->OMSetRenderTargets(0,nullptr,nullptr);
+        desc.Usage=D3D11_USAGE_STAGING; desc.BindFlags=0; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        if (SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging))) {
+            ctx->CopyResource(staging,target);
+            D3D11_MAPPED_SUBRESOURCE m={};
+            if (SUCCEEDED(ctx->Map(staging,0,D3D11_MAP_READ,0,&m))) {
+                ok=fe_save_png(path,(const uint8_t*)m.pData,(int)m.RowPitch,w,h);
+                ctx->Unmap(staging,0);
+            }
+        }
+    }
+    if (staging) staging->Release();
+    if (view) view->Release();
+    if (target) target->Release();
+    return ok;
+}

@@ -21,6 +21,7 @@ struct VideoConfig {
 };
 
 extern VideoConfig g_video_cfg;
+uint8_t video3d_card_arc(int index,unsigned side,uint16_t* color);
 
 // One chained sprite block: `cols` x `rows` 16x16 tiles numbered from raw_tile (the sprite
 // entry's tile field) at position x, y.

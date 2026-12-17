@@ -14,6 +14,7 @@
 #include <vector>
 #include <utility>
 #include "../game.h"
+#include "../trail_opacity.h"
 #include "../input.h"
 #include "../netplay.h"
 
@@ -138,6 +139,14 @@ static int debug_open_vis(void) { return fe_debug_menu_is_open(); }
 static int get_graphics(void) { return g_settings.enhanced ? 0 : 1; }
 static void set_graphics(int v) { g_settings.enhanced = v == 0; H->settings_changed(); }
 static int enhanced_on(void) { return g_settings.enhanced; }
+static int ss64_effects_visible() { return !std::strcmp(g_game.rom_folder, "sams64"); }
+ACCESS(enhanced_visual_effects, enhanced_visual_effects)
+static int get_sogetsu_water() { return sogetsu_replacement_on(); }
+static void set_sogetsu_water(int value) {
+    if (!g_settings.enhanced_visual_effects) return;
+    g_settings.sogetsu_water_replacement = value;
+    if (H) H->settings_changed();
+}
 static int windowed(void) { return g_settings.display_mode == DISPLAY_WINDOW; }
 static int get_deadzone(void) { return H->get_deadzone(); }
 static void set_deadzone(int v) { H->set_deadzone(v); }
@@ -282,6 +291,10 @@ static const Item k_display[] = {
     {IT_CHOICE, "Widescreen display", "Where the health bars and the boxes at the top sit in widescreen fights: where the arcade put them, or out at the edges of the screen.",
      get_hud_edges, set_hud_edges, k_hud, NCH(k_hud), 0, 0, 0, nullptr, 0, widescreen_on, nullptr, nullptr, nullptr, nullptr, nullptr, is_buriki},
     CHOICE("Graphics", "Enhanced redraws the 3D on your graphics card at high resolution. F9 switches while playing.", get_graphics, set_graphics, k_graphics, nullptr),
+    {IT_TOGGLE, "Enhanced visual effects", "Weapon trails, afterimages and translucent effects. Afterimages require Enhanced graphics.",
+     get_enhanced_visual_effects, set_enhanced_visual_effects, nullptr, 0, 0, 1, 1, nullptr, 0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, ss64_effects_visible},
+    {IT_TOGGLE, "Sogetsu water replacement", "Replace Sogetsu's water pillars in Gekko, Lotus Dance and both supers. Requires Enhanced graphics and visual effects.",
+     get_sogetsu_water, set_sogetsu_water, nullptr, 0, 0, 1, 1, nullptr, 0, get_enhanced_visual_effects, nullptr, nullptr, nullptr, nullptr, nullptr, ss64_effects_visible},
     CHOICE("Quality", "Auto picks the sharpest setting your PC can hold at full speed and steps down if it ever can't.", get_quality, set_quality, k_quality, enhanced_on),
     CHOICE("Screen filter", "Sharp pixels, smooth scaling, or arcade-monitor scanlines: a dark line under each of the picture's 448 lines. "
            "Scanlines (boosted) brightens the picture to make up for the darker lines.", get_filter, set_filter, k_filter, nullptr),
@@ -1472,7 +1485,24 @@ static void draw_toasts(float vw, float vh) {
     }
 }
 
+// The centre of the top margin is clear of the life bars and FPS counter.
+static void draw_trail_level(float vw) {
+    char lv[24], amount[16];
+    const int level = trail_opacity::level;
+    if (level) snprintf(lv, sizeof lv, "LV %+d", level);
+    else snprintf(lv, sizeof lv, "LV 0");
+    snprintf(amount, sizeof amount, "%d%%", trail_opacity::percent());
+    const float x = vw*.5f, y = 14, h = 40;
+    uip_rect(x-127, y, 254, h, 8, 0x191A20ECu, 0x090A0FD9u, 1, 0xE8B64C65u, 0);
+    text_c(x-83, vcenter(y,h,UI_FONT_SMALL), UI_FONT_SMALL, 0xE2DFD7FFu, "TRAIL");
+    text_c(x-8, vcenter(y,h,UI_FONT_BODY), UI_FONT_BODY, COL_GOLD, lv);
+    uip_rect(x+40, y+10, 1, 20, 0, 0xFFFFFF44u, 0xFFFFFF44u, 0, 0, 0);
+    text_c(x+82, vcenter(y,h,UI_FONT_BODY), UI_FONT_BODY, COL_TEXT, amount);
+}
+
 void ui_draw(float vw, float vh, float fps) {
+    if (ss64_effects_visible() && g_settings.enhanced_visual_effects && !ui_menu_visible() && !g_dlg && !g_notice[0])
+        draw_trail_level(vw);
     if (g_settings.show_fps) {
         char b[48];
         const int ping = H && H->online_active() ? H->online_ping() : -1;

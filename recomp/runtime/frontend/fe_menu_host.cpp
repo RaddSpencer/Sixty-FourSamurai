@@ -10,6 +10,7 @@
 #include "ui.h"
 #include "../hw.h"
 #include "../game.h"
+#include "../trail_opacity.h"
 #include "../jukebox.h"
 #include "../netplay.h"
 #include "../input.h"
@@ -461,6 +462,16 @@ static void keyboard(void) {
             for (int i = 0; i < HOT_COUNT && !hot; i++)
                 if (bind_hotkey(i) && vk == bind_hotkey(i)) { fe_hotkey(i, repeat); hot = true; }
             if (hot) continue;
+            const bool plus = vk == VK_OEM_PLUS || vk == VK_ADD;
+            const bool minus = vk == VK_OEM_MINUS || vk == VK_SUBTRACT;
+            if ((plus || minus) && g_settings.enhanced_visual_effects && !ui_menu_visible() && !fe_jukebox() &&
+                !std::strcmp(g_game.rom_folder, "sams64") && !bind_uses_game_key(vk)) {
+                if (!repeat) {
+                    trail_opacity::step(plus ? 1 : -1);
+                    fe_log("Trail opacity level %d (%d%%)", trail_opacity::level, trail_opacity::percent());
+                }
+                continue;
+            }
         }
         if (vk == VK_F9 && !repeat) {
             g_settings.enhanced = !g_settings.enhanced;

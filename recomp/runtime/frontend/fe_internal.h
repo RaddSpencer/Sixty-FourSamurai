@@ -119,6 +119,7 @@ const char* bind_src_name(int action, int src);   // in the names of that player
 bool keys_bound_held(void);                // any key a player uses is held (for the after-menu block)
 // The capture and pause keys (controls.ini): screenshot, clean screenshot (no overlays), clean pause, frame advance.
 enum { HOT_SHOT, HOT_CLEAN_SHOT, HOT_PAUSE, HOT_ADVANCE, HOT_COUNT };
+bool bind_uses_game_key(int vk);
 int  bind_hotkey(int which);               // its VK code, 0 = none
 void fe_hotkey(int which, bool repeat);    // one was pressed (fe_window.cpp)
 

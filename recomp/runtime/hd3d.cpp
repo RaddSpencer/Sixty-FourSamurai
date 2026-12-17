@@ -6,7 +6,17 @@
 // depth test, the same "colour 0 is see-through" rule and the same 50% blend of translucent pixels into
 // the 3D drawn before them (nothing over empty 3D; video3d.cpp). Only the resolution changes, plus optional
 // texture smoothing and anti-aliasing.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include "hd3d.h"
+#include "gekko_frame.h"
+#include "../../preview/water/jet.h"
+#include "../../preview/water/material.h"
+#include <string>
+#include "koyoku_profile.h"
+#include "trail_opacity.h"
+#include "frontend/settings.h"
 #include "hw.h"
 #include "video_layers.h"
 #include "frontend/hd_hook.h"
@@ -49,6 +59,8 @@ ID3D11Buffer* g_cb = nullptr;
 ID3D11RasterizerState* g_rs = nullptr;
 ID3D11DepthStencilState* g_dss_3d = nullptr;  ID3D11DepthStencilState* g_dss_off = nullptr;
 ID3D11DepthStencilState* g_dss_3d_blend = nullptr;   // translucent triangles (now the same as g_dss_3d unless SAMS_BLEND_NODEPTH)
+ID3D11DepthStencilState* g_echo_equal = nullptr;
+ID3D11BlendState* g_depth_only = nullptr;
 float g_hd_wide = 1.0f;   // the last frame's widescreen factor (hd3d_wide_factor)
 ID3D11BlendState* g_bs_off = nullptr;
 ID3D11BlendState* g_bs_3dblend = nullptr;   // translucent triangles: "over" (half of the 3D there; alpha 0.5 over empty)
@@ -69,20 +81,21 @@ struct Consts {
     float lay_m, lay_w;        // 2D layer textures: column of screen x = 0, texture width
     float mame_blend;          // 1: MAME's translucency (env BURIKI_MAME_BLEND_DEPTH), blended with the 2D picture
     uint32_t mode2d;           // 0 the screen filter (smooth_2d), 1 sharp, 2 bilinear, 3 smooth scaling, 4 smoothed edges
+    float trail_scale, padding[3];
 };
 
 const char* kShader3D = R"(
 Texture2DArray<uint> rom : register(t0);
 Texture2D<float4> pal : register(t1);
-cbuffer C : register(b0) { float out_w, out_h, xscroll, enable3d; uint palbase, smooth_tex, smooth_2d; float wide; float lay_m, lay_w, mame_blend; uint mode2d; };
+cbuffer C : register(b0) { float out_w, out_h, xscroll, enable3d; uint palbase, smooth_tex, smooth_2d; float wide; float lay_m, lay_w, mame_blend; uint mode2d; float trail_scale; };
 struct VI { float4 p : POS; float4 a : ATTR; uint4 q : PARAMS; };
-struct VO { float4 pos : SV_Position; float3 a : ATTR; nointerpolation uint4 q : PARAMS; };
+struct VO { float4 pos : SV_Position; float4 a : ATTR; nointerpolation uint4 q : PARAMS; };
 VO vs(VI i) {
     VO o;
     float w = i.p.w;
     float nx = (i.p.x / 256.0 - 1.0) / wide, ny = 1.0 - i.p.y / 256.0;
     o.pos = float4(nx * w, ny * w, i.p.z * w, w);
-    o.a = i.a.xyz;
+    o.a = i.a;
     o.q = i.q;
     return o;
 }
@@ -106,7 +119,7 @@ float4 resolve(uint c16) {
 // The 3D target holds premultiplied colour (rgb already times alpha): anti-aliasing resolves an edge pixel to the
 // polygon's colour times its coverage (the target is cleared to 0, 0, 0, 0), and the composite adds it as such.
 float4 premul(float4 c) { return float4(c.rgb * c.a, c.a); }
-float4 ps(VO i) : SV_Target {
+float4 shade(VO i) {
     uint palOffset = i.q.x & 0xffffu, colorIndex = i.q.x >> 16;
     uint flags = i.q.y >> 24;
     if (flags & 1u) return premul(resolve((palOffset + colorIndex) & 0xffffu));
@@ -114,6 +127,92 @@ float4 ps(VO i) : SV_Target {
     float sC = i.a.x, tC = i.a.y, rC = i.a.z;
     uint page = (i.q.y >> 16) & 15u, pageSmall = i.q.y & 0xffffu;
     bool bpp4 = (flags & 2u) != 0u, blend = (flags & 4u) != 0u;
+    // Unused upper q.x on textured triangles stores peak alpha and strip direction.
+    // Common slashes have continuous strip coordinates and a per-side arcade palette.
+    if ((flags & 128u)!=0u) {
+        // Material-only trails use the active character bank for both colours.
+        if((flags & 32u)!=0u){
+            float u=saturate(sC), t=saturate(tC);
+            bool thin=(flags & 64u)!=0u;
+            float d=thin ? abs(2.0*u-1.0) : u;
+            float3 lightDye=resolve((palOffset+i.q.z)&0x7ffu).rgb;
+            float3 darkDye=resolve((palOffset+i.q.w)&0x7ffu).rgb;
+            float rim=thin ? 1.0-smoothstep(.04,.62,d)
+                           : 1.0-smoothstep(0,.14+min(.18,fwidth(u)*.65),abs(d-.18));
+            float streak=1.0-smoothstep(0,.052,abs(d-.42-.08*t));
+            float fade=.25+.75*smoothstep(0,.12,min(t,1.0-t));
+            float coverage=fade*((thin ? .38 : .22)+.54*(1.0-d)+.32*rim);
+            float3 dye=lerp(lightDye,darkDye,.12+.78*smoothstep(.15,1,d));
+            float3 rgb=lerp(saturate(dye*1.18),float3(1,1,1),.68*rim+.17*streak);
+            return premul(float4(rgb,saturate(colorIndex/255.0*coverage*trail_scale)));
+        }
+        // Koyokujin keeps its original brush texture. Its red ramp is shared
+        // by both players, so use its intensity to shade the owner's sash hue.
+        if ((flags & 16u)!=0u) {
+            uint slot=144u+uint(clamp(rC+.5,0.0,10.0));
+            float3 dye=resolve((palOffset+slot)&0x7ffu).rgb;
+            float3 bright=resolve((palOffset+144u)&0x7ffu).rgb;
+            float radius=i.q.z/65536.0, halfSpan=i.q.w/65536.0;
+            float u=saturate(.045+.92*(radius-length(i.a.xy)));
+            float taper=smoothstep(0,.20,1.0-abs(atan2(tC,sC))/halfSpan);
+            float rim=1.0-smoothstep(0.0,.10,abs(u-.21));
+            float sheen=1.0-smoothstep(0.0,.036,abs(u-.44));
+            float coverage=taper*smoothstep(0.0,.085,u)*(1.0-u)*(.91+.42*u+.29*rim);
+            float3 rgb=lerp(dye,bright,.40+.55*rim);
+            rgb=lerp(saturate(rgb*1.14),float3(1,1,1),.55*rim+.12*sheen);
+            return premul(float4(rgb,saturate((colorIndex/255.0)*coverage*trail_scale)));
+        }
+        float u=saturate(sC), t=saturate(tC);
+        uint stepIndex=(colorIndex>>8u);
+        float a=(colorIndex&255u)/255.0;
+        float rim=1.0-smoothstep(0.0,0.073,abs(u-0.14));
+        float filament=1.0-smoothstep(0.0,0.037,abs(u-0.32-0.18*t));
+        float coverage=smoothstep(0.0,0.065,u)*(1.0-u)*(.82+.60*u+.30*rim+.11*filament);
+        float fade=saturate((u-.24)/.76);
+        float soft=lerp(.10,.43,smoothstep(0.0,.8,fade));
+        coverage*=smoothstep(0.0,soft,min(t,1.0-t));
+        coverage*=1.0-.38*smoothstep(0.0,.88,fade);
+        float glint=1.0-smoothstep(0.0,.055,abs(u-.52-.09*t));
+        coverage*=1.0+.14*glint;
+        float3 base=resolve((palOffset+stepIndex)&0x7ffu).rgb;
+        // Seikozan: layer a hot white core and two crossing gold filaments
+        // over the owner's weapon colours. Drive glints from the animation
+        // pose so hit-stop, pausing and replay all freeze the same instant.
+        if(i.q.z!=0u){
+            float phase=(i.q.z-1u)/6.0;
+            float span=saturate((t-.12)/.76);
+            float taper=smoothstep(.02,.17,min(span,1.0-span));
+            float focus=1.0-smoothstep(0,.29,abs(span-(.86-.68*phase)));
+            float core=1.0-smoothstep(.003,.030,abs(u-.138));
+            float line1=1.0-smoothstep(.003,.016,abs(u-.25-.23*span));
+            float line2=1.0-smoothstep(.002,.012,abs(u-.52+.27*span-.09*phase));
+            float gold=(.74*line1+.56*line2)*taper;
+            // Sparse, tapered sparks inside the trailing edge.
+            float lane=span*18.0+phase*2.0;
+            float seed=frac(floor(lane)*.618034);
+            float dx=frac(lane)-.5;
+            float dy=u-(.40+.43*seed+.11*dx);
+            float spark=saturate(1.0-abs(dx)*3.7-abs(dy)*64.0)*taper;
+            float heat=saturate(.65*rim+.38*filament+.19*glint+gold+.30*focus*rim);
+            float3 amber=lerp(base,float3(1.0,.72,.19),heat);
+            float3 hot=lerp(amber,float3(1.0,.99,.85),saturate(core+.32*rim+.34*gold+spark));
+            float strength=coverage*(.93+.16*focus)+.35*core+.60*gold+.91*spark;
+            return premul(float4(hot,saturate(a*strength*trail_scale)));
+        }
+        float3 warm=lerp(base,float3(1.0,0.93,0.73),.74*rim+.20*filament+.12*glint);
+        return premul(float4(warm,saturate(a*coverage*trail_scale)));
+    }
+    bool arc=(flags & 8u)!=0u;
+    float arcAlpha=0.0, arcRim=0.0;
+    if (arc) {
+        float firstRow=pageSmall==0x4000u ? 19631.0 : 17583.0;
+        float u=saturate((sC*32768.0-firstRow)/1921.0);
+        if ((flags & 16u)!=0u) u=1.0-u;
+        float endT=(flags & 64u) ? 736.0 : ((flags & 32u) ? 733.0 : 605.0);
+        float tip=saturate((endT-tC*1024.0)/10.0);
+        arcRim=saturate(1.0-abs(u-0.14)*9.0);
+        arcAlpha=(colorIndex/255.0)*saturate(u*14.0)*(1.0-u)*(0.84+0.55*u+0.34*arcRim)*tip;
+    }
     float S = sC * 1024.0 + (float)(((i.q.z >> 16) & 0x3fffu) >> 5);
     float T = tC * 1024.0 + (float)((i.q.z & 0x3fffu) >> 5);
     uint sub = (pageSmall & 0xc000u) >> 14;
@@ -125,7 +224,9 @@ float4 ps(VO i) : SV_Target {
         if (sub & 2u) { T = fmod(T, maskx) + 8.0 * hoff; S = fmod(S, masky) + 8.0 * voff; }
         uint e = texel(page, bpp4, (int)T, (int)S);
         if (e == 0u) discard;                       // texel 0: nothing drawn, no depth write
-        return premul(resolve(((palOffset + e) & 0x7ffu) | lightbits | (blend ? 0x800u : 0u)));
+        float4 c=resolve(((palOffset + e) & 0x7ffu) | lightbits | (blend ? 0x800u : 0u));
+        if (arc) { c.a=saturate(arcAlpha*trail_scale); c.rgb=lerp(c.rgb, float3(1.0,0.95,0.74),0.45*arcRim); }
+        return premul(c);
     }
     // Smooth textures: bilinear over the 4 nearest texels, each resolved through the palette,
     // with transparent texels weighted out. Keeps the same page/wrap rules per texel.
@@ -144,6 +245,11 @@ float4 ps(VO i) : SV_Target {
             else { acc.w += 0; }
         }
     }
+    if (arc) {
+        if (cov < 0.001) discard;
+        float3 warm=lerp(acc.rgb/cov,float3(1.0,0.95,0.74),0.45*arcRim);
+        return premul(float4(warm,saturate(arcAlpha*saturate(cov)*trail_scale)));
+    }
     if (cov < 0.5) discard;
     // Translucent: 50% of this colour (premultiplied), laid over the 3D target by g_bs_3dblend: half of the 3D
     // there, or, where the target is empty, alpha 0.5, so the composite mixes it with the 2D picture. A black one
@@ -152,6 +258,17 @@ float4 ps(VO i) : SV_Target {
     float3 rgb = acc.rgb / cov;
     if (blend && mame_blend < 0.5 && max(rgb.r, max(rgb.g, rgb.b)) <= 0.0) return float4(0, 0, 0, 0);
     return premul(float4(rgb, blend ? 0.5 : 1.0));
+}
+float4 ps(VO i) : SV_Target {
+    float4 c = shade(i);
+    // Negative w is a textured effect, without the echo's blue tint.
+    if (i.a.w < 0.0) return c * (-i.a.w);
+    if (i.a.w > 0.0) {
+        // One opacity per pose, independent of the weapon trail slider.
+        c.rgb = lerp(c.rgb, float3(.32,.68,1.0)*c.a, .34);
+        c *= i.a.w;
+    }
+    return c;
 }
 )";
 
@@ -299,7 +416,10 @@ void upload(ID3D11Texture2D* tex, const void* data, int row_bytes, int rows) {
     g_ctx->Unmap(tex, 0);
 }
 
+#include "gekko_d3d.h"
+
 void release_all() {
+    gekko_pass::clear();
     release(g_srv_rom); release(g_tex_rom); release(g_srv_pal); release(g_tex_pal);
     release(g_srv_below); release(g_tex_below); release(g_srv_over); release(g_tex_over);
     release(g_rtv_ms); release(g_rt_ms); release(g_dsv_ms); release(g_ds_ms); release(g_srv_res); release(g_rt_res);
@@ -309,6 +429,7 @@ void release_all() {
     for (auto& l : g_up_rtv) for (auto& t : l) release(t);
     for (auto& l : g_up_srv) for (auto& t : l) release(t);
     release(g_vb); g_vb_cap = 0; release(g_cb); release(g_rs); release(g_dss_3d); release(g_dss_off); release(g_dss_3d_blend);
+    release(g_echo_equal); release(g_depth_only);
     release(g_bs_off); release(g_bs_3dblend); release(g_samp_point); release(g_samp_linear); release(g_samp_linear_clamp);
     g_dev = nullptr; g_ctx = nullptr;
 }
@@ -377,9 +498,13 @@ bool init_once() {
     if (getenv("SAMS_BLEND_NODEPTH") && !getenv("BURIKI_MAME_BLEND_DEPTH")) dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
     if (FAILED(g_dev->CreateDepthStencilState(&dd, &g_dss_3d_blend))) return false;
     dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+    dd.DepthFunc = D3D11_COMPARISON_EQUAL;
+    dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+    if (FAILED(g_dev->CreateDepthStencilState(&dd, &g_echo_equal))) return false;
     dd.DepthEnable = FALSE;
     if (FAILED(g_dev->CreateDepthStencilState(&dd, &g_dss_off))) return false;
     D3D11_BLEND_DESC bd = {};
+    if (FAILED(g_dev->CreateBlendState(&bd, &g_depth_only))) return false;
     bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     if (FAILED(g_dev->CreateBlendState(&bd, &g_bs_off))) return false;
     // The shader outputs half the colour, alpha 0.5 (premultiplied): "over", colour = src + dst * 0.5 and alpha =
@@ -402,6 +527,10 @@ bool init_once() {
     sd.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;   // 3D buffer wraps horizontally (xscroll)
     if (FAILED(g_dev->CreateSamplerState(&sd, &g_samp_linear))) return false;
 
+    if((!std::getenv("SS64_ORIGINAL_GEKKO") || !std::getenv("SS64_ORIGINAL_WATER_WAVE")) && !gekko_pass::init()) {
+        gekko_pass::clear();
+        fprintf(stderr,"[hd] Gekko unavailable, keeping original water\n");
+    }
     g_failed = false;
     fprintf(stderr, "[hd] high-resolution renderer ready\n");
     return true;
@@ -575,11 +704,12 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
     if (mode2d > 4) mode2d = 0;
     if (mode2d == 4 && !ensure_upscale()) mode2d = 3;   // (no memory for the 4x layers: smooth scaling without them)
     Consts c = {(float)vw, (float)vh, (float)L.xscroll, L.enable3d ? 1.0f : 0.0f, L.palbase, 1u, (uint32_t)(fe_setting_filter() == 1), wide,
-                (float)L.margin, (float)HD_LAYER_MAX_W, mame_blend() ? 1.0f : 0.0f, mode2d};
+                (float)L.margin, (float)HD_LAYER_MAX_W, mame_blend() ? 1.0f : 0.0f, mode2d, trail_opacity::factor(), {}};
     D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(g_ctx->Map(g_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { memcpy(m.pData, &c, sizeof(c)); g_ctx->Unmap(g_cb, 0); }
 
     // ---- 3D pass ----
+    if(sogetsu_replacement_on())gekko_pass::warmup();
     const float clear0[4] = {0, 0, 0, 0};
     g_ctx->ClearRenderTargetView(g_rtv_ms, clear0);
     g_ctx->ClearDepthStencilView(g_dsv_ms, D3D11_CLEAR_DEPTH, 1.0f, 0);
@@ -587,16 +717,33 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
         std::vector<GpuVert> verts(ntri * 3);
         for (size_t i = 0; i < ntri; i++) {
             const HdTri& t = tris[i];
-            const uint32_t flags = (t.flat ? 1u : 0u) | (t.tex4bpp ? 2u : 0u) | (t.blend ? 4u : 0u);
-            const uint32_t p0 = (t.palOffset & 0xffff) | ((uint32_t)t.colorIndex << 16);
+            const uint32_t flags = (t.flat ? 1u : 0u) | (t.tex4bpp ? 2u : 0u) | (t.blend ? 4u : 0u)
+                                   | (t.arc_phase ? 8u : 0u) | (arc_reversed(t.arc_phase) || koyoku::active(t.arc_phase) ? 16u : 0u)
+                                   | (arc_end(t.arc_phase)>700.f || blade::active(t.arc_phase) ? 32u : 0u)
+                                   | (arc_end(t.arc_phase)>735.f || blade::thin(t.arc_phase) ? 64u : 0u)
+                                   | (custom_palette(t.arc_phase) ? 128u : 0u);
+            const uint32_t p0 = (t.palOffset & 0xffff) | (custom_palette(t.arc_phase) ? (arc_color(t.arc_phase)<<24) : 0u) | ((t.arc_phase ? (uint32_t)(arc_opacity(t.arc_phase)*255.f+.5f) : (uint32_t)t.colorIndex) << 16);
             const uint32_t p1 = t.texPageSmall | ((uint32_t)(t.texIndex & 15) << 16) | (flags << 24);
-            const uint32_t p2 = t.texscrollx | ((uint32_t)t.texscrolly << 16);
-            const uint32_t p3 = t.tex_mask_x | ((uint32_t)t.tex_mask_y << 16);
+            uint32_t p2 = t.texscrollx | ((uint32_t)t.texscrolly << 16);
+            uint32_t p3 = t.tex_mask_x | ((uint32_t)t.tex_mask_y << 16);
+            if(blade::active(t.arc_phase)){
+                p2=blade::bright(t.arc_phase);
+                p3=blade::dark(t.arc_phase);
+            }else if(koyoku::active(t.arc_phase)){
+                // No scroll or wrapping on the brush. Pass radius and half angle in 16.16.
+                const auto& pose=koyoku::poses[t.arc_phase-koyoku::first_phase];
+                p2=uint32_t(65536.f*pose.radius/pose.width);
+                p3=uint32_t(32768.f*(pose.end-pose.start));
+            }else if(custom_palette(t.arc_phase)){
+                // Plain strips do not sample the texture, so q.z can carry
+                // the finisher pose (1..7), zero for all other strips.
+                p2=seiko::active(t.arc_phase) ? t.arc_phase-seiko::first+1 : 0;
+            }
             for (int k = 0; k < 3; k++) {
                 const HdVert& v = t.v[k];
                 // Flat polygons interpolate z linearly in screen space (MAME): use w = 1.
                 const float w = t.flat ? 1.0f : (v.w > 1e-6f ? v.w : 1e-6f);
-                verts[i * 3 + k] = {v.x, v.y, v.z, w, v.s, v.t, v.light, 0, p0, p1, p2, p3};
+                verts[i * 3 + k] = {v.x, v.y, v.z, w, v.s, v.t, v.light, (t.effect_alpha ? -float(t.effect_alpha) : float(t.echo_alpha))/255.f, p0, p1, p2, p3};
             }
         }
         const size_t bytes = verts.size() * sizeof(GpuVert);
@@ -628,23 +775,36 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
         // Draw in order, one call per run of triangles sharing a clip rectangle and blend mode.
         // buffer x 256 is the middle of the target; 512 buffer pixels span rw / wide
         const float sx = rw / (512.0f * wide), sy = rh / 512.0f, x0 = rw * 0.5f - 256.0f * sx;
+        const unsigned jets=sogetsu_replacement_on()?gekko_pass::prepare(wide):0;
         size_t start = 0;
         while (start < ntri) {
             size_t end = start + 1;
             const HdTri& a = tris[start];
+            if(a.gekko_side && (jets & a.gekko_side)){++start;continue;}
             while (end < ntri && tris[end].clip_l == a.clip_l && tris[end].clip_r == a.clip_r &&
-                   tris[end].clip_t == a.clip_t && tris[end].clip_b == a.clip_b && tris[end].blend == a.blend) end++;
+                   tris[end].clip_t == a.clip_t && tris[end].clip_b == a.clip_b && tris[end].blend == a.blend && tris[end].echo == a.echo &&
+                   tris[end].effect_alpha == a.effect_alpha && tris[end].gekko_side==a.gekko_side) end++;
             g_ctx->OMSetDepthStencilState(a.blend ? g_dss_3d_blend : g_dss_3d, 0);
             g_ctx->OMSetBlendState(a.blend && !mame_blend() ? g_bs_3dblend : g_bs_off, nullptr, 0xffffffff);
             D3D11_RECT r = {(LONG)(x0 + a.clip_l * sx), (LONG)(a.clip_t * sy), (LONG)(x0 + (a.clip_r + 1) * sx), (LONG)((a.clip_b + 1) * sy)};
             if (a.clip_l <= 0 && a.clip_r >= 512) { r.left = 0; r.right = rw; }   // full-screen view: the whole width
             g_ctx->RSSetScissorRects(1, &r);
+            if (a.echo || a.effect_alpha) {
+                // Blend the nearest visible surface once, including multi-panel smoke.
+                g_ctx->OMSetDepthStencilState(g_dss_3d, 0);
+                g_ctx->OMSetBlendState(g_depth_only, nullptr, 0xffffffff);
+                g_ctx->Draw((UINT)((end-start)*3), (UINT)(start*3));
+                g_ctx->OMSetDepthStencilState(g_echo_equal, 0);
+                g_ctx->OMSetBlendState(g_bs_3dblend, nullptr, 0xffffffff);
+            }
             g_ctx->Draw((UINT)((end - start) * 3), (UINT)(start * 3));
             start = end;
         }
+        gekko_pass::draw(jets,x0,sx,sy,rw);
         ID3D11ShaderResourceView* none[2] = {nullptr, nullptr};
         g_ctx->PSSetShaderResources(0, 2, none);
     }
+    g_ctx->OMSetBlendState(g_bs_off, nullptr, 0xffffffff);
     if (g_rt_samples > 1) g_ctx->ResolveSubresource(g_rt_res, 0, g_rt_ms, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
     else g_ctx->CopyResource(g_rt_res, g_rt_ms);
 

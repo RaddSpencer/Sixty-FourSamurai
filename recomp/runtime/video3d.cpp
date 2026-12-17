@@ -6,9 +6,15 @@
 // (BSD-3-Clause, Ville Linde, Aaron Giles). Names follow MAME for side-by-side comparison.
 // MAME renders each display list as soon as it's uploaded (dl_upload_w); so do we.
 #include "hw.h"
+#include "hw_mem.h"
 #include "game.h"
 #include "video.h"
 #include "hd3d.h"
+#include "normal_stroke.h"
+#include "gekko_frame.h"
+#include "koyoku_profile.h"
+#include "trail_opacity.h"
+#include "frontend/settings.h"
 #include "savestate.h"
 
 #include <algorithm>
@@ -30,6 +36,21 @@ std::vector<u8> m_texturerom;   // 16 MB: 16 pages of 1024x1024 8-bit texels
 std::vector<u16> m_vertsrom;    // vt01/vt02/vt03 interleaved 16-bit words
 float g_depth_buffer_3d[512 * 512];
 
+// SS64 Haohmaru 623+B. Only these 18 display-list blocks form the two gold arcs.
+// The 6-frame normal slashes, hit effects and other palette users keep their original materials.
+static uint8_t arc_phase(u32 id) {
+    if (id < 0x03D202 || id > 0x03D279 || (id - 0x03D202) % 7) return 0;
+    static const bool enabled = !std::strcmp(g_game.rom_folder, "sams64") && !std::getenv("SS64_ORIGINAL_ARC");
+    return enabled ? 1 + (id - 0x03D202) / 7 : 0;
+}
+
+// A separate, depth-tested overlay keeps scenery and the defender visible through
+// the ribbon even when the arcade submits those opaque polygons after the effect.
+#include "effect_alpha.h"
+struct ArcPixel { float z; u16 color; u8 alpha; u8 fixed:1, cardOwner:2; };
+static ArcPixel arc_pixels[512*512];
+static bool arc_active=false;
+
 struct polyVert {
     float worldCoords[4]{};
     float texCoords[2]{};
@@ -37,6 +58,13 @@ struct polyVert {
     float clipCoords[4]{};
     float light = 0;
 };
+
+#include "normal_trails.h"
+#include "tsujikaze.h"
+#include "kogetsu.h"
+#include "sweep145.h"
+#include "blade_material.h"
+#include "koyoku.h"
 
 struct polygon {
     int n = 0;
@@ -51,6 +79,7 @@ struct polygon {
     u16 tex_mask_x = 1024, tex_mask_y = 1024;
     // The same polygon for the high-resolution renderer: clipped to a view HD_WIDE_CLIP times
     // wider than the screen (the GPU clips to what it shows), so widescreen has the sides.
+    u8 arc = 0, effect_alpha = 0, gekko_side = 0, cardOwner = 0;
     int hdn = 0;
     HdVert hd[10]{};
 };
@@ -169,6 +198,7 @@ struct RVert { float x, y; float p[7]; };
 struct RenderData {
     u8 tex4bpp, texIndex; u16 texPageSmall; u32 palOffset; u16 colorIndex; bool blend;
     u16 texscrollx, texscrolly, tex_mask_x, tex_mask_y;
+    u8 arc, effect_alpha, cardOwner;
 };
 
 inline s32 round_coordinate(float value) {
@@ -317,12 +347,17 @@ void render_texture_scanline(s32 scanline, s32 startx, s32 stopx, const float* s
             }
             int ti = (int)textureT & 1023, si = (int)textureS & 1023;
             if (tl) tl->bits[(si * 1024 + ti) >> 3] |= (u8)(1 << (ti & 7));
-            u8 paletteEntry;
+            u16 paletteEntry; // Character-bank dye slots can exceed 0xff.
             if (rd.tex4bpp) {
                 paletteEntry = textureOffset[si * 512 + (ti >> 1)];
                 paletteEntry = (ti & 1) ? ((paletteEntry >> 4) & 0x0f) : (paletteEntry & 0x0f);
             } else paletteEntry = textureOffset[si * 1024 + ti];
             if (g_stats3d_on) (paletteEntry ? g_stats3d.texel_set : g_stats3d.texel_clear)++;
+            const bool wing=koyoku::active(rd.arc);
+            const bool dyed=blade::active(rd.arc);
+            if(dyed)paletteEntry=blade::bright(rd.arc);
+            else if(wing)paletteEntry=0x90+int(rCorrect+.5f);
+            else if(custom_palette(rd.arc)) paletteEntry=arc_color(rd.arc);
             if (paletteEntry != 0) {
                 const u8 lightval = (u8)(rCorrect / 16.0f);
                 u16 color = ((rd.palOffset + paletteEntry) & 0x7ff) | (lightval << 12);
@@ -335,7 +370,55 @@ void render_texture_scanline(s32 scanline, s32 startx, s32 stopx, const float* s
                 // form) still show over the backdrop. It writes depth, as in MAME: WR's curved pieces of that
                 // mesh, drawn before the ground, hide the ground behind them, which gives the floor the rounded
                 // far edge seen on hardware.
-                if (rd.blend && !g_mame_blend_depth) {
+                if (rd.effect_alpha) {
+                    // Keep the original palette and the zero-texel cutout. The nearest
+                    // smoke panel is composited once, after opaque geometry.
+                    ArcPixel& px=arc_pixels[scanline*512+(x&511)];
+                    if(!px.alpha || z<px.z)px={z,color,rd.effect_alpha,true,0};
+                } else if (rd.arc) {
+                    const float firstRow=tenha::active(rd.arc) ? 19631.f : 17583.f;
+                    float u=std::clamp((sCorrect*32768.f-firstRow)/1921.f,0.f,1.f);
+                    if (arc_reversed(rd.arc)) u=1.f-u;
+                    const float edge=std::min(1.f, u*14.f);
+                    const float tip=std::clamp((arc_end(rd.arc)-tCorrect*1024.f)/10.f,0.f,1.f);
+                    const float rim=std::max(0.f, 1.f-std::abs(u-0.14f)*9.f);
+                    float a=arc_opacity(rd.arc)*edge*(1.f-u)*(0.84f+0.55f*u+0.34f*rim)*tip;
+                    if(dyed){
+                        const float x=std::clamp(sCorrect,0.f,1.f), t=std::clamp(tCorrect,0.f,1.f);
+                        const float d=blade::thin(rd.arc) ? std::abs(2.f*x-1.f) : x;
+                        const float rim=std::max(0.f,1.f-(blade::thin(rd.arc) ? d*2.f : std::abs(d-.18f)*7.f));
+                        a=arc_opacity(rd.arc)*(.25f+.75f*std::min(1.f,9.f*std::min(t,1.f-t)))*
+                          ((blade::thin(rd.arc) ? .38f : .22f)+.54f*(1.f-d)+.32f*rim);
+                        color=(rd.palOffset+(d>.45f ? blade::dark(rd.arc) : blade::bright(rd.arc)))&0x7ff;
+                    } else if(wing) {
+                        const auto& pose=koyoku::poses[rd.arc-koyoku::first_phase];
+                        const float r=std::sqrt(sCorrect*sCorrect+tCorrect*tCorrect);
+                        const float x=std::clamp(.045f+.92f*(pose.radius/pose.width-r),0.f,1.f);
+                        const float end=.5f*(pose.end-pose.start);
+                        const float taper=std::clamp(5.f*(1.f-std::abs(std::atan2(tCorrect,sCorrect))/end),0.f,1.f);
+                        const float line=std::max(0.f,1.f-std::abs(x-.21f)*10.f);
+                        a=arc_opacity(rd.arc)*taper*std::min(1.f,x*12.f)*(1.f-x)*(.91f+.42f*x+.29f*line);
+                        if(line>.50f)color=(rd.palOffset+0x90)&0x7ff;
+                    } else if(custom_palette(rd.arc)) {
+                        const float x=std::clamp(sCorrect,0.f,1.f), y=std::clamp(tCorrect,0.f,1.f);
+                        const float line=std::max(0.f,1.f-std::abs(x-.14f)*12.f);
+                        a=arc_opacity(rd.arc)*std::min(1.f,x*18.f)*(1.f-x)*(.82f+.60f*x+.30f*line)
+                          *std::min(1.f,12.f*std::min(y,1.f-y));
+                        const float fade=std::clamp((x-.24f)/.76f,0.f,1.f);
+                        a*=1.f-fade*(.35f+1.25f*std::abs(y-.5f));
+                        if(rd.cardOwner && line>.50f)color=(rd.palOffset+0x21)&0x7ff; // sword glint
+                        else if(line>.56f && arc_color(rd.arc)>1)color=(rd.palOffset+arc_color(rd.arc)-1)&0x7ff;
+                        if(seiko::active(rd.arc)){
+                            const float thread=std::max(0.f,1.f-std::abs(x-.28f-.19f*y)*38.f);
+                            a=std::min(1.f,a+arc_opacity(rd.arc)*(.24f*thread+.15f*line));
+                            if(thread>.48f || line>.70f)color=(rd.palOffset+1)&0x7ff;
+                        }
+                    }
+                    ArcPixel& px=arc_pixels[scanline*512+(x&511)];
+                    if (!px.alpha || z<px.z)
+                        px={z,color,(u8)std::lround(a*255.f),false,rd.cardOwner};
+                    arc_active=true;
+                } else if (rd.blend && !g_mame_blend_depth) {
                     if (g_blendstats_on) blendstats_add(rd.palOffset & 0x7ff, g_probe_rom, (colorBuffer[x & 511] & 0x07ff) != 0);
                     blendBuffer[x & 511] = color;
                     if (!g_blend_nodepth) depthBuffer[x & 511] = z;
@@ -425,6 +508,31 @@ void render_triangle(const RVert& _v1, const RVert& _v2, const RVert& _v3, const
     }
 }
 
+static void hd_material(HdTri& t, const polygon* p) {
+    t.gekko_side=p->gekko_side;
+    t.flat = p->flatShade; t.arc_phase = p->arc; t.effect_alpha=p->effect_alpha;
+    t.tex4bpp = p->tex4bpp; t.texIndex = p->texIndex; t.blend = p->blend || p->arc;
+    t.texPageSmall = p->texPageSmall; t.colorIndex = p->colorIndex; t.palOffset = p->palOffset;
+    t.texscrollx = p->texscrollx; t.texscrolly = p->texscrolly;
+    t.tex_mask_x = p->tex_mask_x; t.tex_mask_y = p->tex_mask_y;
+}
+
+// The same clipping, perspective divide and viewport apply to live and frozen meshes.
+static int project_hd(HdVert* out, const ClipVert* in, int n, float offx, float offy) {
+    ClipVert hv[10];
+    for (int m = 0; m < n; m++) { hv[m] = in[m]; hv[m].x *= 1.0f / HD_WIDE_CLIP; }
+    const int hn = frustum_clip_all(hv, n);
+    for (int m = 0; m < hn; m++) {
+        const float w = hv[m].w;
+        out[m] = {(hv[m].x * HD_WIDE_CLIP / w + 1.0f) * (512.0f / 2.0f) + offx,
+                  512.0f - (hv[m].y / w + 1.0f) * (512.0f / 2.0f) + offy,
+                  (hv[m].z / w + 1.0f) * 0.5f, w, hv[m].p[0], hv[m].p[1], hv[m].p[2]};
+    }
+    return hn;
+}
+
+#include "ukyo_echo.h"
+
 // Record a polygon (as a fan) for the high-resolution renderer: its wide-clipped copy, with the
 // same order and clip rectangle as the software rasteriser uses.
 void record_hd(const polygon* p) {
@@ -432,11 +540,7 @@ void record_hd(const polygon* p) {
     for (int j = 1; j < p->hdn - 1; j++) {
         HdTri t{};
         t.v[0] = p->hd[0]; t.v[1] = p->hd[j]; t.v[2] = p->hd[j + 1];
-        t.flat = p->flatShade;
-        t.tex4bpp = p->tex4bpp; t.texIndex = p->texIndex; t.blend = p->blend;
-        t.texPageSmall = p->texPageSmall; t.colorIndex = p->colorIndex; t.palOffset = p->palOffset;
-        t.texscrollx = p->texscrollx; t.texscrolly = p->texscrolly;
-        t.tex_mask_x = p->tex_mask_x; t.tex_mask_y = p->tex_mask_y;
+        hd_material(t,p);
         t.clip_l = (int16_t)g_view_left; t.clip_t = (int16_t)g_view_top;
         t.clip_r = (int16_t)g_view_right; t.clip_b = (int16_t)g_view_bottom;
         g_hd_tris.push_back(t);
@@ -449,9 +553,10 @@ void drawShaded(polygon* p) {
         if (p->flatShade) g_stats3d.flat++;
         else { g_stats3d.textured++; g_stats3d.by_page[p->texIndex & 15]++; g_stats3d.tex4 += p->tex4bpp; }
     }
+    if(p->effect_alpha)arc_active=true;
     record_hd(p);
     RenderData rd{p->tex4bpp, p->texIndex, p->texPageSmall, p->palOffset, p->colorIndex, p->blend,
-                  p->texscrollx, p->texscrolly, p->tex_mask_x, p->tex_mask_y};
+                  p->texscrollx, p->texscrolly, p->tex_mask_x, p->tex_mask_y, p->arc, p->effect_alpha, p->cardOwner};
     if (p->flatShade) {
         for (int j = 1; j < p->n - 1; j++) {
             RVert v[3] = {};
@@ -629,7 +734,12 @@ bool objdump_active() {
     return true;
 }
 
-void recoverPolygonBlock(const u16* packet, int& numPolys) {
+#include "gekko_capture.h"
+#include "replica_arc.h"
+#include "sanren_rin.h"
+#include "sanren_sweep.h"
+enum class Mount { Native, Replica, Sweep, Rin };
+void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Native) {
     float objectMatrix[16];
     setIdentity(objectMatrix);
     objectMatrix[8] = uToF(packet[7]); objectMatrix[4] = uToF(packet[8]); objectMatrix[0] = uToF(packet[9]); objectMatrix[3] = 0.0f;
@@ -639,6 +749,8 @@ void recoverPolygonBlock(const u16* packet, int& numPolys) {
 
     const u32 threeDOffset = (u32(packet[2]) << 16) | u32(packet[3]);
     g_probe_rom = threeDOffset;
+    const bool effects=g_settings.enhanced_visual_effects!=0;
+    const u8 phase=effects?arc_phase(threeDOffset):0;
     if ((uint64_t)threeDOffset * 3 + 21 > m_vertsrom.size()) { g_bad_geometry++; return; }
     const u16* threeDPointer = &m_vertsrom[(size_t)threeDOffset * 3];
 
@@ -651,6 +763,50 @@ void recoverPolygonBlock(const u16* packet, int& numPolys) {
     for (auto& a : address) a |= (megaOffset << 16);
 
     if (g_game.skip_3d_block && g_game.skip_3d_block(threeDOffset, packet[1])) return;   // (picture only: e.g. the viewer's shadow)
+    static const bool trace_fx=std::getenv("SS64_TRACE_FX")!=nullptr;
+    if(trace_fx && !(packet[1]&8) && size[0] && size_t(address[0])*3+3<=m_vertsrom.size()) {
+        const auto* face=&m_vertsrom[size_t(address[0])*3];
+        fprintf(stderr,"[fx] %u %06X %04X %04X %04X %06X\n",hw_frame_number(),
+                threeDOffset,packet[1],face[1],face[2],address[0]);
+    }
+    u8 effectAlpha=0, gekkoSide=0;
+    // Some water meshes have no faces in the first section.
+    unsigned section=0;
+    while(section<4 && !size[section])++section;
+    if(section<4 && size_t(address[section])*3+3<=m_vertsrom.size()){
+        const auto* face=&m_vertsrom[size_t(address[section])*3];
+        if(sogetsu_replacement_on())gekkoSide=gekko_capture::observe(threeDOffset,packet[1],face[1],face[2],objectMatrix);
+        const bool pillar=face[1]==0x8205 && effect_alpha::sequence(threeDOffset,0x005680,25);
+        if(effects && (!pillar || sogetsu_replacement_on()))
+            effectAlpha=effect_alpha::select(threeDOffset,packet[1],face[1],face[2]);
+        static const bool traceAlpha=std::getenv("SS64_TRACE_EFFECT_ALPHA")!=nullptr;
+        if(traceAlpha && effectAlpha)fprintf(stderr,"[effect-alpha] %u %06X %u\n",
+            hw_frame_number(),threeDOffset,unsigned(effectAlpha));
+    }
+    const auto* trail=effects?normal_fx::select(threeDOffset,address,size,packet[1]):nullptr;
+    auto& owner=normal_fx::anchors[(packet[1]>>8)&1];
+    if((packet[1]&8) && !trail)owner.add(objectMatrix);
+    float anchor[3]{};
+    sanren_sweep::Pose blade;
+    if(mount==Mount::Replica || mount==Mount::Sweep){
+        const int first=mount==Mount::Replica?6:12;
+        if(!trail || !trail->ribbon() || trail->profile<first || trail->profile>=first+6)return;
+    }
+    if(mount==Mount::Rin){
+        const u8 brush=koyoku_mesh::select(threeDOffset,address,size,packet[1]);
+        if(!brush)return;
+        sanren_rin::attach(objectMatrix,(packet[1]>>8)&1,brush-koyoku::first_phase);
+    }
+    if(trail) {
+        if(mount==Mount::Replica)replica_arc::attach(objectMatrix,trail->profile);
+        else if(mount==Mount::Sweep){
+            blade.capture(objectMatrix,(packet[1]>>8)&1,trail->profile-12);
+            setIdentity(objectMatrix); // only this extra ribbon is already in world space
+        }
+        else owner.local(objectMatrix,anchor);
+        static const bool trace_anchor=std::getenv("SS64_TRACE_TRAILS")!=nullptr;
+        if(trace_anchor)fprintf(stderr,"[inward] %u %.1f %.1f %.1f\n",hw_frame_number(),anchor[0],anchor[1],anchor[2]);
+    }
     const bool dump = objdump_active();
     if (dump) {
         fprintf(g_objdump.parts, "block %d rom %06X flags %04X dl %08X obj", g_objdump.block, threeDOffset, packet[1], m_dl_upload);
@@ -662,11 +818,31 @@ void recoverPolygonBlock(const u16* packet, int& numPolys) {
     }
     std::string dump_mtl;
 
+    auto* echo=effects?ukyo::observe(threeDOffset,packet[1],objectMatrix):nullptr;
+    const int wind=effects?tsujikaze::select(threeDOffset,address,size):-1;
+    const bool curved=wind>=0 && (wind<9 || wind>12);
+    // 8096 = Seikozan. A plain Tsujikaze ends in 80DE with the same IDs.
+    const u32 fighterBase=0x8003DBD0u+((packet[1]>>8)&1)*0x2D8;
+    static const bool enhanceFinish=!std::getenv("SS64_ORIGINAL_SEIKO");
+    const bool finish=wind>=13 && enhanceFinish && hw_read8(fighterBase+3)==0 &&
+                      u16(mem_r32(fighterBase+0x70))==0x8096;
+    const bool rising=phase && size[0] && size_t(address[0])*3+3<=m_vertsrom.size()
+        && m_vertsrom[size_t(address[0])*3+1]==0x9225 && !m_vertsrom[size_t(address[0])*3+2];
+    const auto* sweep=effects?sweep145::select(threeDOffset,address,size):nullptr;
+    const u8 wing=effects?koyoku_mesh::select(threeDOffset,address,size,packet[1]):0;
+    const auto* dye=effects?blade_mesh::select(threeDOffset,address,size):nullptr;
+    const bool ribbon=sweep || rising || curved || (trail && trail->ribbon());
     polygon lastPoly;
     for (int k = 0; k < 4; k++) {
         if ((uint64_t)address[k] * 3 >= m_vertsrom.size()) { g_bad_geometry++; continue; }
         const u16* chunkOffset = &m_vertsrom[(size_t)address[k] * 3];
-        for (u32 l = 0; l < size[k]; l++) {
+        // For a ribbon every new triangle shares the same material. Reuse
+        // the first validated block header and supply its generated vertices.
+        const u32 ribbon_faces=sweep ? sweep->faces() :
+            mount==Mount::Sweep ? sanren_sweep::faces :
+            normal_fx::Strip::segments*2u*normal_fx::Strip::bands;
+        const u32 faces=ribbon ? (k==0 ? ribbon_faces : 0u) : size[k];
+        for (u32 l = 0; l < faces; l++) {
             if (chunkOffset + 40 > m_vertsrom.data() + m_vertsrom.size()) { g_bad_geometry++; break; }
             if (numPolys >= HNG64_MAX_POLYGONS) return;
             const u8 chunkType = chunkOffset[0] & 0x00ff;
@@ -738,6 +914,32 @@ void recoverPolygonBlock(const u16* packet, int& numPolys) {
             currentPoly.visible = true;
             currentPoly.hdn = 0;
             lastPoly = currentPoly;
+            currentPoly.effect_alpha=effectAlpha;
+            currentPoly.cardOwner=mount==Mount::Sweep ? 1+((packet[1]>>8)&1) : 0;
+            currentPoly.gekko_side=gekkoSide;
+            currentPoly.arc = rising ? phase : 0;
+            if (sweep) {
+                currentPoly.arc=sweep->phase;
+                sweep->triangle(currentPoly.vert,l,packet[1],m_modelscalez,m_modelscaley,m_modelscalex);
+            } else if (wind>=0) {
+                currentPoly.arc=finish ? seiko::first+(wind-13) : 40+wind;
+                if(curved)tsujikaze::triangle(currentPoly.vert,l,wind,finish);
+                else tsujikaze::impact(currentPoly.vert,wind);
+            } else if (trail) {
+                currentPoly.arc=32+((threeDOffset-normal_fx::first)/normal_fx::stride)%6;
+                if(ribbon){
+                    trail->triangle(currentPoly.vert,l,anchor,(threeDOffset-normal_fx::first)/42);
+                    if(mount==Mount::Sweep){
+                        // Match Koyokujin's live sash ramp. The strip shader
+                        // adds slots 1..6 to this base for the six poses.
+                        currentPoly.palOffset=((packet[1]&0x100) ? ((m_paletteState3d>>8)&0x3f)*0x80 : 0)+0x8f;
+                        blade.fit(currentPoly.vert);
+                    }
+                }
+                else for(int i=0;i<3;++i)trail->apply(currentPoly.vert[i],anchor);
+            } else if (rising) {
+                kogetsu::triangle(currentPoly.vert,l,phase);
+            }
 
             if (dump) {
                 float mv[16];
@@ -781,6 +983,18 @@ void recoverPolygonBlock(const u16* packet, int& numPolys) {
                 for (int v = 0; v < 3; v++) currentPoly.vert[v].light = 0;
             }
 
+            if(dye){
+                currentPoly.arc=dye->phase;
+                currentPoly.palOffset=(packet[1]&0x100) ? ((m_paletteState3d>>8)&0x3f)*0x80 : 0;
+                for(int v=0;v<3;++v)dye->shade(currentPoly.vert[v]);
+            }else if(wing){
+                currentPoly.arc=wing;
+                // Page 6 normally uses the fixed red FX ramp at 0x150. Use the
+                // fighter's clothing ramp at 0x90 in the live player bank instead.
+                currentPoly.palOffset=(packet[1]&0x100) ? ((m_paletteState3d>>8)&0x3f)*0x80 : 0;
+                for(int v=0;v<3;++v)koyoku_mesh::expand(currentPoly.vert[v],wing);
+            }
+            if (echo && !currentPoly.arc) ukyo::capture(*echo, currentPoly, packet[1], m_modelViewMatrix);
             float cullRay[4], cullNorm[4];
             vecmatmul4(cullRay, m_modelViewMatrix, currentPoly.vert[0].worldCoords);
             normalize(cullRay);
@@ -799,18 +1013,7 @@ void recoverPolygonBlock(const u16* packet, int& numPolys) {
                                     currentPoly.vert[m].clipCoords[2], currentPoly.vert[m].clipCoords[3],
                                     {currentPoly.vert[m].texCoords[0], currentPoly.vert[m].texCoords[1], currentPoly.vert[m].light, 0, 0}};
                 }
-                {   // the copy for the high-resolution renderer, clipped to the wider view
-                    ClipVert hv[10];
-                    for (int m = 0; m < currentPoly.n; m++) { hv[m] = clipVerts[m]; hv[m].x *= 1.0f / HD_WIDE_CLIP; }
-                    const int hn = frustum_clip_all(hv, currentPoly.n);
-                    currentPoly.hdn = hn;
-                    for (int m = 0; m < hn; m++) {
-                        const float w = hv[m].w;
-                        currentPoly.hd[m] = {(hv[m].x * HD_WIDE_CLIP / w + 1.0f) * (512.0f / 2.0f) + g_view_offx,
-                                             512.0f - (hv[m].y / w + 1.0f) * (512.0f / 2.0f) + g_view_offy,
-                                             (hv[m].z / w + 1.0f) * 0.5f, w, hv[m].p[0], hv[m].p[1], hv[m].p[2]};
-                    }
-                }
+                currentPoly.hdn = project_hd(currentPoly.hd, clipVerts, currentPoly.n, g_view_offx, g_view_offy);
                 const int num_vertices = frustum_clip_all(clipVerts, currentPoly.n);
                 currentPoly.n = num_vertices;
                 for (int m = 0; m < num_vertices; m++) {
@@ -832,8 +1035,33 @@ void recoverPolygonBlock(const u16* packet, int& numPolys) {
                 }
             }
 
-            chunkOffset += chunkLength;
+            if(!ribbon)chunkOffset += chunkLength;
             numPolys++;
+        }
+    }
+    if(effects && (threeDOffset==replica_arc::sword || threeDOffset==sanren_rin::sword)){
+        Mount mount=Mount::Replica;
+        u32 model=replica_arc::first;
+        int phase;
+        if(threeDOffset==sanren_rin::sword){
+            phase=sanren_rin::select(packet[1]);
+            if(phase>=0){
+                mount=Mount::Rin;
+                model=koyoku_mesh::first+phase*koyoku_mesh::stride;
+            }else{
+                mount=Mount::Sweep;
+                phase=sanren_sweep::select(packet[1],objectMatrix);
+                model=sanren_sweep::first;
+            }
+        }else phase=replica_arc::select(packet[1],objectMatrix);
+        if(phase>=0){
+            u16 arc[16];
+            std::copy_n(packet,16,arc);
+            if(mount!=Mount::Rin)model+=phase*normal_fx::stride;
+            arc[1]&=0x0100; // keep the owner's palette, drop fighter lighting and culling
+            arc[2]=u16(model>>16);arc[3]=u16(model);
+            recoverPolygonBlock(arc,numPolys,mount);
+            g_probe_rom=threeDOffset;
         }
     }
 }
@@ -925,17 +1153,56 @@ extern "C" void video3d_dl_upload(uint32_t data) {
 
 // MAME clear3d (called at vblank when tcram 0x50 bit 16 is set).
 extern "C" void video3d_clear(void) {
+    // Discard cached poses and water loops on the first disabled frame.
+    static bool hadEffects=false, hadWater=false;
+    if(g_settings.enhanced_visual_effects)ukyo::begin_frame();
+    else if(hadEffects){
+        for(auto& s:ukyo::side)s={};
+        for(auto& s:kogetsu_echo::side)s={};
+        for(auto& s:lightning_echo::side)s={};
+        for(auto& s:lst_echo::side)s={};
+        for(auto& cue:sanren_sweep::cues)cue={};
+    }
+    if(!sogetsu_replacement_on() && hadWater){
+        for(auto& t:gekko_capture::track)t={};
+        for(auto& w:gekko_capture::waves)w={};
+    }
+    hadEffects=g_settings.enhanced_visual_effects!=0;
+    hadWater=sogetsu_replacement_on();
+    normal_fx::clear_anchors();
     for (int i = 0; i < 512 * 512; i++) { g_depth_buffer_3d[i] = 100.0f; g_color_buffer_3d[i] = 0; g_blend_buffer_3d[i] = 0; }
     m_paletteState3d = 0;
     setIdentity(m_projectionMatrix); setIdentity(m_modelViewMatrix); setIdentity(m_cameraMatrix);
     g_view_left = 0; g_view_right = 512; g_view_top = 0; g_view_bottom = 512;
     g_view_offx = g_view_offy = 0.0f;
+    if (arc_active) { std::memset(arc_pixels,0,sizeof(arc_pixels)); arc_active=false; }
     g_hd_tris.clear();
+    gekko::pending={};
 }
 
 void video3d_live_tri_count(size_t* n) { *n = g_hd_tris.size(); }
 static std::vector<HdTri> g_hd_frame;
-void video3d_hd_snapshot(void) { g_hd_frame = g_hd_tris; }
+void video3d_hd_snapshot(void) {
+    g_hd_frame = g_hd_tris;
+    gekko::picture=gekko::pending;
+    if (arc_active) std::stable_partition(g_hd_frame.begin(),g_hd_frame.end(),
+        [](const HdTri& t) { return !t.arc_phase && !t.effect_alpha; });
+    if(g_settings.enhanced_visual_effects)ukyo::append(g_hd_frame);
+}
+uint8_t video3d_card_arc(int index,unsigned side,uint16_t* color) {
+    if(arc_pixels[index].cardOwner!=side+1)return 0;
+    return video3d_arc_sample(index,color);
+}
+bool video3d_has_arc() { return arc_active; }
+uint8_t video3d_arc_sample(int index, uint16_t* color) {
+    const auto& px=arc_pixels[index];
+    if (!px.alpha || px.z>=g_depth_buffer_3d[index]) return 0;
+    *color=px.color;
+    if(px.fixed)return px.alpha;
+    // Scale after coverage and depth selection, just as in the HD pass.
+    const unsigned scaled=(px.alpha*trail_opacity::percent()+50u)/100u;
+    return static_cast<uint8_t>(scaled>255u ? 255u : scaled);
+}
 const HdTri* video3d_hd_tris(size_t* count) { *count = g_hd_frame.size(); return g_hd_frame.data(); }
 const uint8_t* video3d_texture_rom(size_t* size) { *size = m_texturerom.size(); return m_texturerom.data(); }
 

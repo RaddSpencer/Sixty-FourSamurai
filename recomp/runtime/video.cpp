@@ -15,6 +15,11 @@
 #include "frontend/hd_hook.h"
 #include "video_layers.h"
 #include "hd3d.h"
+#include "hw_mem.h"
+#include "normal_stroke.h"
+#include "trail_opacity.h"
+#include "frontend/settings.h"
+#include <cmath>
 
 #include <algorithm>
 #include <atomic>
@@ -581,6 +586,8 @@ struct SpriteJob {
 std::vector<SpriteJob> g_sprite_jobs;
 bool g_sprite_zsort = false;
 
+#include "sanren_cards.h"
+
 // One screen line of every queued sprite, in sprite-list order (MAME's per-sprite row loop).
 void draw_sprites_line(int y) {
     for (const SpriteJob& j : g_sprite_jobs) {
@@ -617,7 +624,7 @@ int hud_shift_for(int x, int y, int w, int h, int shift) {
 
 void draw_sprites_buffer(int hud_shift = 0) {
     memset(m_sprite_bitmap, 0, sizeof(m_sprite_bitmap));
-    if (g_debug_view) { g_sprite_jobs.clear(); return; }   // (no sprites behind a developers' tool)
+    if (g_debug_view) { g_sprite_jobs.clear(); sanren_cards::collect(); return; }   // (no sprites behind a developers' tool)
     const int spriteoffsx = (m_spriteregs[1] >> 0) & 0xffff;
     const int spriteoffsy = (m_spriteregs[1] >> 16) & 0xffff;
     const bool zsort = !((m_spriteregs[0] >> 24) & 1);
@@ -681,6 +688,7 @@ void draw_sprites_buffer(int hud_shift = 0) {
                                  xflip, yflip, zval, blend, group, checkerboard, mosaic, fill});
         currentsprite = nextsprite;
     }
+    sanren_cards::collect();
     run_lines(g_visarea.min_y, g_visarea.max_y, draw_sprites_line);
 }
 
@@ -799,6 +807,7 @@ void draw_3d_layer() {
     const int ysize = g_visarea.max_y - g_visarea.min_y;
     if (!ysize || (fbcontrol(0) & 0x01)) return;
     const int yinc = (512 << 16) / ysize;
+    const bool arc = video3d_has_arc();
     int xscroll = (m_fbscroll0() >> 21);
     if (xscroll & 0x400) xscroll -= 0x800;
     xscroll += 256;
@@ -819,6 +828,11 @@ void draw_3d_layer() {
             if (over[bx]) {
                 const u32 c = pal_3d[(over[bx] & 0xf7ff) | palbase];
                 if (c & 0x00ffffff) *dst = alpha_blend_r32(*dst, c, 0x80);
+            }
+            if (arc) {
+                u16 color=0;
+                const u8 alpha=video3d_arc_sample((realy&511)*512+bx,&color);
+                if (alpha) *dst=alpha_blend_r32(*dst,pal_3d[(color&0xf7ff)|palbase],alpha);
             }
         }
     }
@@ -907,6 +921,7 @@ void draw_back_line(int y) {
 
 void draw_front_line(int y) {
     for (int i = 0x0f; i >= 0x00; i--) {
+        if(i==0x0b)sanren_cards::draw(y); // above card sprites, below the HUD
         for (int j = 0; j < 4; j++) if ((get_tileregs(j) & 0x1f) == i) draw_tilemap(j, y);
         if ((i & 3) == 0) mixsprites_test((u16)((i / 4) << 12), y);
     }
@@ -1324,7 +1339,8 @@ extern "C" void video_frame(void) {
     // The high-resolution renderer needs the picture split around the 3D layer, plus this
     // frame's 3D triangles (taken before the vblank clear below). Rendering only: game state
     // and the 512x448 picture are unchanged either way.
-    const bool hd = !g_video_cfg.headless && fe_setting_enhanced();
+    static const bool hd_dump=g_video_cfg.headless && g_video_cfg.dump_dir && getenv("SS64_DUMP_HD");
+    const bool hd = hd_dump || (!g_video_cfg.headless && fe_setting_enhanced());
     log_video_state();
     dump_sprites();
     {
@@ -1351,6 +1367,13 @@ extern "C" void video_frame(void) {
         char name[64];
         snprintf(name, sizeof(name), "/frame_%05u.bmp", frame);
         save_bmp(std::string(g_video_cfg.dump_dir) + name);
+        if (hd_dump) {
+            extern bool ss64_export_hd(const char*);
+            hd3d_install();
+            snprintf(name,sizeof(name),"/frame_%05u.png",frame);
+            if (!ss64_export_hd((std::string(g_video_cfg.dump_dir)+name).c_str()))
+                fprintf(stderr,"[arc] HD capture failed at %u\n",frame);
+        }
     }
 
     // Jukebox mode: the game runs on behind the jukebox (its sound board plays), but isn't shown.

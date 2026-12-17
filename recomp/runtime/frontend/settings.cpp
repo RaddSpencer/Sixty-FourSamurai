@@ -13,6 +13,8 @@ void settings_defaults(Settings* s) {
     memset(s, 0, sizeof *s);
     s->window_size = 2;            // 1195x896: two screen lines per arcade line
     s->enhanced = 1;
+    s->enhanced_visual_effects = 0;
+    s->sogetsu_water_replacement = 0;
     s->volume = 100;
     s->soundtrack = SOUNDTRACK_ORIGINAL;   // only does anything when there are files in music/
     s->arranged_volume = 60;
@@ -49,6 +51,8 @@ static const struct { const char* key; size_t ofs; int lo, hi; } k_fields[] = {
     {"picture_shape", offsetof(Settings, aspect), 0, 3},
     {"widescreen_hud_edges", offsetof(Settings, hud_edges), 0, 1},
     {"enhanced_graphics", offsetof(Settings, enhanced), 0, 1},
+    {"enhanced_visual_effects", offsetof(Settings, enhanced_visual_effects), 0, 1},
+    {"sogetsu_water_replacement", offsetof(Settings, sogetsu_water_replacement), 0, 1},
     {"quality", offsetof(Settings, quality), 0, 5},
     {"screen_filter", offsetof(Settings, filter), 0, 3},
     {"layers_2d", offsetof(Settings, layers2d), 0, 4},

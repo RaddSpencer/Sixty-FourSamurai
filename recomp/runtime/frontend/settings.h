@@ -20,6 +20,8 @@ struct Settings {
     int monitor;          // 0 = the monitor the window is on / primary, else 1-based display number
     int aspect;           // ASPECT_*
     int hud_edges;        // widescreen: 1 = the fight display (health bars, boxes) sits at the screen edges, 0 = arcade position
+    int enhanced_visual_effects;
+    int sogetsu_water_replacement;
     int enhanced;         // 1 = high-resolution renderer (when one is plugged in, see hd_hook.h), 0 = original picture
     int quality;          // QUALITY_* (render scale for the high-resolution renderer; Auto adapts)
     int filter;           // FILTER_*
@@ -50,6 +52,11 @@ struct Settings {
 };
 
 extern Settings g_settings;
+
+// Keep the water preference when the master switch is off.
+inline bool sogetsu_replacement_on() {
+    return g_settings.enhanced_visual_effects && g_settings.sogetsu_water_replacement;
+}
 
 void settings_defaults(Settings* s);
 int  settings_load(Settings* s, const char* path);     // 0 if the file doesn't exist
