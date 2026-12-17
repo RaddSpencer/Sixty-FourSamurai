@@ -40,8 +40,7 @@ enum { UI_DEV_KEYBOARD, UI_DEV_PAD };
 enum { UI_PAGE_DISPLAY, UI_PAGE_AUDIO, UI_PAGE_CONTROLS, UI_PAGE_GAME, UI_PAGE_RULES, UI_PAGE_ONLINE, UI_PAGE_SYSTEM, UI_PAGE_COUNT };
 
 // ---- services the menu needs from the platform ----
-// Remappable actions: player * 10 + {0-3 stick up down left right, 4 5 the L and R buttons, 6 7 buttons 3 and 4,
-// 8 start, 9 coin}.
+// Actions use binding_action(player, FB_*) from bindings.h.
 struct UiHost {
     void        (*settings_changed)(void);          // apply g_settings and save them
     const char* (*controller_name)(int index);      // NULL when not connected

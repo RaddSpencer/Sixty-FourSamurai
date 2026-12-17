@@ -79,12 +79,7 @@ bool video_focused(void);
 #define KEY_REPEAT 0x10000
 
 // ---- controls (fe_input.cpp) ----
-// A player's controls. The first ten are the arcade's own. The game's L and R buttons (FB_B1, FB_B2) step
-// left and right in a fight and confirm on every other screen; FB_SELECT and FB_OTHER are those same two
-// buttons on the other screens, so that the two jobs can be on different keys and buttons (fe_read_host).
-// FB_GUARD holds L and R together in a fight, which is how the game guards.
-enum { FB_UP, FB_DOWN, FB_LEFT, FB_RIGHT, FB_B1, FB_B2, FB_B3, FB_B4, FB_START, FB_COIN,
-       FB_SELECT, FB_OTHER, FB_GUARD, FB_COUNT, FB_ARCADE = FB_SELECT };
+#include "bindings.h"
 enum { SRC_NONE = 0, SRC_DUP, SRC_DDOWN, SRC_DLEFT, SRC_DRIGHT, SRC_START, SRC_BACK, SRC_LS, SRC_RS,
        SRC_LB, SRC_RB, SRC_A, SRC_B, SRC_X, SRC_Y, SRC_LT, SRC_RT,
        SRC_EX1, SRC_EX2, SRC_EX3, SRC_EX4, SRC_EX5, SRC_EX6,   // DirectInput pads' buttons past the twelfth (PS, Home, ...)
@@ -98,7 +93,7 @@ int  pad_player_connected(int player);
 const char* pad_player_name(int player);   // "Xbox controller", the pad's product name, or NULL
 uint32_t pad_held_all(void);               // SRC_* bits held on any connected pad
 int  pad_stick_dir(void);                  // left stick on any pad: bit0 up, 1 down, 2 left, 3 right
-// remappable actions: player * 16 + FB_*
+// Remappable actions use binding_action(player, FB_*).
 const char* bind_pad_name(int action);     // the first controller button on it
 int  bind_pad_count(int action);           // how many controller buttons it has
 const char* bind_pad_at(int action, int i);

@@ -53,6 +53,8 @@
 //
 // "[common]": the actions every character has (buttons, steps, throws...), shown as "Common actions" (Moves of).
 #include "ui.h"
+#include "settings.h"
+#include "../netplay.h"
 #include "frontend.h"
 #include "../game.h"
 #include "../hw.h"
@@ -333,6 +335,13 @@ std::string arrows(const std::string& in) {
 
 int current_id(void) {
     if (g_side == 2) return COMMON_ID;
+    // SS64's file uses two consecutive sections per regular fighter (Slash, Bust).
+    if (!std::strcmp(g_game.rom_folder, "sams64") && mem_r8(0x8006A503) == 1) {
+        const uint32_t player = g_side ? 0x8003DEA8 : 0x8003DBD0;
+        const int fighter = mem_r16(player), style = mem_r16(player + 8);
+        if (fighter <= 10 && style <= 1 && mem_r32(player + 0x14) == (g_side ? 0x8003DBD0u : 0x8003DEA8u))
+            return fighter * 2 + style;
+    }
     const uint32_t a = g_game.char_id_ram[g_side ? 1 : 0];
     if (!a) return -1;
     return hw_read8(a);
@@ -356,7 +365,11 @@ void refresh(void) {
     if (!g_loaded) load();
     const int id = current_id();
     static int last_lang = -1;
-    if (id == g_shown_id && last_lang == g_japanese) return;
+    const bool remap = g_settings.supers_236bc && !netplay_active() && !std::strcmp(g_game.rom_folder, "sams64")
+                       && (id == 0 || id == 1 || (id >= 4 && id <= 7));
+    static bool last_remap = false;
+    if (id == g_shown_id && last_lang == g_japanese && last_remap == remap) return;
+    last_remap = remap;
     g_shown_id = id; last_lang = g_japanese;
     // The id's own section (Warriors Rage: 18 is Yagyu Hanma's Bust version, with its own moves), else the
     // character's (game.h character_of: 08).
@@ -380,7 +393,8 @@ void refresh(void) {
     g_title = name.empty() ? (id == COMMON_ID ? (g_japanese ? "\xE5\x85\xB1\xE9\x80\x9A\xE5\x8B\x95\xE4\xBD\x9C" : "Common actions") : t) : name;   // 共通動作
     for (const Move& m : g_cur->moves) {
         g_rows.push_back(g_japanese && !m.ja.empty() ? m.ja : (!m.en.empty() ? m.en : m.ja));
-        g_inputs.push_back(arrows(m.input));
+        const bool replace = remap && m.kind == FE_MOVE_SUPER && m.input == "4632+AB";
+        g_inputs.push_back(arrows(replace ? "236+BC" : m.input));
         // the known conditions' meaning, after the note
         std::string note = m.note;
         for (size_t p = m.input.find('{'); p != std::string::npos; p = m.input.find('{', p + 1)) {

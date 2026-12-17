@@ -3,6 +3,8 @@
 // code, described in the comments. Addresses are from NOTES.md, "The loaders" and "First recompile".
 #include "sams_common.h"
 #include "../frontend/ui.h"
+#include "../frontend/settings.h"
+#include "../netplay.h"
 #include "../input.h"
 #include "../trace.h"
 #include "../video.h"
@@ -58,7 +60,44 @@ static void ss_pick_clear(void) {
     if (uint8_t* d2 = ss_nv_byte(0x2011)) *d2 = (uint8_t)(*d2 & ~0x02);
     s_ss_pick_applied = false;
 }
+static const uint32_t k_ss_char[2] = {0x8003DBD0u, 0x8003DEA8u};
+
+// The native matcher at 800E20A4 uses command slot 0 for these supers in both
+// styles. Change only the first four words of each loaded RAM record. The final
+// byte of a step is FF to continue or the move selector to finish (08 / 07).
+// Keep the game's own facing, input buffer, POW checks and action dispatch.
+static void ss_super_commands() {
+    constexpr uint32_t table = 0x801D9958;
+    if (mem_r32(0x80180008) != table) return;  // command data hasn't loaded yet
+    const bool enabled = g_settings.supers_236bc && !netplay_active();
+    static constexpr struct Command {
+        uint32_t fighter, id, address, original[4], result;
+    } commands[] = {
+        {0, 0x07, 0x801D88C0, {0xF93000FF, 0xFF0414FF, 0xFF0814FF, 0xFF0A14FF}, 8}, // Haohmaru
+        {2, 0x1E, 0x801D8A28, {0xF93000FF, 0xFF0414FF, 0xFF0814FF, 0xFF0A14FF}, 8}, // Genjuro
+        {3, 0x2A, 0x801D8AE0, {0xFD3000FF, 0xFF0414FF, 0xFF0014FF, 0xFF0814FF}, 7}, // Ukyo includes neutral
+    };
+    for (const auto& c : commands) {
+        const uint32_t a = c.address;
+        if (mem_r32(table + 4 * c.id) != a) continue;
+        // Same direction masks and 0x14 timeouts as the native 236+B. BC = 0x60.
+        const uint32_t replacement[] = {0xF66000FF, 0xFB0214FF, 0xFF0A14FF, 0x9E081400 | c.result};
+        const auto* from = enabled ? c.original : replacement;
+        const auto* to = enabled ? replacement : c.original;
+        if (mem_r32(a) != from[0] || mem_r32(a + 4) != from[1] ||
+            mem_r32(a + 8) != from[2] || mem_r32(a + 12) != from[3]) continue;
+        for (int i = 0; i < 4; ++i) mem_w32(a + 4 * i, to[i]);
+        // A pause-menu change must not carry half of the old motion into the new one.
+        for (int pl = 0; pl < 2; ++pl) {
+            const uint32_t fighter = mem_r16(k_ss_char[pl]);
+            if (fighter == c.fighter)
+                mem_w32(0x8003D850 + pl * 0x190, 0xFFFFFFFF);
+        }
+    }
+}
+
 static void ss_frame(void) {
+    ss_super_commands();
     const int pick = g_char_pick[1];
     if (pick <= 0 || pick > 4) { ss_pick_clear(); return; }
     static bool atexit_set = false;
@@ -111,7 +150,6 @@ static int ss_debug_view(void) { return hw_read8(0x8006A387u) ? 1 : ss_viewer_in
 //   +0x234 the MAX state's time (0x167 ticks when it fills; the gauge empties when it runs out).
 //   health changes go through func_800E3618 (character, delta): hp <= 0 is a knockout, decided at once, so
 //   holding the health up after the frame is too late: game_damage_hook keeps a protected player at 1.
-static const uint32_t k_ss_char[2] = {0x8003DBD0u, 0x8003DEA8u};
 static void ss_practice_dips(void);
 static void ss_practice_frame(void) {
     ss_practice_dips();

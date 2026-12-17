@@ -4,6 +4,7 @@
 // (see LICENSE-ReLayer.txt in this folder). Changes for Buriki One: its own pages (region, key + pad
 // remapping per player, frame pacing), no PS1 texture option, plain panel when there is no menu art.
 #include "ui.h"
+#include "bindings.h"
 #include "settings.h"
 #include <cctype>
 #include <algorithm>
@@ -58,7 +59,7 @@ struct Item {
     int nchoices;
     int lo, hi, step;            // slider
     void (*action)(void);
-    int binding;                 // which control (FB_* of fe_internal.h: 0-3 stick, 4 5 L R, 6 7 buttons 3 4, 8 start, 9 coin, 10 select, 11 other, 12 guard)
+    int binding;                 // which control (FB_* of bindings.h)
     int (*enabled)(void);
     const char* (*info)(void);
     int (*dyn_count)(void);      // choices that depend on the PC (monitors, graphics cards)
@@ -101,6 +102,7 @@ static int arranged_on(void) { return g_settings.soundtrack != SOUNDTRACK_SYSTEM
 ACCESS(char_themes, char_themes)
 ACCESS(skip_boot, skip_boot)
 ACCESS(viewer_rot_zero, viewer_rot_zero)
+ACCESS(supers_236bc, supers_236bc)
 ACCESS(fights_60fps, fights_60fps)
 ACCESS(versus_reselect, versus_reselect)
 ACCESS(viewer_no_shadow, viewer_no_shadow)
@@ -409,6 +411,10 @@ static const Item k_controls_std[] = {
     BIND("Button B", "The arcade's B button.", 5),
     BIND("Button C", "The arcade's C button.", 6),
     BIND("Button D", "The arcade's D button.", 7),
+    BINDV("A+B",   "Press arcade buttons A and B together.", FB_AB, bind_combos_enabled),
+    BINDV("X+Y",   "Press arcade buttons C and D together.", FB_XY, bind_combos_enabled),
+    BINDV("B+X",   "Press arcade buttons B and C together.", FB_BX, bind_combos_enabled),
+    BINDV("A+B+X", "Press arcade buttons A, B and C together.", FB_ABX, bind_combos_enabled),
     BIND("Start", "The cabinet's Start button.", 8),
     BIND("Insert coin", "Puts a coin in.", 9),
     CHOICE("Left stick", "Whether the left stick works as the arcade stick.", get_lstick_std, set_lstick_std, k_role_std, nullptr),
@@ -483,6 +489,10 @@ static std::vector<Section> build_std_sections() {
                    nullptr, nullptr, nullptr};
         (game_page ? game_items : rules_items).push_back(it);
     }
+    if (!std::strcmp(g_game.rom_folder, "sams64"))
+        rules_items.push_back(TOGGLE_EN("Supers  4632+AB \xE2\x86\x92 236+BC",
+            "Haohmaru, Genjuro and Ukyo (Slash and Bust). On uses 236+BC. Off restores 4632+AB. Offline only.",
+            get_supers_236bc, set_supers_236bc, offline));
     for (const Item& it : k_game_std) game_items.push_back(it);
     if (fe_char_pick_count() > 0) {
         static int (*const count)(void) = [] { return fe_char_pick_count() + 1; };
@@ -788,7 +798,7 @@ void ui_key(int key, int device) {
             fe_movelist_group_set_open(k, !fe_movelist_group_open(k));
         } else if (it->type == IT_ACTION && it->action) it->action();
         else if (it->type == IT_ACTION && it->binding) { fe_jukebox_play(it->binding); g_flash = 1; }   // a jukebox track
-        else if (it->type == IT_BINDING) { g_cap_item = it; H->start_capture(g_ctl_player * 16 + it->binding); }
+        else if (it->type == IT_BINDING) { g_cap_item = it; H->start_capture(binding_action(g_ctl_player, it->binding)); }
         else if (it->type == IT_TEXT) { g_edit = it; snprintf(g_edit_buf, sizeof g_edit_buf, "%s", it->text_get()); }
         else if (it->type == IT_TOGGLE || it->type == IT_CHOICE) change(it, 1);
         break;
@@ -1207,7 +1217,7 @@ static void draw_menu(float vw, float vh) {
             break;
         }
         case IT_BINDING: {
-            int action = g_ctl_player * 16 + it->binding;
+            int action = binding_action(g_ctl_player, it->binding);
             (void)capturing;
             {
                 // controller buttons on the right (all that are on it), keyboard key to their left
@@ -1356,7 +1366,7 @@ static void draw_capture(float vw, float vh, int action) {
     uip_rect(px - 10, py + 6, W + 20, Hh + 20, 30, 0x00000090u, 0x00000090u, 0, 0, 34);
     uip_rect(px, py, W, Hh, 20, 0x1B1D27FAu, 0x0E0F15FCu, 1.5f, 0xE8B64C60u, 0);
     char title[96];
-    snprintf(title, sizeof title, "%s    Player %d", g_cap_item ? g_cap_item->label : "", action / 16 + 1);
+    snprintf(title, sizeof title, "%s    Player %d", g_cap_item ? g_cap_item->label : "", action_pl(action) + 1);
     uip_text(px + 52, py + 40, UI_FONT_HEAD, COL_TEXT, title);
     uip_rect(px + 54, py + 90, 70, 4, 2, COL_GOLD, COL_GOLD, 0, 0, 0);
     // what it has now

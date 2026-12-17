@@ -37,6 +37,7 @@ struct Settings {
     int skip_boot;        // 1 = run the start-up (BIOS tests, warning screen) unseen, straight to the attract mode
     int char_themes;      // 1 = Arcade Mode fights play the character themes of versus mode (game.h remap_song), with
                           // a file soundtrack (Original (CD) / Arranged) only
+    int supers_236bc;     // SS64 offline: replace the three 4632+AB supers with 236+BC
     int fights_60fps;     // 1 = fights at 60 updates a second (game.h fights_60fps; Warriors Rage), offline
     int versus_reselect;  // 1 = when a challenger joins, both players pick their characters again; in a Versus from
                           // the mode menu the loser rejoins after each match (game.h game_on2_ram; Warriors Rage)

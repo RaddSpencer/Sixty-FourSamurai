@@ -445,7 +445,7 @@ struct Bindings {
 };
 static Bindings g_b;
 static const char* k_fb_names[FB_COUNT] = {"up", "down", "left", "right", "b1", "b2", "b3", "b4", "start", "coin",
-                                           "select", "other", "guard"};
+                                           "select", "other", "guard", "ab", "xy", "bx", "abx"};
 static const char* const k_scheme_names[SCHEME_COUNT] = {"modern", "classic", "buttons", "custom"};
 static const char* const k_role_names[3] = {"moves", "attacks", "off"};
 
@@ -470,9 +470,21 @@ static const PadLayout k_presets[3] = {
 // are the arcade's A B C D (the Neo Geo order). The scheme is then 0 = Standard or SCHEME_CUSTOM.
 static const PadLayout k_std = {{DPAD, S(SRC_A), S(SRC_B), S(SRC_X), S(SRC_Y), S(SRC_START), S(SRC_BACK), 0, 0, 0},
                                 {ROLE_ATTACKS, ROLE_OFF}};
+static const PadLayout k_ss64 = [] {
+    PadLayout layout = k_std;
+    layout.pad[FB_AB]  = S(SRC_LB);
+    layout.pad[FB_XY]  = S(SRC_LT);
+    layout.pad[FB_BX]  = S(SRC_RB);
+    layout.pad[FB_ABX] = S(SRC_RT);
+    return layout;
+}();
 #undef DPAD
 static bool std_controls() { return !g_game.buriki_extras; }
-static const PadLayout& preset(int scheme) { return std_controls() ? k_std : k_presets[scheme]; }
+int bind_combos_enabled() { return !strcmp(g_game.rom_folder, "sams64"); }
+static const PadLayout& preset(int scheme) {
+    if (bind_combos_enabled()) return k_ss64;
+    return std_controls() ? k_std : k_presets[scheme];
+}
 
 static const PadLayout& layout(int pl) {
     return g_b.scheme[pl] == SCHEME_CUSTOM ? g_b.custom[pl] : preset(g_b.scheme[pl]);
@@ -493,6 +505,12 @@ static void defaults(Bindings* b) {
     static const int p2[FB_COUNT] = {'R', 'F', 'D', 'G', 'A', 'S', 'Q', 'W', '2', '6', 'A', 'S', 0};
     memcpy(b->key[0], p1, sizeof p1);
     memcpy(b->key[1], p2, sizeof p2);
+    if (bind_combos_enabled()) {
+        b->key[0][FB_AB]  = 'O';
+        b->key[0][FB_XY]  = 'L';
+        b->key[0][FB_BX]  = 'Y';
+        b->key[0][FB_ABX] = 'H';
+    }
     for (int pl = 0; pl < 2; pl++) { b->scheme[pl] = SCHEME_MODERN; b->custom[pl] = preset(SCHEME_MODERN); }
     b->deadzone = 0.35f;
 }
@@ -560,7 +578,7 @@ static void load(Bindings* b, const char* path) {
         *us = 0;
         const char *what = rest, *dev = us + 1;
         const int t = name_index(what, k_fb_names, FB_COUNT);
-        if (t < 0) continue;
+        if (t < 0 || (t >= FB_AB && !bind_combos_enabled())) continue;
         if (!strcmp(dev, "key")) {
             int vk = key_from_name(val);
             if (vk >= 0 && !key_reserved(vk)) { b->key[pl][t] = vk; seen_key[pl][t] = true; }
@@ -654,7 +672,8 @@ static void save(const Bindings* b, const char* path) {
     for (int pl = 0; pl < 2; pl++) {
         fprintf(f, "p%d_scheme = %s\n", pl + 1, std_controls() ? (b->scheme[pl] == SCHEME_CUSTOM ? "custom" : "standard")
                                                         : k_scheme_names[b->scheme[pl] % SCHEME_COUNT]);
-        for (int t = 0; t < FB_COUNT; t++) {
+        const int count = bind_combos_enabled() ? FB_COUNT : FB_AB;
+        for (int t = 0; t < count; t++) {
             fprintf(f, "p%d_%s_key = %s\n", pl + 1, k_fb_names[t], key_name(b->key[pl][t], false));
             int list[SRC_COUNT];
             const int n = pad_list(b->custom[pl].pad[t], list);
@@ -679,9 +698,6 @@ void bind_defaults(void) { float dz = g_b.deadzone; defaults(&g_b); g_b.deadzone
 void bind_save(void) { if (!g_no_save) save(&g_b, fe_path("controls.ini").c_str()); }
 int bind_deadzone_percent(void) { return (int)lroundf(g_b.deadzone * 100); }
 void bind_set_deadzone_percent(int p) { g_b.deadzone = (float)p / 100.0f; bind_save(); }
-// Remappable actions: player * 16 + FB_*.
-static int action_pl(int action) { return action / 16 & 1; }
-static int action_fb(int action) { const int t = action % 16; return t < FB_COUNT ? t : 0; }
 int bind_pad_count(int action) {
     int list[SRC_COUNT];
     return pad_list(layout(action_pl(action)).pad[action_fb(action)], list);
@@ -829,10 +845,16 @@ void fe_read_host(bool p[2][10], bool* service, bool* test) {
             if (pl == 0) test_hold(raw[0], &sx[0], &sx[1]);
             pad_bits(layout(pl), pad ? held_sources(pad) : 0, sx, sy, fight, raw[pl]);
         }
-        // Standard games: every control goes straight to the arcade's.
         if (std_controls()) {
-            for (int pl = 0; pl < 2; pl++)
-                for (int i = 0; i < FB_ARCADE; i++) p[pl][i] = raw[pl][i];
+            // Expand after combining devices. X/Y mean arcade C/D, even on a remapped pad.
+            for (int pl = 0; pl < 2; pl++) {
+                const auto& r = raw[pl];
+                for (int i = 0; i < FB_ARCADE; i++) p[pl][i] = r[i];
+                p[pl][FB_B1] |= r[FB_AB] || r[FB_ABX];
+                p[pl][FB_B2] |= r[FB_AB] || r[FB_BX] || r[FB_ABX];
+                p[pl][FB_B3] |= r[FB_XY] || r[FB_BX] || r[FB_ABX];
+                p[pl][FB_B4] |= r[FB_XY];
+            }
         } else
         // Buriki One's L and R buttons: in a fight they are the two step controls (Guard holds both), and on
         // every other screen they are Select and Other. (So a trigger doesn't pick a fighter, and A doesn't step.)

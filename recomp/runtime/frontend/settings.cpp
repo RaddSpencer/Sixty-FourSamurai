@@ -62,6 +62,7 @@ static const struct { const char* key; size_t ofs; int lo, hi; } k_fields[] = {
     {"single_player_themes", offsetof(Settings, char_themes), 0, 1},
     {"skip_startup", offsetof(Settings, skip_boot), 0, 1},
     {"viewer_rot_zero", offsetof(Settings, viewer_rot_zero), 0, 1},
+    {"supers_236bc", offsetof(Settings, supers_236bc), 0, 1},
     {"fights_60fps", offsetof(Settings, fights_60fps), 0, 1},
     {"versus_reselect", offsetof(Settings, versus_reselect), 0, 1},
     {"viewer_no_shadow", offsetof(Settings, viewer_no_shadow), 0, 1},
