@@ -112,6 +112,30 @@ static int ss_debug_view(void) { return hw_read8(0x8006A387u) ? 1 : ss_viewer_in
 //   health changes go through func_800E3618 (character, delta): hp <= 0 is a knockout, decided at once, so
 //   holding the health up after the frame is too late: game_damage_hook keeps a protected player at 1.
 static const uint32_t k_ss_char[2] = {0x8003DBD0u, 0x8003DEA8u};
+
+// The stage flag can go to zero when the fight moves to another area. As in practice mode,
+// remember the stage until the selection timer starts or the game ends. The subsecond clock
+// keeps counting even when practice holds the seconds field. Wait for a tick after the intro.
+static bool ss_interpolate_fight(void) {
+    static bool stage = false;
+    static uint32_t last_select = 0, last_frame = 0, last_tick = 0, last_part = ~0u;
+    const uint32_t frame = hw_frame_number();
+    const uint32_t select = hw_read32(0x8006A87Cu);
+    const uint8_t flag = hw_read8(0x8000DF28u);
+    if (hw_read8(0x8006A503u) != 1 || ss_debug_view()) stage = false;
+    else if (flag == 2 || flag == 3) stage = true;
+    else if (select && select != last_select) stage = false;
+    last_select = select;
+
+    const uint32_t part = hw_read32(0x8006A444u);
+    const bool alive = (int32_t)hw_read32(k_ss_char[0] + 0x204) > 0 && (int32_t)hw_read32(k_ss_char[1] + 0x204) > 0;
+    if (!stage || !alive || frame - last_frame > 12) last_tick = 0;
+    else if (last_part < 30 && part == (last_part + 1) % 30) last_tick = frame;
+    last_frame = frame;
+    last_part = part;
+    return last_tick && frame - last_tick < 12;
+}
+
 static void ss_practice_dips(void);
 static void ss_practice_frame(void) {
     ss_practice_dips();
@@ -341,6 +365,9 @@ const GameInfo g_game = {
     0x8006A503u, 0x8006A403u, 0,   // game_on_ram, credits_ram, credits_split_ram (shared)
     ss_hide_sprite,
     ss_versus_select_ready,
+    true,                       // fights_60fps
+    0,                          // game_on2_ram
+    ss_interpolate_fight,
 };
 
 // The engine's shared pieces are in sams_common.h; these map SS64's addresses onto them.

@@ -130,7 +130,7 @@ keyboard. The game pauses while the menu is open. Q / E or the shoulder buttons 
 | **Display** | Window, borderless or exclusive full screen, window size, monitor, picture shape (4:3, stretch, whole-number scale, widescreen), widescreen HUD placement, enhanced or original graphics, quality, screen filter, frame pacing, frame-rate counter, graphics card |
 | **Audio** | Volume, mute, soundtrack (System Audio, Original (CD), Arranged), music file volume, character themes in Arcade Mode |
 | **Controls** | Control scheme (Standard or Custom), any key or button for each control (up to three per control), what each stick does, stick dead zone, restore defaults |
-| **Game** | Language / region, the arcade's save memory, Versus re-pick, 60 FPS fights (Warriors Rage, experimental), practice options, the debug menu and animation viewer |
+| **Game** | Language / region, the arcade's save memory, Versus re-pick, 60 FPS fights (experimental), practice options, the debug menu and animation viewer |
 | **Rules** | The arcade's operator settings, where the game has them in the menu: difficulty, attack power, timer speed, continue, blood, move commands on screen, demo sound |
 | **Moves** | The move list for either player's character, in English or Japanese |
 | **Online** | Host or join an online game, input delay, this PC's address |
@@ -163,8 +163,11 @@ The screenshot, pause and frame-advance keys can be changed in `controls.ini`.
   the darker lines.
 - **Frame pacing:** *Arcade speed* runs at the board's own 59.43 Hz. *Display vsync* is smoother on 60 Hz
   screens but about 1% fast.
-- **60 FPS fights:** Warriors Rage's fights can also run at 60 updates a second instead of 30 (Game page,
-  experimental, offline only).
+- **60 FPS fights** (Game page, experimental, offline only, off by default):
+  In *Samurai Shodown 64*, choose *Enhanced* graphics to see an intermediate 3D pose between updates.
+  The game keeps its original input and combat timing. Full poses appear one refresh later (about 17 ms).
+  Fast turns and camera cuts can still look abrupt. In *Warriors Rage*, the game itself runs fights at
+  60 updates a second instead of 30.
 
 ## Sound and music
 

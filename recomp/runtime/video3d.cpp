@@ -10,6 +10,9 @@
 #include "video.h"
 #include "hd3d.h"
 #include "savestate.h"
+#include "frontend/settings.h"
+#include "netplay.h"
+#include <tuple>
 
 #include <algorithm>
 #include <cmath>
@@ -425,10 +428,62 @@ void render_triangle(const RVert& _v1, const RVert& _v2, const RVert& _v3, const
     }
 }
 
+// Transform the unclipped face for either pose. Only the native pass continues to the software rasteriser.
+static void project_face(polygon& currentPoly, u16 flags, const float* objectMatrix, const float* modelView,
+                         float* lightVector, ClipVert* clipVerts) {
+    if ((flags & 0x0008) && m_lightStrength > 0.0f) {
+        for (int v = 0; v < 3; v++) {
+            float transformedNormal[4];
+            vecmatmul4(transformedNormal, objectMatrix, currentPoly.vert[v].normal);
+            normalize(transformedNormal);
+            normalize(lightVector);
+            float intensity = vecDotProduct(transformedNormal, lightVector) * -1.0f;
+            intensity = (intensity <= 0.0f) ? 0.0f : intensity;
+            intensity *= m_lightStrength * 128.0f;
+            intensity *= 128.0f;
+            if (intensity >= 255.0f) intensity = 255.0f;
+            currentPoly.vert[v].light = intensity;
+        }
+    } else {
+        for (int v = 0; v < 3; v++) currentPoly.vert[v].light = 0;
+    }
+
+    float cullRay[4], cullNorm[4];
+    vecmatmul4(cullRay, modelView, currentPoly.vert[0].worldCoords);
+    normalize(cullRay);
+    vecmatmul4(cullNorm, modelView, currentPoly.faceNormal);
+    if (flags & 0x0010) currentPoly.visible = vecDotProduct(cullRay, cullNorm) < 0.0f;
+    vecmatmul4(cullRay, modelView, currentPoly.vert[0].worldCoords);
+    if (cullRay[2] > 0.0f) currentPoly.visible = false;
+
+    if (currentPoly.visible) {
+        for (int m = 0; m < currentPoly.n; m++) {
+            float eyeCoords[4];
+            vecmatmul4(eyeCoords, modelView, currentPoly.vert[m].worldCoords);
+            vecmatmul4(currentPoly.vert[m].clipCoords, m_projectionMatrix, eyeCoords);
+            clipVerts[m] = {currentPoly.vert[m].clipCoords[0], currentPoly.vert[m].clipCoords[1],
+                            currentPoly.vert[m].clipCoords[2], currentPoly.vert[m].clipCoords[3],
+                            {currentPoly.vert[m].texCoords[0], currentPoly.vert[m].texCoords[1], currentPoly.vert[m].light, 0, 0}};
+        }
+        {   // the copy for the high-resolution renderer, clipped to the wider view
+            ClipVert hv[10];
+            for (int m = 0; m < currentPoly.n; m++) { hv[m] = clipVerts[m]; hv[m].x *= 1.0f / HD_WIDE_CLIP; }
+            const int hn = frustum_clip_all(hv, currentPoly.n);
+            currentPoly.hdn = hn;
+            for (int m = 0; m < hn; m++) {
+                const float w = hv[m].w;
+                currentPoly.hd[m] = {(hv[m].x * HD_WIDE_CLIP / w + 1.0f) * (512.0f / 2.0f) + g_view_offx,
+                                     512.0f - (hv[m].y / w + 1.0f) * (512.0f / 2.0f) + g_view_offy,
+                                     (hv[m].z / w + 1.0f) * 0.5f, w, hv[m].p[0], hv[m].p[1], hv[m].p[2]};
+            }
+        }
+    }
+}
+
 // Record a polygon (as a fan) for the high-resolution renderer: its wide-clipped copy, with the
 // same order and clip rectangle as the software rasteriser uses.
-void record_hd(const polygon* p) {
-    if (p->hdn < 3 || g_hd_tris.size() > 200000) return;
+void record_hd(const polygon* p, std::vector<HdTri>& triangles) {
+    if (p->hdn < 3 || triangles.size() > 200000) return;
     for (int j = 1; j < p->hdn - 1; j++) {
         HdTri t{};
         t.v[0] = p->hd[0]; t.v[1] = p->hd[j]; t.v[2] = p->hd[j + 1];
@@ -439,7 +494,7 @@ void record_hd(const polygon* p) {
         t.tex_mask_x = p->tex_mask_x; t.tex_mask_y = p->tex_mask_y;
         t.clip_l = (int16_t)g_view_left; t.clip_t = (int16_t)g_view_top;
         t.clip_r = (int16_t)g_view_right; t.clip_b = (int16_t)g_view_bottom;
-        g_hd_tris.push_back(t);
+        triangles.push_back(t);
     }
 }
 
@@ -449,7 +504,7 @@ void drawShaded(polygon* p) {
         if (p->flatShade) g_stats3d.flat++;
         else { g_stats3d.textured++; g_stats3d.by_page[p->texIndex & 15]++; g_stats3d.tex4 += p->tex4bpp; }
     }
-    record_hd(p);
+    record_hd(p, g_hd_tris);
     RenderData rd{p->tex4bpp, p->texIndex, p->texPageSmall, p->palOffset, p->colorIndex, p->blend,
                   p->texscrollx, p->texscrolly, p->tex_mask_x, p->tex_mask_y};
     if (p->flatShade) {
@@ -629,6 +684,97 @@ bool objdump_active() {
     return true;
 }
 
+// SS64 sends the fighters and camera once per two refreshes. Keep a second HD triangle list,
+// generated from the same decoded faces, without changing RAM, inputs or the display-list schedule.
+namespace interpolation {
+struct Pose { float object[16], camera[16]; };
+struct View { float object[16], view[16]; bool draw = false; };
+using Key = std::tuple<u32, u16, u16, u32>;  // model, packet flags (including player), palette, upload mode
+static std::map<Key, std::vector<Pose>> previous, current;
+static std::vector<HdTri> triangles;
+static u32 stamp = ~0u;
+static bool enabled = false, adjacent = false, matched = false;
+
+static bool requested() {
+    return g_game.interpolate_fight && g_settings.fights_60fps && g_settings.enhanced &&
+           !g_video_cfg.headless && !netplay_active() && !savestate_skip_video();
+}
+
+static float determinant(const float* m) {
+    return m[0] * (m[5]*m[10] - m[6]*m[9]) + m[1] * (m[6]*m[8] - m[4]*m[10]) + m[2] * (m[4]*m[9] - m[5]*m[8]);
+}
+
+// Average the translations. Project the averaged basis back onto the nearest orthogonal
+// matrix by polar iteration, preserving the negative handedness of the fighter models.
+// Leave the current transform alone on a cut, a change of handedness or a non-rigid basis.
+static bool halfway(const float* a, const float* b, float* out) {
+    if (!memcmp(a, b, sizeof(float) * 16)) return true;  // out already contains b
+    for (int i = 0; i < 3; ++i) {
+        const int j = 4 * i;
+        if (std::abs(vecDotProduct(a+j, a+j) - 1) > 0.01f || std::abs(vecDotProduct(b+j, b+j) - 1) > 0.01f ||
+            std::abs(a[12+i] - b[12+i]) > 0.02f) return false;
+    }
+    if (determinant(a) * determinant(b) < 0.97f) return false;
+    float m[16];
+    for (int i = 0; i < 16; ++i) m[i] = 0.5f * (a[i] + b[i]);
+    for (int step = 0; step < 5; ++step) {
+        float cofactor[12]{};
+        for (int j = 0; j < 3; ++j) {
+            const float* x = m + 4 * ((j + 1) % 3);
+            const float* y = m + 4 * ((j + 2) % 3);
+            for (int i = 0; i < 3; ++i)
+                cofactor[4*j+i] = x[(i+1)%3] * y[(i+2)%3] - x[(i+2)%3] * y[(i+1)%3];
+        }
+        const float det = vecDotProduct(m, cofactor);
+        if (std::abs(det) < 0.15f) return false;  // near a half-turn the direction is ambiguous
+        for (int i = 0; i < 12; ++i) m[i] = 0.5f * (m[i] + cofactor[i] / det);
+    }
+    std::copy_n(m, 16, out);
+    return true;
+}
+
+static View prepare(u32 model, u16 flags, const float* object) {
+    View half;
+    if (!g_game.interpolate_fight) return half;
+    const u32 frame = hw_frame_number();
+    if (frame != stamp) {
+        const bool active = requested() && g_game.interpolate_fight();
+        adjacent = active && enabled && frame == stamp + 2;
+        enabled = active;
+        stamp = frame;
+        previous.clear();
+        if (adjacent) previous.swap(current);
+        current.clear();
+        triangles.clear();
+        matched = false;
+    }
+    if (!enabled) return half;
+
+    // For repeated parts with the same key, match in display-list order.
+    const Key key{model, flags, m_paletteState3d, m_dl_upload};
+    auto& parts = current[key];
+    const size_t index = parts.size();
+    Pose& pose = parts.emplace_back();
+    std::copy_n(object, 16, pose.object);
+    std::copy_n(m_cameraMatrix, 16, pose.camera);
+    if (!adjacent) return half;
+
+    float camera[16];
+    std::copy_n(object, 16, half.object);
+    std::copy_n(m_cameraMatrix, 16, camera);
+    const auto it = previous.find(key);
+    if (it != previous.end() && index < it->second.size()) {
+        const Pose& last = it->second[index];
+        if (halfway(last.camera, pose.camera, camera) && halfway(last.object, pose.object, half.object))
+            matched = true;
+    }
+    if (m_dl_upload & 0x400) matmul4(half.view, camera, half.object);
+    else std::copy_n(half.object, 16, half.view);
+    half.draw = true;
+    return half;
+}
+} // namespace interpolation
+
 void recoverPolygonBlock(const u16* packet, int& numPolys) {
     float objectMatrix[16];
     setIdentity(objectMatrix);
@@ -662,6 +808,7 @@ void recoverPolygonBlock(const u16* packet, int& numPolys) {
     }
     std::string dump_mtl;
 
+    const auto half = interpolation::prepare(threeDOffset, packet[1], objectMatrix);
     polygon lastPoly;
     for (int k = 0; k < 4; k++) {
         if ((uint64_t)address[k] * 3 >= m_vertsrom.size()) { g_bad_geometry++; continue; }
@@ -764,53 +911,16 @@ void recoverPolygonBlock(const u16* packet, int& numPolys) {
             if ((m_dl_upload >> 10) & 1) matmul4(m_modelViewMatrix, m_modelViewMatrix, m_cameraMatrix);
             matmul4(m_modelViewMatrix, m_modelViewMatrix, objectMatrix);
 
-            if ((packet[1] & 0x0008) && m_lightStrength > 0.0f) {
-                for (int v = 0; v < 3; v++) {
-                    float transformedNormal[4];
-                    vecmatmul4(transformedNormal, objectMatrix, currentPoly.vert[v].normal);
-                    normalize(transformedNormal);
-                    normalize(m_lightVector);
-                    float intensity = vecDotProduct(transformedNormal, m_lightVector) * -1.0f;
-                    intensity = (intensity <= 0.0f) ? 0.0f : intensity;
-                    intensity *= m_lightStrength * 128.0f;
-                    intensity *= 128.0f;
-                    if (intensity >= 255.0f) intensity = 255.0f;
-                    currentPoly.vert[v].light = intensity;
-                }
-            } else {
-                for (int v = 0; v < 3; v++) currentPoly.vert[v].light = 0;
+            ClipVert clipVerts[10];
+            if (half.draw) {
+                polygon mid = currentPoly;
+                float light[3];
+                std::copy_n(m_lightVector, 3, light);
+                project_face(mid, packet[1], half.object, half.view, light, clipVerts);
+                if (mid.visible) record_hd(&mid, interpolation::triangles);
             }
-
-            float cullRay[4], cullNorm[4];
-            vecmatmul4(cullRay, m_modelViewMatrix, currentPoly.vert[0].worldCoords);
-            normalize(cullRay);
-            vecmatmul4(cullNorm, m_modelViewMatrix, currentPoly.faceNormal);
-            if (packet[1] & 0x0010) currentPoly.visible = vecDotProduct(cullRay, cullNorm) < 0.0f;
-            vecmatmul4(cullRay, m_modelViewMatrix, currentPoly.vert[0].worldCoords);
-            if (cullRay[2] > 0.0f) currentPoly.visible = false;
-
+            project_face(currentPoly, packet[1], objectMatrix, m_modelViewMatrix, m_lightVector, clipVerts);
             if (currentPoly.visible) {
-                ClipVert clipVerts[10];
-                for (int m = 0; m < currentPoly.n; m++) {
-                    float eyeCoords[4];
-                    vecmatmul4(eyeCoords, m_modelViewMatrix, currentPoly.vert[m].worldCoords);
-                    vecmatmul4(currentPoly.vert[m].clipCoords, m_projectionMatrix, eyeCoords);
-                    clipVerts[m] = {currentPoly.vert[m].clipCoords[0], currentPoly.vert[m].clipCoords[1],
-                                    currentPoly.vert[m].clipCoords[2], currentPoly.vert[m].clipCoords[3],
-                                    {currentPoly.vert[m].texCoords[0], currentPoly.vert[m].texCoords[1], currentPoly.vert[m].light, 0, 0}};
-                }
-                {   // the copy for the high-resolution renderer, clipped to the wider view
-                    ClipVert hv[10];
-                    for (int m = 0; m < currentPoly.n; m++) { hv[m] = clipVerts[m]; hv[m].x *= 1.0f / HD_WIDE_CLIP; }
-                    const int hn = frustum_clip_all(hv, currentPoly.n);
-                    currentPoly.hdn = hn;
-                    for (int m = 0; m < hn; m++) {
-                        const float w = hv[m].w;
-                        currentPoly.hd[m] = {(hv[m].x * HD_WIDE_CLIP / w + 1.0f) * (512.0f / 2.0f) + g_view_offx,
-                                             512.0f - (hv[m].y / w + 1.0f) * (512.0f / 2.0f) + g_view_offy,
-                                             (hv[m].z / w + 1.0f) * 0.5f, w, hv[m].p[0], hv[m].p[1], hv[m].p[2]};
-                    }
-                }
                 const int num_vertices = frustum_clip_all(clipVerts, currentPoly.n);
                 currentPoly.n = num_vertices;
                 for (int m = 0; m < num_vertices; m++) {
@@ -935,7 +1045,16 @@ extern "C" void video3d_clear(void) {
 
 void video3d_live_tri_count(size_t* n) { *n = g_hd_tris.size(); }
 static std::vector<HdTri> g_hd_frame;
-void video3d_hd_snapshot(void) { g_hd_frame = g_hd_tris; }
+void video3d_hd_snapshot(void) {
+    // The new display list normally lasts two refreshes. Show the midpoint first, then the untouched HD snapshot.
+    const bool mid = interpolation::adjacent && hw_frame_number() == interpolation::stamp + 1 &&
+                     interpolation::matched && !interpolation::triangles.empty() && !g_hd_tris.empty() &&
+                     interpolation::requested();
+    g_hd_frame = mid ? interpolation::triangles : g_hd_tris;
+    static const bool log = getenv("SAMS_INTERPOLATION_LOG") != nullptr;
+    if (log && g_game.interpolate_fight)
+        fprintf(stderr, "[interpolation] %u %s %zu triangles\n", hw_frame_number(), mid ? "mid" : "native", g_hd_frame.size());
+}
 const HdTri* video3d_hd_tris(size_t* count) { *count = g_hd_frame.size(); return g_hd_frame.data(); }
 const uint8_t* video3d_texture_rom(size_t* size) { *size = m_texturerom.size(); return m_texturerom.data(); }
 

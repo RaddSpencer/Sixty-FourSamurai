@@ -184,12 +184,15 @@ struct GameInfo {
     // True once both players are choosing on the character select screen: the mode menu's Versus / Training run
     // unseen (fast) from the choice up to here (input.cpp). nullptr: no skipping.
     bool (*versus_select_ready)(void);
-    // The game can run its fights at 60 updates a second (setting fights_60fps; games/<game>.cpp does it).
+    // Show the 60 FPS fights option. Warriors Rage changes its update rate; SS64 interpolates the picture.
     bool fights_60fps;
     // Warriors Rage: game_on_ram is player 1's "in the game" byte and this is player 2's (1 while that side plays). The
     // game is on while either is 1, and in a Versus from the mode menu the side whose byte drops after a match is the
     // loser, who rejoins for the next one (setting versus_reselect; input.cpp). 0: game_on_ram covers the whole game.
     uint32_t game_on2_ram;
+    // Called once per new 3D scene. True during a round where the HD renderer can interpolate poses.
+    // nullptr for games that don't use rendering interpolation.
+    bool (*interpolate_fight)(void);
 };
 
 // The practice options, set by the pause menu. timer: 1 = the fight clock and the select screen's timer stand

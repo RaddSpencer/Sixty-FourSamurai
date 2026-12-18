@@ -506,7 +506,12 @@ static std::vector<Section> build_std_sections() {
                                     "screen's menu, after each match and its win screen the loser rejoins by itself, "
                                     "straight to the select screen; the game's win counts carry on. Off: as the arcade.",
                                     get_versus_reselect, set_versus_reselect));
-    if (g_game.fights_60fps)
+    if (g_game.interpolate_fight)
+        game_items.push_back(TOGGLE("60 FPS fights (experimental)", "Enhanced graphics only. Adds an intermediate 3D pose "
+                                    "during offline fights. Input and combat timing stay the same. Full poses appear "
+                                    "one refresh later.",
+                                    get_fights_60fps, set_fights_60fps));
+    else if (g_game.fights_60fps)
         game_items.push_back(TOGGLE("60 FPS fights (experimental)", "Fights run at 60 updates a second instead of the "
                                     "arcade's 30: smoother movement. Moves, stun, walking, jumps and input timing keep "
                                     "their speed; the clock and rage are corrected to their usual length. Other timers "
