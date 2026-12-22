@@ -20,12 +20,19 @@ Nothing made from the ROMs is ever shipped: this script makes it on the player's
 with "@@" are for Setup: "@@progress <0-100> <text>", "@@error <text>", "@@game <exe>|<name>" (one per game
 installed, for its shortcut), "@@done <path to the first exe>".
 
+"@@wrong <zip> <text>" goes before an error that is one chosen file's fault.
+
+--update builds again without the zips, from the ROM data an earlier build left in <dest>/roms (checked by checksum
+again), and leaves out every game that this version already built. The launcher uses it (tools/install/launcher.cpp).
+
 Everything is written under <dest>/_build (removed afterwards) and <dest>; the source folder is only read.
 """
 import argparse
 import concurrent.futures
 import ctypes
+import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -43,6 +50,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)   # no console windows fl
 # as tools/recomp_sams.ps1 links them
 LIBS = ["user32", "gdi32", "winmm", "d3d11", "dxgi", "ole32", "windowscodecs", "dinput8", "dxguid", "ws2_32",
         "shell32", "mfplat", "mfreadwrite", "mfuuid"]
+ACH_DIR = ("recomp", "thirdparty", "recompachievements")  # Recomp Achievements (C)
 RUNTIME_SUBDIRS = ["iomcu", "audiocpu", "frontend"]      # I/O board MCU, sound CPU, PC front end
 
 # What each game reads at run time: (file name, size, CRC-32), from MAME's hng64.cpp (sets "sams64" and
@@ -111,8 +119,10 @@ SYSTEM_ROMS = [   # (name, size, crc, required)
 # Starter files copied next to a game the first time (never over the player's own): the move list
 # (the pause menu's Moves page) and the jukebox's track list. Names as the runtime's game_file() has them.
 STARTERS = {
-    "sams64": [("movelist_sams64.ini", "movelist.ini"), ("tracks_sams64.ini", "tracks.ini")],
-    "sams64_2": [("movelist_sams64_2.ini", "movelist_sams64_2.ini"), ("tracks_sams64_2.ini", "tracks_sams64_2.ini")],
+    "sams64": [("movelist_sams64.ini", "movelist.ini"), ("tracks_sams64.ini", "tracks.ini"),
+               ("sams64.ini", "sams64.ini")],
+    "sams64_2": [("movelist_sams64_2.ini", "movelist_sams64_2.ini"), ("tracks_sams64_2.ini", "tracks_sams64_2.ini"),
+                 ("sams64_2.ini", "sams64_2.ini")],
 }
 
 
@@ -180,6 +190,76 @@ def find_tool(folder, name):
 
 
 # ------------------------------------------------------------------ 1. the ROM sets
+class LooseRoms:
+    """The ROM data of an earlier build (<dest>/roms), read as if it were a zip."""
+    def __init__(self, folder):
+        self.folder, self.files = folder, []
+        for sub in ["hng64"] + list(GAME_ROMS):
+            d = os.path.join(folder, sub)
+            for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+                p = os.path.join(d, n)
+                crc = 0
+                with open(p, "rb") as f:
+                    for block in iter(lambda: f.read(1 << 20), b""):
+                        crc = zlib.crc32(block, crc)
+                info = zipfile.ZipInfo(sub + "/" + n)
+                info.file_size, info.CRC = os.path.getsize(p), crc
+                self.files.append(info)
+
+    def infolist(self):
+        return self.files
+
+    def open(self, info):
+        return open(os.path.join(self.folder, info.filename), "rb")
+
+    def close(self):
+        pass
+
+
+def wrong(path):
+    """The error that follows is this file's fault."""
+    if path:
+        say(f"@@wrong {os.path.abspath(path)}")
+
+
+def source_stamp(game):
+    """What a built game is made from: this version and every source file. The launcher builds again when it changes."""
+    h = hashlib.sha256(product.VERSION.encode())
+    for top in ("recomp", "tools"):
+        for d, dirs, files in os.walk(os.path.join(SRC, top)):
+            dirs[:] = sorted(x for x in dirs if x != "__pycache__" and not x.startswith(("generated", "build")))
+            for f in sorted(files):
+                if f.endswith((".cpp", ".c", ".h", ".py", ".toml", ".txt", ".inc")) and "movelist" not in f:
+                    h.update(f.encode())
+                    with open(os.path.join(d, f), "rb") as fh:
+                        h.update(fh.read())
+    return game + " " + h.hexdigest()
+
+
+def stamp_file(dest, game):
+    return os.path.join(dest, "roms", game, ".built")
+
+
+def is_built(dest, game, stamp):
+    try:
+        with open(stamp_file(dest, game)) as f:
+            return f.read() == stamp and os.path.isfile(os.path.join(dest, product.GAMES[game][0]))
+    except OSError:
+        return False
+
+
+def fill_downloads(starter, own):
+    """A download address that is still blank in the player's <game>.ini takes the one this version comes with."""
+    with open(starter, encoding="utf-8") as f:
+        new = dict(re.findall(r"(?m)^(\w+_url)[ \t]*=[ \t]*(\S+)", f.read()))
+    with open(own, encoding="utf-8", errors="surrogateescape", newline="") as f:
+        old = f.read()
+    text = re.sub(r"(?m)^(\w+_url)[ \t]*=[ \t]*(?=\r?$)", lambda m: f"{m[1]} = {new.get(m[1], '')}", old)
+    if new and text != old:
+        with open(own, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+            f.write(text)
+
+
 def zips_to_read(roms, bios):
     """The zips given, then sams64.zip / sams64_2.zip / hng64.zip next to them (once each)."""
     out = []
@@ -205,6 +285,7 @@ def open_sets(paths, given):
             z = zipfile.ZipFile(path)
         except (OSError, zipfile.BadZipFile):
             if i < given:
+                wrong(path)
                 fail(f"{os.path.basename(path)} can't be read as a zip file. Is the download complete?")
             say(f"note: {path} can't be read as a zip file; left out")
             continue
@@ -223,10 +304,12 @@ def pick_games(found, roms):
         if not missing:
             games.append(g)
         elif len(missing) < len(files):
+            wrong(next((r for r in roms if r and os.path.basename(r).lower() == g + ".zip"), roms[0] if roms else None))
             fail(f"The {GAME_TITLE[g]} set is incomplete: {len(missing)} of its {len(files)} files are missing or "
                  f"different (the first is {missing[0]}). It needs MAME's {g}.zip, complete.")
     if not games:
         names = ", ".join(os.path.basename(r) for r in roms if r)
+        wrong(roms[0] if roms else None)
         fail(f"{names or 'The file chosen'} is not a Samurai Shodown 64 ROM set. Choose MAME's sams64.zip "
              "(Samurai Shodown 64) or sams64_2.zip (Samurai Shodown 64: Warriors Rage).")
     return games
@@ -237,6 +320,7 @@ def check_system(found, bios_zip):
     if missing:
         if not bios_zip:
             fail("The Hyper Neo Geo 64 system ROMs are needed too. Choose the MAME set hng64.zip.")
+        wrong(bios_zip)
         fail(f"{os.path.basename(bios_zip)} is missing {' and '.join(missing)}. It needs MAME's hng64.zip from a "
              "recent MAME version (one that includes the I/O board file tmp87ph40an.bin).")
     for n in [n for n, size, crc, req in SYSTEM_ROMS if not req and (size, crc) not in found]:
@@ -283,7 +367,8 @@ def compile_all(game, build, gen, hdr, clangxx, jobs, p0, p1, title):
     rt = os.path.join(SRC, "recomp", "runtime")
     odir = os.path.join(build, "obj")
     os.makedirs(odir, exist_ok=True)
-    inc = ["-I", rt, "-I", hdr, "-I", gen]
+    inc = ["-I", rt, "-I", hdr, "-I", gen, "-I", os.path.join(SRC, *ACH_DIR, "include"),
+           f'-DSAMS_VERSION="{product.VERSION_LABEL}"']
     tasks = []
     for f in sorted(os.listdir(gen)):
         if f.startswith("funcs_") and f.endswith(".c"):
@@ -294,13 +379,23 @@ def compile_all(game, build, gen, hdr, clangxx, jobs, p0, p1, title):
         for f in sorted(os.listdir(d)):
             if f.endswith(".cpp") and f != "func_table.cpp":
                 tasks.append((os.path.join(d, f), (sub + "_" if sub else "rt_") + f, "-O2"))
+    ach = os.path.join(SRC, *ACH_DIR)
+    for sub in ("src", "cjson", os.path.join("rcheevos", "src", "runtime"), os.path.join("rcheevos", "src", "util")):
+        for f in sorted(os.listdir(os.path.join(ach, sub))):
+            if f.endswith(".c"):
+                tasks.append((os.path.join(ach, sub, f), "ach_" + f, "-O2"))
     tasks.append((os.path.join(rt, "games", game + ".cpp"), "game_" + game + ".cpp", "-O2"))   # this game's file only
     tasks.sort(key=lambda t: -os.path.getsize(t[0]))             # biggest first, so the slowest don't finish last
 
     def one(task):
         src, name, opt = task
         obj = os.path.join(odir, name + ".o")
-        cmd = [clangxx, "-x", "c++", "-std=c++20", opt, "-w"] + inc + ["-c", src, "-o", obj]
+        lang, more = ["-x", "c++", "-std=c++20"], inc
+        if name.startswith("ach_"):
+            lang = ["-x", "c", "-DRC_DISABLE_LUA"]
+            more = [a for d in ("include", "src", "cjson", "rcheevos/include", "rcheevos/src")
+                    for a in ("-I", os.path.join(ach, *d.split("/")))]
+        cmd = [clangxx] + lang + [opt, "-w"] + more + ["-c", src, "-o", obj]
         p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
                            creationflags=NO_WINDOW)
         return src, obj, p.returncode, p.stdout
@@ -466,6 +561,10 @@ def install(game, build, roms, exe_tmp, dest):
         s, d = os.path.join(SRC, "tools", "data", src), os.path.join(dest, name)
         if os.path.isfile(s) and not os.path.exists(d):
             shutil.copyfile(s, d)
+        elif os.path.isfile(s) and name == game + ".ini":
+            fill_downloads(s, d)
+    with open(stamp_file(dest, game), "w") as f:             # last: a build cut short is built again
+        f.write(source_stamp(game))
     return exe
 
 
@@ -526,7 +625,7 @@ def build_game(game, build_root, roms, tools_env, clangxx, recomp_exe, recomp_h,
 # ------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--rom", action="append", required=True,
+    ap.add_argument("--rom", action="append", default=[],
                     help="a game's MAME set: sams64.zip or sams64_2.zip (may be given twice)")
     ap.add_argument("--bios", help="the MAME hng64.zip (system ROMs); found next to --rom if not given")
     ap.add_argument("--dest", required=True, help="folder to install the games into")
@@ -536,6 +635,8 @@ def main():
                                         "(default: third_party/N64Recomp in the source tree)")
     ap.add_argument("--jobs", type=int, default=0, help="parallel compiles (default: by CPU count and memory)")
     ap.add_argument("--keep-work", action="store_true", help="keep the intermediate files in <dest>/_build")
+    ap.add_argument("--update", action="store_true",
+                    help="use the ROM data already in <dest> too, and build only what this version hasn't built yet")
     a = ap.parse_args()
 
     t0 = time.time()
@@ -557,6 +658,20 @@ def main():
 
     progress(1, "Preparing")
     check_dest(dest)
+    if a.update:
+        # what is wanted: the games given (told by file name; a zip under another name is always read), and those there
+        stamps = {g: source_stamp(g) for g in GAME_ROMS}
+        have = [g for g in GAME_ROMS if os.path.isdir(os.path.join(dest, "roms", g))]
+        new = [r for r in a.rom if not is_built(dest, os.path.basename(r).lower().removesuffix(".zip"),
+                                                stamps.get(os.path.basename(r).lower().removesuffix(".zip")))]
+        if have and not new and all(is_built(dest, g, stamps[g]) for g in have):
+            progress(100, "Already built")
+            for g in have:
+                say(f"@@game {os.path.join(dest, product.GAMES[g][0])}|{product.GAMES[g][1]}")
+            say(f"@@done {os.path.join(dest, product.GAMES[have[0]][0])}")
+            return
+    if not a.rom and not (a.update and have):
+        fail("Choose at least one game's ROM set: MAME's sams64.zip or sams64_2.zip.")
     if os.path.isdir(build):
         shutil.rmtree(build)
     roms = os.path.join(build, "roms")
@@ -566,9 +681,16 @@ def main():
         _cleanup.append(build)
 
     progress(2, "Checking your ROMs")
-    paths, given = zips_to_read(a.rom, a.bios)
+    paths, given = zips_to_read(a.rom, a.bios) if a.rom or a.bios else ([], 0)
     found, zips = open_sets(paths, given)
+    if a.update and have:
+        loose = LooseRoms(os.path.join(dest, "roms"))
+        zips.append(loose)
+        for info in loose.infolist():
+            found.setdefault((info.file_size, info.CRC), (loose, info))
     games = pick_games(found, a.rom)
+    if a.update:
+        games = [g for g in games if not is_built(dest, g, stamps[g])]
     if a.game:
         games = [g for g in games if g in a.game]
     check_system(found, a.bios or next((p for p in paths if os.path.basename(p).lower() == "hng64.zip"), None))
@@ -583,7 +705,7 @@ def main():
     # the compiler's folder first on PATH: N64Recomp.exe needs its C++ runtime DLLs from there
     env["PATH"] = os.path.dirname(clangxx) + os.pathsep + os.path.dirname(recomp_exe) + os.pathsep + env.get("PATH", "")
     built = []
-    step = 86 / len(games)
+    step = 86 / max(1, len(games))
     for i, g in enumerate(games):
         built.append((g, build_game(g, build, roms, env, clangxx, recomp_exe, recomp_h, jobs, dest,
                                     10 + step * i, 10 + step * (i + 1))))
@@ -594,6 +716,8 @@ def main():
         shutil.rmtree(build, ignore_errors=True)
     say(f"built in {time.time() - t0:.0f} s")
     progress(100, "Done")
+    if a.update:                                 # (what was already built counts as well)
+        exes = [(g, e) for g in GAME_ROMS for e in [os.path.join(dest, product.GAMES[g][0])] if os.path.isfile(e)]
     for g, exe in exes:
         say(f"@@game {exe}|{product.GAMES[g][1]}")
     say(f"@@done {exes[0][1]}")

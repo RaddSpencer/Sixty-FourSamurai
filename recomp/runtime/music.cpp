@@ -35,7 +35,7 @@ namespace {
 using Pcm = std::vector<int16_t>;           // interleaved stereo, 44.1 kHz
 struct Audio {
     Pcm pcm;
-    size_t loop_start = 0, loop_end = 0;    // in sample frames at 44.1 kHz; loop_end 0 = no loop (only an empty file)
+    size_t loop_start = 0, loop_end = 0;    // in sample frames at 44.1 kHz; loop_end 0 = plays once
 };
 
 struct Track { bool decoding = false, failed = false, reported = false; std::shared_ptr<const Audio> pcm; std::string path; };
@@ -301,7 +301,19 @@ bool decode(const std::string& path, Audio& audio, std::string& why) {
                             path.c_str(), loop_start + loop_length, n);
         if (ls < std::min(le, n)) { audio.loop_start = ls; audio.loop_end = std::min(le, n); }
     }
+    if (loop_start >= 0 && loop_length == 0) return !out.empty();        // LOOPLENGTH 0: plays once (jingles, endings)
     if (!audio.loop_end) { audio.loop_start = 0; audio.loop_end = n; }   // no (usable) loop tags: the whole file loops
+    // The last 10 ms before the loop's end fade into the 10 ms before its start, so the jump back can't click even
+    // where the two passages aren't the same recording.
+    constexpr size_t SEAM = 441;
+    if (audio.loop_start >= SEAM && audio.loop_end - audio.loop_start > 4 * SEAM)
+        for (size_t i = 0; i < SEAM; i++) {
+            const float k = (float)(i + 1) / (float)SEAM;
+            for (int c = 0; c < 2; c++) {
+                int16_t& a = out[(audio.loop_end - SEAM + i) * 2 + c];
+                a = (int16_t)lrintf(a * (1.0f - k) + out[(audio.loop_start - SEAM + i) * 2 + c] * k);
+            }
+        }
     return !out.empty();
 }
 
@@ -400,7 +412,7 @@ void music_mix(int16_t* stereo, int frames) {
             stereo[i * 2 + c] = (int16_t)std::clamp(v, -32768, 32767);
         }
         if (++g_pos >= end) {
-            if (!loop) { stop("played to the end"); return; }   // (an empty file: decode() loops every other)
+            if (!loop) { stop("played to the end"); return; }
             g_pos = g_pcm->loop_start;         // LOOPSTART + LOOPLENGTH reached: back to LOOPSTART
         }
     }

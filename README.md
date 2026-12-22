@@ -166,6 +166,17 @@ The screenshot, pause and frame-advance keys can be changed in `controls.ini`.
 - **60 FPS fights:** Warriors Rage's fights can also run at 60 updates a second instead of 30 (Game page,
   experimental, offline only).
 
+## The launcher, music and art downloads, achievements
+
+`SixtyFourSamurai.exe` plays either game, sets them up from your ROMs (portable download) and has a **Download Music and
+Art** button. No addresses are filled in: **Edit Download Locations** opens `sams64.ini` and `sams64_2.ini`, where you
+enter a direct link to a `.zip` and, if you like, another folder. Files you already have are kept, and nothing is ever
+downloaded by itself.
+
+The portable download also works with [RecompLauncher](https://recomplauncher.com): it builds the games, starts them
+and shows their settings on its own pages. The [achievements](docs/ACHIEVEMENTS.md) are for clearing each game with
+every character, defeating Gandara, a double perfect, and beating the final boss without losing a round.
+
 ## Sound and music
 
 The arcade's sound board (its V53 CPU and L7A1045 sound chip) runs alongside the game, so music, effects and
@@ -253,6 +264,8 @@ Everything is in the install folder:
 | `nvram.bin`, `nvram_sams64_2.bin` | Each game's arcade save memory: operator settings and records |
 | `movelist.ini`, `movelist_sams64_2.ini` | The move lists shown in the menu |
 | `tracks.ini`, `tracks_sams64_2.ini` | Song names, and which music file plays for each song |
+| `sams64.ini`, `sams64_2.ini` | Where the launcher downloads music and art from and to |
+| `achievements.ini`, `achievements_sams64_2.ini` | Achievements earned, and when |
 | `music\` | Your music files, if you add any |
 | `screenshots\` | F12 / F8 screenshots |
 | `sams64.log`, `sams64_2.log` | What happened in the last run (`.old.log`: the run before) |
@@ -315,7 +328,8 @@ powershell -ExecutionPolicy Bypass -File tools\recomp_sams.ps1 -Game sams64 -Rom
 powershell -ExecutionPolicy Bypass -File tools\recomp_sams.ps1 -Game sams64_2 -Roms C:\path\to\roms
 ```
 
-**The release package:** `python tools\install\make_package.py` writes `dist\SixtyFourSamurai-<version>-Setup.zip`.
+**The release packages:** `python tools\install\make_package.py` writes `dist\SixtyFourSamurai-<version>-Setup.zip` and the
+portable `dist\SixtyFourSamurai-<version>-Windows-x64.zip` (the one RecompLauncher installs).
 
 Nothing made from the ROMs is ever committed or shipped: ROM dumps and generated code stay in ignored
 folders (`work/`, `recomp/generated_*`), and players build the games from their own ROMs.

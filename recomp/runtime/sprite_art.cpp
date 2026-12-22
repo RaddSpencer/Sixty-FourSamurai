@@ -9,10 +9,13 @@
 
 bool sprite_art_load(const char* file, int w, int h, SpritePicture& out) {
     wchar_t path[MAX_PATH * 2];
-    const DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
-    std::wstring p(path, n);
-    p.erase(p.find_last_of(L"\\/") + 1);
-    for (const char* c = file; *c; c++) p += (wchar_t)(unsigned char)*c;
+    std::wstring p;
+    if (!(file[0] && file[1] == ':') && file[0] != '\\') {      // not a full path: next to the exe
+        const DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+        p.assign(path, n);
+        p.erase(p.find_last_of(L"\\/") + 1);
+    }
+    if (MultiByteToWideChar(CP_ACP, 0, file, -1, path, MAX_PATH * 2)) p += path;
     if (GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
 
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);

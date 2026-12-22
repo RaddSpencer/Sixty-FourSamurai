@@ -84,16 +84,27 @@ try {
         Start-Job -ScriptBlock {
             param($p, $o, $rt, $gen, $path)
             $env:PATH = $path
-            $r = & clang++ -x c++ -std=c++20 -O2 -w -I $rt -I $gen -c $p -o $o 2>&1 | ForEach-Object { "$_" }
+            $r = & clang++ -x c++ -std=c++20 -O2 -w -I $rt -I $gen -I "$rt\..\thirdparty\recompachievements\include" -c $p -o $o 2>&1 | ForEach-Object { "$_" }
             [pscustomobject]@{ File = (Split-Path $p -Leaf); Exit = $LASTEXITCODE; Err = (($r | Select-Object -First 12) -join "`n") }
         } -ArgumentList $_.FullName, (& $objOf $_), $rt, "$root\recomp\$gen", $env:PATH
     }
     $res = $jobs | Wait-Job | Receive-Job; $jobs | Remove-Job
     $bad = $res | Where-Object Exit -ne 0
     if ($bad) { $bad | Format-List File, Err; throw "$($bad.Count) runtime file(s) failed to compile" }
+    # Recomp Achievements (C, thirdparty\recompachievements): the launcher's library, its JSON reader and rcheevos' rules.
+    $ra = "$root\recomp\thirdparty\recompachievements"
+    $raObjs = @()
+    foreach ($f in @(Get-ChildItem "$ra\src", "$ra\cjson", "$ra\rcheevos\src\runtime", "$ra\rcheevos\src\util" -Filter *.c)) {
+        $o = "$root\recomp\$obj\ra_$($f.BaseName).o"
+        if (-not (Test-Path $o) -or (Get-Item $o).LastWriteTime -lt $f.LastWriteTime) {
+            & clang -O2 -w -DRC_DISABLE_LUA -I "$ra\include" -I "$ra\src" -I "$ra\cjson" -I "$ra\rcheevos\include" -I "$ra\rcheevos\src" -c $f.FullName -o $o
+            if ($LASTEXITCODE) { throw "$($f.Name) failed to compile" }
+        }
+        $raObjs += $o
+    }
     "compiled $($res.Count) runtime files in $([int]$sw.Elapsed.TotalSeconds)s"
 
-    $objs = @(Get-ChildItem $obj -Filter gen_*.o | ForEach-Object FullName) + @($files | ForEach-Object { & $objOf $_ })
+    $objs = @(Get-ChildItem $obj -Filter gen_*.o | ForEach-Object FullName) + @($files | ForEach-Object { & $objOf $_ }) + $raObjs
     # d3d11/dxgi: presentation; ole32: menu art (WIC). The shader compiler (d3dcompiler_47.dll) is loaded at run time.
     # -mwindows: a Windows program, as installed: no console window of its own (main.cpp prints to the terminal it was
     # started from, or to a redirected stderr, else to <game>.log).
@@ -115,5 +126,11 @@ try {
     if ((Test-Path $moves) -and -not (Test-Path $mymoves)) {
         Copy-Item $moves $mymoves
         "copied the starter $(Split-Path $mymoves -Leaf) next to the game"
+    }
+    # And the game's own ini: where its music and artwork are downloaded from and to (the launcher's button).
+    $own = "$root\tools\data\$Game.ini"
+    if ((Test-Path $own) -and -not (Test-Path "$root\recomp\$Game.ini")) {
+        Copy-Item $own "$root\recomp\$Game.ini"
+        "copied the starter $Game.ini next to the game"
     }
 } finally { Pop-Location }

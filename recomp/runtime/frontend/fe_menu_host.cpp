@@ -4,6 +4,7 @@
 // Adapted from ReLayer (port/pc/menu_host.c), Copyright (c) 2026 The ReLayer project, MIT License
 // (see LICENSE-ReLayer.txt in this folder). Changes for Buriki One: keyboard remapping, region / restart,
 // Back + Start opens the menu, restart relaunches the process.
+#include "../achievements.h"
 #include "fe_internal.h"
 #include "frontend.h"
 #include "settings.h"
@@ -321,6 +322,7 @@ void fe_note_log_file(bool on) { g_log_file = on; }
     // Let go of the log file first: the new copy keeps this session's log as <game>.old.log and starts its own,
     // which it can't do while this copy still has the file open.
     if (g_log_file) freopen("NUL", "w", stderr);
+    ach_shutdown();                      // the new copy connects to the launcher itself
     if (CreateProcessW(exe, cmd, nullptr, nullptr, g_log_file ? FALSE : TRUE, 0, nullptr, nullptr, &si, &pi)) {
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);

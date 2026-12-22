@@ -1,0 +1,56 @@
+# Samurai Shodown 64 soundtrack: loop points in samples at 44.1 kHz (tools/set_loop_tags.py). Length 0: plays once, as the arcade does.
+# exact: the recording itself repeats there. similar: an arranged track, the closest repeat of the passage.
+00.mp3 | 2159011 | 4233328   # similar 48.957s + 95.994s
+00o.mp3 | 668366 | 3966526   # exact 15.156s + 89.944s
+01.mp3 | 1587638 | 3551839   # similar 36.001s + 80.541s
+01o.mp3 | 2640524 | 3334925   # exact 59.876s + 75.622s
+02.mp3 | 2785236 | 2751968   # similar 63.157s + 62.403s
+02o.mp3 | 2826456 | 3428690   # exact 64.092s + 77.748s
+03.mp3 | 407634 | 5350100   # similar 9.243s + 121.317s
+03o.mp3 | 16928 | 5823036   # similar 0.384s + 132.042s
+04.mp3 | 0 | 0   # plays once
+04o.mp3 | 0 | 0   # plays once
+05.mp3 | 176229 | 453135   # exact 3.996s + 10.275s
+06.mp3 | 192107 | 1762788   # exact 4.356s + 39.973s
+07.mp3 | 0 | 0   # plays once
+08.mp3 | 221684 | 2064548   # exact 5.027s + 46.815s
+09.mp3 | 2397952 | 5806526   # exact 54.375s + 131.667s
+0A.mp3 | 5410513 | 4368350   # similar 122.687s + 99.056s
+0Ao.mp3 | 1718143 | 3023664   # exact 38.960s + 68.564s
+0B.mp3 | 803996 | 1851520   # exact 18.231s + 41.985s
+0C.mp3 | 2595807 | 4232065   # exact 58.862s + 95.965s
+0D.mp3 | 581786 | 1992882   # similar 13.192s + 45.190s
+0Do.mp3 | 484752 | 5511840   # exact 10.992s + 124.985s
+0E.mp3 | 334943 | 5928223   # similar 7.595s + 134.427s
+0Eo.mp3 | 86480 | 5702729   # exact 1.961s + 129.314s
+0F.mp3 | 2160053 | 3139382   # similar 48.981s + 71.188s
+0Fo.mp3 | 1783971 | 3755320   # exact 40.453s + 85.155s
+10.mp3 | 2603724 | 3057593   # similar 59.041s + 69.333s
+10o.mp3 | 1595582 | 3055793   # exact 36.181s + 69.292s
+11.mp3 | 0 | 0   # plays once
+12.mp3 | 0 | 0   # plays once
+13.mp3 | 0 | 0   # plays once
+14.mp3 | 0 | 0   # plays once
+15.mp3 | 0 | 0   # plays once
+16.mp3 | 0 | 0   # plays once
+17.mp3 | 0 | 0   # plays once
+18.mp3 | 0 | 0   # plays once
+19.mp3 | 0 | 0   # plays once
+1A.mp3 | 4390242 | 5219565   # similar 99.552s + 118.357s
+1Ao.mp3 | 3261802 | 4882980   # exact 73.964s + 110.725s
+1B.mp3 | 1961971 | 3086661   # exact 44.489s + 69.992s
+1C.mp3 | 0 | 0   # plays once
+1D.mp3 | 0 | 0   # plays once
+1E.mp3 | 0 | 0   # plays once
+1F.mp3 | 0 | 0   # plays once
+20.mp3 | 0 | 0   # plays once
+21.mp3 | 823713 | 5459174   # exact 18.678s + 123.791s
+22.mp3 | 193840 | 846680   # exact 4.395s + 19.199s
+23.mp3 | 0 | 0   # plays once
+24.mp3 | 0 | 0   # plays once
+25.mp3 | 0 | 0   # plays once
+26.mp3 | 0 | 0   # plays once
+ast/[SNK New World Composers]-06-Demon Song (Kibagami Genjuro).mp3 | 4943474 | 7408948   # similar 112.097s + 168.003s
+ast/[SNK New World Composers]-12-Jet Black (Shiki).mp3 | 7172450 | 4646972   # similar 162.641s + 105.374s
+ast/[SNK New World Composers]-14-Yin & Yang (Deku_Dekuina_Yuga).mp3 | 4832760 | 1764054   # similar 109.586s + 40.001s
+ast/[SNK New World Composers]-15-The End (Ending).mp3 | 0 | 0   # plays once

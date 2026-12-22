@@ -3,6 +3,7 @@
 // interrupt dispatch, TLB and cache functions, word for word, at other addresses (sams_common.h; NOTES.md,
 // "Warriors Rage").
 #include <cstring>
+#include "../achievements.h"
 #include "sams_common.h"
 #include "../video.h"
 #include <algorithm>
@@ -682,6 +683,38 @@ static void wr_pick_frame(void) {
     }
 }
 
+// Achievements (achievements.h; NOTES.md "Achievements"). Which sides people play: the words 0x802438EC / 0x80243908. A
+// player's state ([gp+0x3448 + 4 * player]) has the health at +0, the rounds won in this fight at +0x14 and the one-player
+// game's fights won at +0x18, which goes up in the frame the last round is won: 10 once Yuga is beaten. Gandara (0C) steps
+// in when both sides are a round from winning (func_8015F124) and the fight then counts as his.
+static const AchCharacter k_ach_chars[] = {
+    {"haohmaru", "Haohmaru"}, {"nakoruru", "Nakoruru"}, {"genjuro", "Kibagami Genjuro"}, {"ukyo", "Tachibana Ukyo"},
+    {"galford", "Galford"}, {"hanzo", "Hattori Hanzo"}, {"kazuki", "Kazama Kazuki"}, {"sogetsu", "Kazama Sogetsu"},
+    {"hanma", "Yagyu Hanma"}, {"shiki", "Shiki"}, {"rimururu", "Rimururu"}, {"asura", "Asura"}, {"taizan", "Morozumi Taizan"},
+};
+static bool wr_ach_match(AchMatch* m) {
+    const uint32_t in0 = hw_read32(0x802438ECu), in1 = hw_read32(0x80243908u);
+    if (in0 + in1 != 1) return false;                        // nobody, or two players
+    const int h = in0 ? 0 : 1;
+    const uint32_t gp = 0x802F7FD8u, me = hw_read32(gp + 0x3448u + 4u * h), cpu = hw_read32(gp + 0x3448u + 4u * (1 - h));
+    if ((me >> 24) != 0x80 || (cpu >> 24) != 0x80 || (me | cpu) & 3) return false;
+    const int c = wr_character(hw_read8(0x802FC863u + 4u * h));
+    m->human = h;
+    m->character = c <= 0x0A ? c : c == 0x20 ? 11 : c == 0x21 ? 12 : -1;
+    m->opponent = hw_read8(0x802FC863u + 4u * (1 - h));
+    m->rounds[0] = (int)hw_read32(me + 0x14);
+    m->rounds[1] = (int)hw_read32(cpu + 0x14);
+    m->health = (int32_t)hw_read32(me);
+    m->match = hw_read32(me + 0x18);
+    m->last_match = 10;
+    return true;
+}
+static bool wr_ach_dev_tools(void) {
+    if (hw_read32(0x802F27C8u)  & 0x02) return true;         // the debug menu is up
+    for (uint32_t a = 0x80242390u; a < 0x802423A0u; a++) if (hw_read8(a)) return true;   // DEBUG DIP 1-16
+    return false;
+}
+
 // --start-viewer (game.h start_viewer): the debug menu, then GUSO TOOL (18th entry) > MOTION (8th) > DISP on,
 // the model viewer showing Haohmaru. The same steps as by hand (A enters, B goes back), timed as tested.
 static void wr_viewer_open_menu(void) { fe_debug_menu_open(); }
@@ -784,6 +817,8 @@ const GameInfo g_game = {
     wr_versus_select_ready,
     true,                       // fights_60fps
     0x8024390Bu,                // game_on2_ram: player 2 in the game
+    nullptr, nullptr,           // sprite_picture, movelist_id
+    wr_ach_match, "wr", k_ach_chars, (int)(sizeof k_ach_chars / sizeof k_ach_chars[0]), 0x0C, wr_ach_dev_tools,
 };
 
 void game_irq_dispatch(uint8_t* rdram, recomp_context* ctx) { sams_irq_dispatch(rdram, ctx); }

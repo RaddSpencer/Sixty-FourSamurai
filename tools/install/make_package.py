@@ -3,6 +3,11 @@
 Make the Setup download (developer machine only):
 
     python tools/install/make_package.py     -> dist/<name>/ and dist/<name>.zip  (name from product.py)
+    python tools/install/make_package.py --launcher recomp      only builds the launcher, into that folder (tests)
+
+It makes two downloads with the same files folder: <name>-Setup.zip (Setup.exe, which installs) and
+<name>-Windows-x64.zip (SixtyFourSamurai.exe, nothing to install: it builds the games into its own folder and plays
+them; the one RecompLauncher takes, with recomplauncher.json at its top).
 
 The package holds Setup.exe, a trimmed Python, a trimmed 64-bit clang++, the N64Recomp translator and this
 project's source (tracked files only, and only what the Samurai Shodown 64 builds need). It holds NO ROM data and
@@ -38,6 +43,9 @@ import product  # noqa: E402
 
 DIST = os.path.join(ROOT, "dist")
 NAME = product.PRODUCT.replace(" ", "").replace("-", "") + "-" + product.VERSION_LABEL.replace(" ", "-") + "-Setup"
+# RecompLauncher picks a release's file by the system in its name
+PORTABLE = NAME[:-len("Setup")] + "Windows-x64"
+LAUNCHER = product.PRODUCT.replace(" ", "").replace("-", "") + ".exe"
 OUT = os.path.join(DIST, NAME)
 FILES = os.path.join(OUT, "files")
 N64RECOMP = os.path.join(ROOT, "third_party", "N64Recomp")
@@ -48,7 +56,8 @@ SOURCE_PREFIXES = ("recomp/sams64.toml", "recomp/sams64_2.toml", "recomp/runtime
                    "tools/games.py", "tools/sections.py", "tools/build_image_sams.py", "tools/make_symbols.py",
                    "tools/find_kernel_funcs.py", "tools/make_func_table.py", "tools/make_recomp_header.py",
                    "tools/make_kernel_decls.py", "tools/fix_generated.py",
-                   "tools/install/build_from_rom.py", "tools/install/product.py", "LICENSE.md", "licenses/")
+                   "tools/install/build_from_rom.py", "tools/install/product.py", "LICENSE.md", "licenses/",
+                   "recomp/thirdparty/")
 # files of the project this one grew from that the Samurai Shodown builds don't use
 NOT_OURS = ("recomp/runtime/games/buriki.cpp", "tools/data/functions_game.txt")
 NEVER_PACKAGE = (".bin", ".zip", ".bmp", ".wav", ".log", ".exe", ".o")   # dumps, saves, ROM sets, builds
@@ -145,11 +154,11 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "%(publisher)s"
-      VALUE "FileDescription", "%(product)s Setup"
+      VALUE "FileDescription", "%(what)s"
       VALUE "FileVersion", "%(v)s"
-      VALUE "InternalName", "Setup"
+      VALUE "InternalName", "%(stem)s"
       VALUE "LegalCopyright", "%(copyright)s"
-      VALUE "OriginalFilename", "Setup.exe"
+      VALUE "OriginalFilename", "%(exe)s"
       VALUE "ProductName", "%(product)s"
       VALUE "ProductVersion", "%(v)s"
     END
@@ -163,8 +172,8 @@ END
 
 MANIFEST = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="%(publisher)s.%(ident)s.Setup" version="%(n4)s"/>
-  <description>%(product)s Setup</description>
+  <assemblyIdentity type="win32" name="%(publisher)s.%(ident)s.%(stem)s" version="%(n4)s"/>
+  <description>%(what)s</description>
   <dependency>
     <dependentAssembly>
       <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
@@ -186,38 +195,59 @@ MANIFEST = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 """
 
 
-def build_setup_exe(tc, ico):
-    clang = os.path.join(tc, "bin", "x86_64-w64-mingw32-clang.exe")
-    windres = os.path.join(tc, "bin", "llvm-windres.exe")
-    tmp = os.path.join(DIST, "obj")
+def write_product_h(tmp):
     os.makedirs(tmp, exist_ok=True)
-    v = product.VERSION
-    n = (v.split(".") + ["0", "0", "0"])[:4]
     ident = product.PRODUCT.replace(" ", "").replace("-", "")
-    names = {"ico": ico.replace("\\", "/"), "manifest": os.path.join(tmp, "setup.manifest").replace("\\", "/"),
-             "n": ",".join(n), "n4": ".".join(n), "v": product.VERSION_LABEL, "publisher": product.PUBLISHER,
-             "product": product.PRODUCT, "copyright": product.COPYRIGHT, "ident": ident}
-    with open(os.path.join(tmp, "setup.manifest"), "w", encoding="utf-8") as f:
-        f.write(MANIFEST % names)
-    # version details (publisher, product, version) as Windows shows them under Properties > Details; an exe
-    # without them looks like throwaway malware to antivirus heuristics
-    with open(os.path.join(tmp, "setup.rc"), "w", encoding="utf-8") as f:
-        f.write(SETUP_RC % names)
     (e1, n1), (e2, n2) = product.GAMES["sams64"], product.GAMES["sams64_2"]
     with open(os.path.join(tmp, "product.h"), "w", encoding="utf-8") as f:
         f.write("/* written by make_package.py from product.py */\n")
         for key, val in (("P_PRODUCT", product.PRODUCT), ("P_GAME", product.GAME), ("P_EXE1", e1), ("P_NAME1", n1),
                          ("P_EXE2", e2), ("P_NAME2", n2), ("P_PUBLISHER", product.PUBLISHER),
                          ("P_DISPLAY", product.DESCRIPTION), ("P_VERSION", product.VERSION_LABEL),
-                         ("P_CLASS", ident + "Setup")):
+                         ("P_LAUNCHER", LAUNCHER), ("P_CLASS", ident + "Setup")):
             f.write('#define %s L"%s"\n' % (key, val))
-    res = os.path.join(tmp, "setup_res.o")
-    subprocess.check_call([windres, "--no-preprocess", "--target=pe-x86-64", os.path.join(tmp, "setup.rc"),
-                           "-O", "coff", "-o", res])
-    subprocess.check_call([clang, "-O2", "-municode", "-mwindows", "-Wall", "-I", tmp,
-                           os.path.join(HERE, "setup_win32.c"), res,
-                           "-o", os.path.join(OUT, "Setup.exe"), "-lcomctl32", "-lcomdlg32", "-lshell32", "-lole32",
+
+
+def exe_resource(tc, tmp, ico, what, exe):
+    """Icon, manifest and version details (publisher, product, version, as Windows shows them under Properties >
+    Details; an exe without them looks like throwaway malware to antivirus heuristics)."""
+    v = product.VERSION
+    n = (v.split(".") + ["0", "0", "0"])[:4]
+    ident = product.PRODUCT.replace(" ", "").replace("-", "")
+    stem = os.path.splitext(exe)[0]
+    man = os.path.join(tmp, stem + ".manifest")
+    names = {"ico": ico.replace("\\", "/"), "manifest": man.replace("\\", "/"),
+             "n": ",".join(n), "n4": ".".join(n), "v": product.VERSION_LABEL, "publisher": product.PUBLISHER,
+             "product": product.PRODUCT, "copyright": product.COPYRIGHT, "ident": ident, "what": what,
+             "exe": exe, "stem": stem}
+    with open(man, "w", encoding="utf-8") as f:
+        f.write(MANIFEST % names)
+    with open(os.path.join(tmp, stem + ".rc"), "w", encoding="utf-8") as f:
+        f.write(SETUP_RC % names)
+    res = os.path.join(tmp, stem + "_res.o")
+    subprocess.check_call([os.path.join(tc, "bin", "llvm-windres.exe"), "--no-preprocess", "--target=pe-x86-64",
+                           os.path.join(tmp, stem + ".rc"), "-O", "coff", "-o", res])
+    return res
+
+
+def build_setup_exe(tc, ico, out):
+    tmp = os.path.join(DIST, "obj")
+    write_product_h(tmp)
+    subprocess.check_call([os.path.join(tc, "bin", "x86_64-w64-mingw32-clang.exe"), "-O2", "-municode", "-mwindows",
+                           "-Wall", "-I", tmp, os.path.join(HERE, "setup_win32.c"),
+                           exe_resource(tc, tmp, ico, product.PRODUCT + " Setup", "Setup.exe"),
+                           "-o", os.path.join(out, "Setup.exe"), "-lcomctl32", "-lcomdlg32", "-lshell32", "-lole32",
                            "-luuid", "-lgdi32", "-luser32", "-ladvapi32"])
+
+
+def build_launcher(tc, ico, out):
+    tmp = os.path.join(DIST, "obj")
+    write_product_h(tmp)
+    subprocess.check_call([os.path.join(tc, "bin", "x86_64-w64-mingw32-clang++.exe"), "-std=c++20", "-O2", "-static",
+                           "-municode", "-mwindows", "-Wall", "-I", tmp, os.path.join(HERE, "launcher.cpp"),
+                           exe_resource(tc, tmp, ico, product.PRODUCT, LAUNCHER),
+                           "-o", os.path.join(out, LAUNCHER), "-lcomctl32", "-lcomdlg32", "-lshell32", "-lole32",
+                           "-luuid", "-lgdi32", "-luser32", "-ladvapi32", "-lwinhttp", "-lwindowscodecs"])
 
 
 def package_source(ico):
@@ -330,7 +360,7 @@ def licenses():
                 "The compiler is llvm-mingw (https://github.com/mstorsjo/llvm-mingw).\n")
 
 
-def checksums():
+def checksums(OUT):
     """SHA256SUMS.txt: every file of the package, so a download can be checked against the release page."""
     lines = []
     for d, _, files in os.walk(OUT):
@@ -346,37 +376,57 @@ def checksums():
     say(f"checksums: {len(lines)} files")
 
 
+def write_zip(out):
+    zpath = out + ".zip"
+    total = 0
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for d, _, files in os.walk(out):
+            for f in files:
+                p = os.path.join(d, f)
+                total += os.path.getsize(p)
+                z.write(p, os.path.join(os.path.basename(out), os.path.relpath(p, out)))
+    h = hashlib.sha256(open(zpath, "rb").read()).hexdigest()
+    say(f"package: {total / 2**20:.0f} MB unpacked, {os.path.getsize(zpath) / 2**20:.0f} MB zipped -> {zpath}")
+    say(f"zip SHA-256: {h}")
+
+
+def readme(name, out):
+    with open(os.path.join(HERE, name), encoding="utf-8") as src, \
+            open(os.path.join(out, "README.txt"), "w", newline="\r\n", encoding="utf-8") as f:
+        f.write(src.read().format(product=product.PRODUCT, version=product.VERSION_LABEL, repo=product.REPO,
+                                  display=product.DESCRIPTION))
+
+
 def main():
     tc = toolchain_root()
-    if os.path.isdir(OUT):
-        shutil.rmtree(OUT)
+    if len(sys.argv) == 3 and sys.argv[1] == "--launcher":
+        build_launcher(tc, make_icon(), os.path.abspath(sys.argv[2]))
+        return
+    portable = os.path.join(DIST, PORTABLE)
+    for d in (OUT, portable):
+        if os.path.isdir(d):
+            shutil.rmtree(d)
     os.makedirs(FILES)
     ico = make_icon()
-    build_setup_exe(tc, ico)
+    build_launcher(tc, ico, OUT)
     package_source(ico)
     package_python()
     package_clang(tc)
     package_n64recomp()
     package_art()
     licenses()
-    with open(os.path.join(HERE, "README.txt"), encoding="utf-8") as src, \
-            open(os.path.join(OUT, "README.txt"), "w", newline="\r\n", encoding="utf-8") as f:
-        f.write(src.read().format(product=product.PRODUCT, version=product.VERSION_LABEL, repo=product.REPO,
-                                  display=product.DESCRIPTION))
+    # the portable download: the same, with the launcher in Setup's place
+    shutil.copytree(OUT, portable)
+    copy(os.path.join(ROOT, "recomplauncher.json"), os.path.join(portable, "recomplauncher.json"))
+    readme("README-portable.txt", portable)
+    # Setup's copy of the launcher goes into files: it installs it with the games
+    shutil.move(os.path.join(OUT, LAUNCHER), os.path.join(FILES, LAUNCHER))
+    build_setup_exe(tc, ico, OUT)
+    readme("README.txt", OUT)
     shutil.rmtree(os.path.join(DIST, "obj"), ignore_errors=True)
-    checksums()
-
-    zpath = OUT + ".zip"
-    total = 0
-    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-        for d, _, files in os.walk(OUT):
-            for f in files:
-                p = os.path.join(d, f)
-                total += os.path.getsize(p)
-                z.write(p, os.path.join(NAME, os.path.relpath(p, OUT)))
-    h = hashlib.sha256(open(zpath, "rb").read()).hexdigest()
-    say(f"package: {total / 2**20:.0f} MB unpacked, {os.path.getsize(zpath) / 2**20:.0f} MB zipped -> {zpath}")
-    say(f"zip SHA-256: {h}")
+    for d in (OUT, portable):
+        checksums(d)
+        write_zip(d)
 
 
 if __name__ == "__main__":

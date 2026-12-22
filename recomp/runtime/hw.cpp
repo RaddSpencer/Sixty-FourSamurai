@@ -2,6 +2,7 @@
 // Reference: MAME src/mame/snk/hng64.cpp (main_map, sysregs, irqc, dmac, dualport, rtc).
 #include "hw.h"
 #include "game.h"
+#include "achievements.h"
 #include "input.h"
 #include "video.h"
 #include "menu_art.h"
@@ -903,6 +904,7 @@ void hw_events(uint8_t* rdram, recomp_context* ctx) {
         if (g_game.training_frame) g_game.training_frame(g_training_mode);
         if (g_game.frame_hook) g_game.frame_hook();
         if (g_game.practice_frame && !netplay_active()) g_game.practice_frame();   // online: none (netplay.cpp)
+        ach_frame();                 // achievements: watches the game, changes nothing
         fe_debug_menu_frame();       // the debug menu's cart flag back once the game leaves the menu
         { PerfTimer t(g_perf_sound); sound_frame(); }   // this frame's audio to the speakers / WAV
         raise_irq(1u << 0);

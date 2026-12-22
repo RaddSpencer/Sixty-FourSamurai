@@ -84,6 +84,7 @@ bool fe_arranged(void);            // the Soundtrack option plays music files (O
 bool fe_arranged_versions(void);   // Arranged: NNa.* in place of NN.* where there is one
 int fe_arranged_volume(void);
 std::string fe_music_dir(void);
+std::string fe_download_folder(const char* key, const std::string& def);   // a folder set in <game>.ini
 // A file next to the game (the exe), e.g. tracks.ini.
 std::string fe_file_path(const char* name);
 // A file next to the game that belongs to the running game: base + ext for Samurai Shodown 64 (nvram.bin,

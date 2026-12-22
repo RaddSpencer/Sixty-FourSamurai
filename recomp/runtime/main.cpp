@@ -53,6 +53,7 @@
 #endif
 #include "hw.h"
 #include "game.h"
+#include "achievements.h"
 #include "jukebox.h"
 #include "savestate.h"
 #include "frontend/settings.h"
@@ -78,7 +79,7 @@ static std::string exe_dir() {
 }
 
 static void fatal_box(const char* message) {
-    if (!g_no_console) return;
+    if (!g_no_console || getenv("RECOMPLAUNCHER")) return;   // (RecompLauncher shows the exit code and the log itself)
     std::string text = std::string(g_game.title) + " has to stop:\n\n" + message +
                        (g_log_to_file ? "\n\nThe details are in " + std::string(g_game.name) + ".log, in the game's folder." : "");
     MessageBoxA(nullptr, text.c_str(), g_game.title, MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
@@ -297,6 +298,7 @@ int main(int argc, char** argv) {
             fe_relaunch("");
         }
     }
+    ach_init();
     hw_boot(&g_ctx);
     // Running the start-up unseen (video_set_turbo): jukebox mode up to the board being ready, --start-viewer up
     // to the viewer, otherwise the "Skip the start-up" setting. Only with a window and not in scripted tests.

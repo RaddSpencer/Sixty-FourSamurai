@@ -1,0 +1,129 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Sixty-Four Samurai",
+  "repo": "RaddSpencer/Sixty-FourSamurai",
+  "inputs": [
+    {
+      "id": "sams64",
+      "role": "game",
+      "label": "Your Samurai Shodown 64 ROM set (MAME's sams64.zip).",
+      "help": "The arcade game's files, zipped and named as MAME names them.",
+      "formats": [{ "type": "file", "extensions": ["zip"] }]
+    },
+    {
+      "id": "sams64wr",
+      "role": "game",
+      "label": "Your Samurai Shodown 64 Warriors Rage ROM set (MAME's sams64_2.zip).",
+      "help": "The arcade game's files, zipped and named as MAME names them.",
+      "formats": [{ "type": "file", "extensions": ["zip"] }]
+    },
+    {
+      "id": "hng64",
+      "role": "other",
+      "label": "Your Hyper Neo Geo 64 system set (MAME's hng64.zip).",
+      "help": "Both games need it. It has to be from a recent MAME version, with tmp87ph40an.bin in it.",
+      "formats": [{ "type": "file", "extensions": ["zip"] }]
+    }
+  ],
+  "games": [
+    { "id": "ss64", "name": "Samurai Shodown 64", "args": ["--game=sams64"], "inputs": ["sams64"],
+      "saves": ["{data}/game/nvram.bin", "{data}/game/achievements.ini", "{data}/game/settings.ini", "{data}/game/controls.ini"] },
+    { "id": "wr", "name": "Samurai Shodown 64 Warriors Rage", "args": ["--game=sams64_2"], "inputs": ["sams64wr"],
+      "saves": ["{data}/game/nvram_sams64_2.bin", "{data}/game/achievements_sams64_2.ini", "{data}/game/settings.ini", "{data}/game/controls.ini"] }
+  ],
+  "start": { "program": ["SixtyFourSamurai.exe"] },
+  "prepare": {
+    "program": ["SixtyFourSamurai.exe"],
+    "args": ["--prepare", "--rom={input:sams64}", "--rom={input:sams64wr}", "--bios={input:hng64}"],
+    "label": "Building the games from your ROMs (a few minutes each)",
+    "done": ["{data}/game/.complete"],
+    "keeps_copy": true
+  },
+  "config": [
+    { "id": "main", "format": "ini", "file": [{ "path": "{data}/game/settings.ini" }] }
+  ],
+  "settings": [
+    {
+      "id": "launcher", "label": "Show the games' own launcher", "group": "Music and Art",
+      "help": "Its window comes up before the game. Its Download Music and Art button fetches the extra soundtrack and artwork from the addresses in the games' ini files.",
+      "in": "args",
+      "choices": [
+        { "label": "Off", "args": [] },
+        { "label": "On", "args": ["--menu"] }
+      ]
+    },
+    {
+      "id": "soundtrack", "label": "Soundtrack", "group": "Music and Art",
+      "help": "The arcade board's own music, or the files in the music folder.",
+      "choices": [
+        { "label": "Arcade", "set": { "arranged_soundtrack": "0" } },
+        { "label": "Music folder", "set": { "arranged_soundtrack": "1" } },
+        { "label": "Music folder, arranged versions", "set": { "arranged_soundtrack": "2" } }
+      ],
+      "defaults": { "arranged_soundtrack": "1" }
+    },
+    {
+      "id": "display", "label": "Display", "group": "Display",
+      "help": "Alt+Enter or F11 also switches while you play. From Big Picture mode the game always starts full screen.",
+      "choices": [
+        { "label": "Window", "set": { "display_mode": "0" } },
+        { "label": "Borderless full screen", "set": { "display_mode": "1" } },
+        { "label": "Exclusive full screen", "set": { "display_mode": "2" } }
+      ],
+      "defaults": { "display_mode": "0" }
+    },
+    {
+      "id": "enhanced", "label": "Graphics", "group": "Display",
+      "help": "Enhanced draws the 3D at your screen's resolution; Original looks like the arcade.",
+      "choices": [
+        { "label": "Enhanced", "set": { "enhanced_graphics": "1" } },
+        { "label": "Original", "set": { "enhanced_graphics": "0" } }
+      ],
+      "defaults": { "enhanced_graphics": "1" }
+    },
+    {
+      "id": "fps", "label": "Show FPS", "group": "Display",
+      "help": "The frame rate in the corner.",
+      "choices": [
+        { "label": "Off", "set": { "show_fps": "0" } },
+        { "label": "On", "set": { "show_fps": "1" } }
+      ],
+      "defaults": { "show_fps": "0" }
+    },
+    {
+      "id": "region", "label": "Region", "group": "Game",
+      "help": "The arcade board's region, which sets the language.",
+      "choices": [
+        { "label": "Japan (Japanese)", "set": { "region": "0" } },
+        { "label": "USA (English)", "set": { "region": "1" } },
+        { "label": "World (English)", "set": { "region": "2" } }
+      ],
+      "defaults": { "region": "1" }
+    },
+    {
+      "id": "skip", "label": "Skip start-up tests", "group": "Game",
+      "help": "Goes past the arcade board's own tests when the game starts.",
+      "choices": [
+        { "label": "Off", "set": { "skip_startup": "0" } },
+        { "label": "On", "set": { "skip_startup": "1" } }
+      ],
+      "defaults": { "skip_startup": "1" }
+    }
+  ],
+  "folders": {
+    "game": [{ "path": "{data}/game" }],
+    "logs": [{ "path": "{data}/game" }],
+    "screenshots": [{ "path": "{data}/game/screenshots" }]
+  },
+  "actions": [
+    { "id": "game", "label": "Open the Games' Folder", "help": "Music, artwork, the ini files with the download addresses, and saves.", "open": "game" },
+    { "id": "screenshots", "label": "Open Screenshots Folder", "help": "Pictures saved with F12.", "open": "screenshots" }
+  ],
+  "exit_codes": {
+    "4": "This game isn't built yet. Set it up on its page with your copy of its ROM set.",
+    "5": "The game couldn't be started. Set it up again on its page."
+  },
+  "system": { "windows": { "version": "10", "graphics": { "d3d11": "11_0" } } },
+  "looks": { "graphics": "d3d11" }
+}

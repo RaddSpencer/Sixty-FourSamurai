@@ -2366,7 +2366,7 @@ B 015 (268), AB 017 (268), 2A 018 (121). Rising (double-tap up, or 8+D): A 07E (
 | Input | Code | Damage | What it does |
 |---|---|---|---|
 | 236+A | 03E | 97 | crouching sweep that launches |
-| > A during it | 04B | 394 in all | leaping long-blade slash |
+| > A before it hits | 04B | 394 | leaping long-blade slash |
 | 236+C | 043 | 0 | leaps and lands standing on the opponent's shoulders |
 | > A or B | - | 182 | slash from there |
 | > 8 | 04E | 0 | jumps off |
@@ -2377,7 +2377,7 @@ B 015 (268), AB 017 (268), 2A 018 (121). Rising (double-tap up, or 8+D): A 07E (
 | 214+A | 046 > 04A | 306 | low long blade swing |
 | 214+B | 047 > 04B | 394 | leaping blade swing |
 | 421+A | 048 | 457 | jumping spin blade; hold the last 1 a moment, or 2A comes out |
-| 46+B | 042 | 0 | drops to the ground and plays dead |
+| 46+B | 042 | 142 on a floored opponent | drops and stabs the ground, twice |
 | 421+B, MAX only | 049 | not measured | super: sinks into the ground, screen cut-in, blade strike. Without MAX: 2B |
 | ABC, MAX only | 032 | - | rage explosion |
 | BCD | - | - | Issen, when the game allows it |
@@ -2388,6 +2388,46 @@ AD 021, CD 01F > 06B (109), throw C 03B > 039 (109). Dash: A 00A (73), B 00B > 0
 2B 010 > 065 (36 + 32), 2BC 011 > 065, 2AB 012 (134). Side-step (2+D): B 01B (73). Air: AB 017 (219).
 **Chains:** A, A 02B; A, B 02C; A, A, B 02D > 060 (226); A, A, 6B 02E; the same after 4A, 1A and AD; BC, B 002 > 026;
 1AB, B 01D > 05C; 2D B, 6B 01B > 05F (167); CD, A 08C > 09B > 08C ...; CD, B 090 > 097 > 090 ...
+
+### Deku's and Dekuina's move names (2026-12-22)
+Names from kakuge.com/wiki (page 木偶♂, which covers both); it gives no inputs. Matched by trying the same inputs as Deku /
+Haohmaru and as Dekuina / Slash Shiki, comparing the attack code (struct +5A) and animation number (+5E), and by the page
+listing Dekuina's specials in the order of Shiki's published list.
+- **Certain** (same numbers as the model's named move): Dekuina's combinations, except those listed as not seen below; 623+B 天咆輪・陽 052/02A at MAX, 4+B
+  after it, 4+C 首刀 040/023, 623+C 黄泉落とし 041/024, 46+B after it 奈落落とし 042/683, 236+C 蓮華舞 043/025 with A 04C/676,
+  B 04D/677 and a direction 04E/68E, 236+A 露祓 03E/029, 9+A 空華・阿 081/0C0 with A, B, C, 7+A 空華・吽 083/68C; Deku's 421+A / B
+  烈震斬 (040/0DC, 041/01C) and 炎界地獄 (his only super, and the user's own name for it).
+- **Inferred**: Deku's dash B, 236+B and 46+AB have animations of his own numbered 7F8, 7F9, 7FA, in the page's order 二連地獄斬,
+  旋風裂斬, 暗黒割砕刃; 623+B is then 剛破, a body blow. Dekuina's 214+A / 214+B / 421+A (7F4-7F6) take the last three names, the
+  gods, in order. 236+A's follow-up A (the same attack as 214+B) is アーカーシュ ニカルナー ワーユ, the partner of 236+A's name.
+  Her super is ニシュムバ rather than パーピーヤス: the latter is 波旬, Shiki's 天魔波旬 (623+AB), whose input gives Dekuina an ordinary
+  AB, as Haohmaru's 4632+AB gives Deku 暗黒割砕刃 instead of 天覇封神斬.
+- **No input found**: 木偶式天覇封神斬, パーピーヤス, ウルナー パイル (Shiki's 影踏み, AB after 奈落落とし: 027/667, Shiki only).
+- Not seen: 9+A's D follow-up and all of 7+A's (B, C, D), for Shiki too, at any delay tried against a standing opponent: the inputs
+  are Shiki's published ones. 1+AB (01D) needs 1 held 6 frames or less before AB; at 12 the crouching AB (012) comes out.
+- 9+A and 7+A need the direction 1-2 frames before A: 3 or more gives a jump attack, exactly together an ordinary A.
+- The page gives the 7+A follow-ups as クハプシュパーア again; written as フーム here, as Shiki's are 空華・吽.
+
+**The words.** Dekuina's combinations are Hindu holy places (as Shiki's). Each note in the list starts with a literal
+translation. The specials are mostly Hindi rather than Sanskrit,
+some of it Persian (gardan, naraz) or Turkic (chaku) by origin; the grammar is word-for-word from a dictionary.
+
+| Katakana | Devanagari | Reading | Meaning |
+|---|---|---|---|
+| スリーヨーダイ / スーリヤースト ワーユ | सूर्योदय / सूर्यास्त वायु | sūryoday / sūryāst vāyu | sunrise / sunset wind (Sanskrit) |
+| ナーラーズ ホーナー | नाराज़ होना | nārāz honā | to be angry (Hindi) |
+| クハプシュパー ア / フーム | खपुष्प अ / हूँ | khapuṣpa a / hūṃ | sky-flower, something that doesn't exist; first and last sounds (Sanskrit, 空華・阿 / 吽) |
+| ガルダン カトナー | गर्दन काटना | gardan kāṭnā | to cut the neck (Hindi) |
+| ブーミ ギラナー | भूमि गिराना | bhūmi girānā | to throw to the ground |
+| チャーク ギラナー | चाकू गिराना | cākū girānā | to drop the knife (or चाक, wheel) |
+| ウルナー パイル | उड़ना पैर | uṛnā pair | flying foot |
+| カンダー チャルナー パイル | कंधा चढ़ना पैर | kandhā caṛhnā pair | foot that climbs the shoulder |
+| ニカルナー / バーグナー チャークー | निकलना / भागना चाकू | nikalnā / bhāgnā cākū | emerging / fleeing knife |
+| アート パトクラム | आठ पत्रकम् | āṭh patrakam | eight leaves (八葉); the second word is a guess |
+| ブーミ チャルナー ワーユ | भूमि चलना वायु | bhūmi calnā vāyu | wind that goes along the ground |
+| アーカーシュ ニカルナー ワーユ | आकाश निकलना वायु | ākāś nikalnā vāyu | wind that comes out into the sky |
+| ヴリトラ, メーガナーダ, ルドラ | वृत्र, मेघनाद, रुद्र | Vṛtra, Meghanāda, Rudra | Indra's serpent foe; "cloud roar", Ravana's son; the storm god (Sanskrit) |
+| ニシュムバ, パーピーヤス | निशुम्भ, पापीयस् | Niśumbha, Pāpīyas | demon slain by Durga; "the more evil one", Mara (Sanskrit) |
 
 ### The Moves page knows SS64's characters (2026-12-22)
 `GameInfo::movelist_id` (ss_movelist_id) gives the list's section for each player: id x 2 + style (0 Slash, 1 Bust) for
@@ -2405,6 +2445,38 @@ reading its name in the fight (09 by elimination); 0B on the select grid is the 
   right. 3,000-frame fingerprints unchanged: SS64 AEA96BFD898AFBC4, WR 168F515C436099C3.
 - Not checked: netplay, loading a savestate made as Deku, the training dummy, an ending as Deku.
 - A trap: rewriting health while the 一閃の極み duel runs freezes the duel. That is the test, not the game.
+
+## Music loops, downloads, the launcher and achievements (2026-12-22)
+
+### Loop tags
+- `tools/set_loop_tags.py LIST.txt FOLDER` writes ID3v2 TXXX LOOPSTART / LOOPLENGTH (samples at the file's rate, from the
+  gapless start) without touching the audio or the other tags; the list for SS64 is `tools/data/music_loops_sams64.txt`.
+  **LOOPLENGTH 0 = plays once** (jingles, endings); no tags = the whole file loops.
+- Songs that are the arcade recording have the board's own loop length, measured by recording the emulated board
+  (`SAMS_JUKEBOX_PLAY=01NN --jukebox --headless --wav`) and comparing. Two of them loop later than the file is long (03o,
+  0Do): there the loop is the best one inside the file. Arrangements have a loop chosen by similarity, marked "similar" in
+  the list; 0D, 0E and Jet Black are the weakest matches. Not checked by ear.
+- `music.cpp` blends the 10 ms before the loop's end into the 10 ms before its start, so the seam can't click.
+
+### Achievements (`achievements.cpp`; the list is `docs/ACHIEVEMENTS.md`)
+- They only read RAM, once a frame. The game's file fills in `AchMatch`; the rules are shared.
+- SS64: struct flags +0x50 bit 0 human / bit 1 computer, +0x12 rounds won, +0x204 health; 0x8006A4C0 = fights won, up by
+  one in the frame the last round is won (10 = Yuga beaten). His fight's round marks run on from Deku's one round, so
+  rounds are counted per match, not read. The opponent is Gandara (0C) once he has stepped in (func_800D6C0C).
+- WR: [gp+0x3448 + 4p] player state: +0 health, +0x14 rounds won, +0x18 fights won (10 = Yuga). 0x802438EC / 0x80243908
+  = that side is played by a person. Gandara: func_8015F124, limits 36 / 32 / 28 s for matches 3 / 4 / 5, match 6 always,
+  only at 1-1 and once a game (+0x40). Yuga's id turns from 0B to 1B after his first lost round.
+- `SAMS_ACH_LOG=1` prints rounds and matches as they are judged and lets scripted, headless runs count.
+  `RL_ACH_TEST=1` is the library's own test log.
+
+### The launcher (`tools/install/launcher.cpp`) and RecompLauncher
+- Its header lists the command line. The games are found next to it (Setup's install, or `recomp/`) or in
+  `recompdata/game`. `python tools/install/make_package.py --launcher recomp` builds only the launcher.
+- `build_from_rom.py --update` keeps a stamp per game (`roms/<game>/.built`, a hash of the source), says "Already built"
+  when it matches, and rebuilds after an update from the ROM data already unpacked.
+- RecompLauncher can't show a button of our own (its `actions` only open or clear folders), so its settings page has "Show
+  the games' own launcher", which brings up ours with the download button.
+- Under RecompLauncher (`RECOMPLAUNCHER`) errors are not shown in message boxes, and Big Picture starts full screen.
 
 ## Next
 

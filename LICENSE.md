@@ -52,4 +52,5 @@ source in hand.
 | Part | Licence |
 | --- | --- |
 | `recomp/runtime/frontend/*` and `tools/install/setup_win32.c`: adapted from ReLayer, Copyright (c) 2026 The ReLayer project | MIT: `licenses/ReLayer-MIT.txt` |
+| `recomp/thirdparty/recompachievements/`: the Recomp Achievements library, with rcheevos (Copyright (c) 2018 RetroAchievements.org) and cJSON (Copyright (c) 2009-2017 Dave Gamble and cJSON contributors) | their own: the `LICENSE` file in each folder |
 | `recomp.h` (made at build time from N64Recomp's header) and the N64Recomp translator the installer runs, Copyright (c) 2024 Wiseguy | MIT: `licenses/N64Recomp-MIT.txt` |

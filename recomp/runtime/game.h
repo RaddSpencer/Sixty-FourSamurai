@@ -196,6 +196,15 @@ struct GameInfo {
     // The section of the move list ([character XX]) for a player's character, -1 for none, where the character id
     // alone doesn't tell (SS64: the style is a byte of its own). nullptr: the byte at char_id_ram.
     int (*movelist_id)(int player);
+    // Achievements (achievements.h). ach_match fills in the one-player game against the computer being played and
+    // returns true, or returns false (attract mode, two players). ach_prefix: the event names' first part; ach_gandara:
+    // Gandara's character id; ach_dev_tools: true while the developers' switches are set. nullptr: no achievements.
+    bool (*ach_match)(struct AchMatch* m);
+    const char* ach_prefix;
+    const struct AchCharacter* ach_characters;
+    int nach_characters;
+    int ach_gandara;
+    bool (*ach_dev_tools)(void);
 };
 
 // The practice options, set by the pause menu. timer: 1 = the fight clock and the select screen's timer stand

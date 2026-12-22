@@ -57,3 +57,9 @@ recomp/portraits/
 recomp/movelist.ini
 recomp/movelist_*.ini
 recomp/music_*/
+# (each game's download addresses and folders; the starters are in tools/data)
+recomp/sams64.ini
+recomp/sams64_2.ini
+# (achievements earned here)
+recomp/achievements*.ini
+rl_achievements_test.log

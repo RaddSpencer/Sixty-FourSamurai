@@ -9,6 +9,7 @@
 #include "settings.h"
 #include "ui.h"
 #include "../hw.h"
+#include "../achievements.h"
 #include "../game.h"
 #include "../netplay.h"
 #include "../audio_out.h"
@@ -79,6 +80,9 @@ void fe_init(const FeOptions& opt) {
     settings_defaults(&g_settings);
     settings_load(&g_settings, fe_path("settings.ini").c_str());
     fe_controls_load();
+    // Started from RecompLauncher's Big Picture mode: full screen for this run (Alt+Enter still switches).
+    const char* mode = getenv("RECOMPLAUNCHER_MODE");
+    if (mode && !strcmp(mode, "bigpicture") && g_settings.display_mode == DISPLAY_WINDOW) g_settings.display_mode = DISPLAY_BORDERLESS;
 }
 
 int fe_override_setting(const char* kv) { return settings_set(&g_settings, kv); }
@@ -103,7 +107,20 @@ std::string fe_game_file(const char* base, const char* ext) {
 }
 std::string fe_music_dir(void) {
     if (const char* e = getenv("SAMS_MUSIC_DIR")) return e;   // tests
-    return fe_game_file("music", "");
+    static const std::string dir = fe_download_folder("music_folder", fe_game_file("music", ""));
+    return dir;
+}
+// A folder from the [downloads] section of the game's own ini, <game>.ini next to the exe (tools/data/sams64.ini says what
+// is in it; the launcher downloads there): relative to the exe's folder unless it is a full path. def when there is no
+// such file or line.
+std::string fe_download_folder(const char* key, const std::string& def) {
+    const std::string ini = fe_path((std::string(g_game.name) + ".ini").c_str());
+    char v[MAX_PATH] = "";
+    GetPrivateProfileStringA("downloads", key, "", v, sizeof v, ini.c_str());
+    std::string d = v;
+    while (!d.empty() && (d.back() == '\\' || d.back() == '/' || d.back() == ' ')) d.pop_back();
+    if (d.empty()) return def;
+    return (d.size() > 1 && d[1] == ':') || d[0] == '\\' || d[0] == '/' ? d : fe_path(d.c_str());
 }
 
 // ---------------------------------------------------------------- monitors
@@ -393,6 +410,7 @@ void fe_wait_pump(void) {
     fprintf(stderr, "[video] window closed\n");
     hw_note_exiting();
     netplay_finish();                    // the other player hears at once
+    ach_shutdown();
     hw_report();
     fflush(stderr);
     if (g_use_d3d) d3d_shutdown();       // leave exclusive full screen cleanly

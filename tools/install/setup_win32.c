@@ -437,6 +437,17 @@ static void register_uninstall(const wchar_t *dest, const wchar_t *exe) {
     RegCloseKey(k);
 }
 
+/* The launcher (files\\<P_LAUNCHER>) goes next to the games: it plays them and downloads their extra music and art. */
+static int install_launcher(const wchar_t *dest) {
+    wchar_t from[MAX_PATH], to[MAX_PATH], art_from[MAX_PATH], art_to[MAX_PATH];
+    path_join(from, g_files, P_LAUNCHER);
+    path_join(to, dest, P_LAUNCHER);
+    path_join(art_from, g_files, L"title_art.png");
+    path_join(art_to, dest, L"title_art.png");
+    CopyFileW(art_from, art_to, FALSE);
+    return CopyFileW(from, to, FALSE);
+}
+
 static void delete_in(const wchar_t *dir, const wchar_t *name) {
     wchar_t p[MAX_PATH];
     path_join(p, dir, name);
@@ -494,7 +505,7 @@ static int uninstall(const wchar_t *dir, int quiet, int purge) {
                 MessageBoxW(NULL, L"Also delete your settings, controls and the game's saved settings and scores?\n\n"
                                   L"Choose No to keep them for next time.",
                             P_PRODUCT, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
-    static const wchar_t *files[] = {P_EXE1, P_EXE2, L"setup.log", L"sams64.log", L"sams64.old.log", L"sams64_2.log",
+    static const wchar_t *files[] = {P_EXE1, P_EXE2, P_LAUNCHER, L"title_art.png", L"setup.log", L"sams64.log", L"sams64.old.log", L"sams64_2.log",
                                      L"sams64_2.old.log", L"nvram.bin.tmp", L"nvram_sams64_2.bin.tmp",
                                      L"menu_art.png", L"menu_art.jpg", L"menu_art.jpeg"};
     for (unsigned i = 0; i < sizeof files / sizeof files[0]; i++) delete_in(dir, files[i]);
@@ -511,9 +522,11 @@ static int uninstall(const wchar_t *dir, int quiet, int purge) {
     delete_tree(dir, L"NVIDIA Corporation");
     if (saves) {
         static const wchar_t *mine[] = {L"settings.ini", L"controls.ini", L"nvram.bin", L"nvram_sams64_2.bin",
-                                        L"movelist.ini", L"movelist_sams64_2.ini", L"tracks.ini", L"tracks_sams64_2.ini"};
+                                        L"movelist.ini", L"movelist_sams64_2.ini", L"tracks.ini", L"tracks_sams64_2.ini",
+                                        L"sams64.ini", L"sams64_2.ini", L"achievements.ini", L"achievements_sams64_2.ini"};
         for (unsigned i = 0; i < sizeof mine / sizeof mine[0]; i++) delete_in(dir, mine[i]);
     }
+    remove_shortcut(CSIDL_PROGRAMS, dir, P_PRODUCT, P_LAUNCHER);
     for (int i = 0; i < N_GAMES; i++) {
         remove_shortcut(CSIDL_DESKTOPDIRECTORY, dir, k_names[i], k_exes[i]);
         remove_shortcut(CSIDL_PROGRAMS, dir, k_names[i], k_exes[i]);
@@ -723,6 +736,11 @@ static void finished(DWORD code) {
                 if (g_want_desktop) make_shortcut(CSIDL_DESKTOPDIRECTORY, g_built_exe[i], dest, g_built_name[i]);
                 if (g_want_startmenu) make_shortcut(CSIDL_PROGRAMS, g_built_exe[i], dest, g_built_name[i]);
             }
+        if (install_launcher(dest) && !g_no_shortcuts && g_want_startmenu) {
+            wchar_t exe[MAX_PATH];
+            path_join(exe, dest, P_LAUNCHER);
+            make_shortcut(CSIDL_PROGRAMS, exe, dest, P_PRODUCT);
+        }
         if (!g_no_register) register_uninstall(dest, g_done_exe);
         g_pct = 100;
         wchar_t msg[600];

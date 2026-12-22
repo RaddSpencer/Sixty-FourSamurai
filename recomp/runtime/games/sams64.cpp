@@ -2,6 +2,8 @@
 // can't translate (listed as "ignored" in recomp/sams64.toml). Each one mirrors the original MIPS
 // code, described in the comments. Addresses are from NOTES.md, "The loaders" and "First recompile".
 #include "sprite_art.h"
+#include "../achievements.h"
+#include "../frontend/frontend.h"
 #include "sams_common.h"
 #include "../frontend/ui.h"
 #include "../input.h"
@@ -329,6 +331,8 @@ static const uint32_t k_deku_name[2][60] = {
     {SS_DEKU_NAME,  0x18000, 0x1E79B, 0x1E79C, 0x1E79D, 0x18000,  0x18000, 0x1E79E, 0x1E79F, 0x1E7A0, 0x1E7A1,
      0x18000, 0x1E7A2, 0x1E7A3, 0x1E7A4, 0x1E7A5,  0x18000, 0x1E7A6, 0x1E7A7, 0x1E7A8, 0x1E7A9,  0x18000, 0x18000, 0x1E7AA, 0x1E7AB, 0x18000},
 };
+// The portraits' folder: portraits next to the exe, or art_folder in sams64.ini.
+static std::string ss_art_dir(void) { return fe_download_folder("art_folder", fe_file_path("portraits")) + "\\"; }
 static const SpritePicture* ss_sprite_picture(uint32_t tile, int cols, int rows, int x, uint32_t pal) {
     static SpritePicture face[2], name[2];
     static const SpritePicture none;
@@ -342,7 +346,7 @@ static const SpritePicture* ss_sprite_picture(uint32_t tile, int cols, int rows,
         if (name_ok[i] < 0) name_ok[i] = sprite_art_tiles(k_deku_name[i], 5, 12, name[i]);
         return name_ok[i] ? &name[i] : nullptr;
     }
-    if (face_ok[i] < 0) face_ok[i] = sprite_art_load(i ? "portraits/dekuina.png" : "portraits/deku.png", 256, 304, face[i]);
+    if (face_ok[i] < 0) face_ok[i] = sprite_art_load((ss_art_dir() + (i ? "dekuina.png" : "deku.png")).c_str(), 256, 304, face[i]);
     if (!face_ok[i]) return nullptr;
     if (tile == 0x0C074 && cols == 16 && rows == 16) return &face[i];
     return tile == 0x0C174 && cols == 16 && rows == 3 ? &none : nullptr;
@@ -357,6 +361,37 @@ static int ss_movelist_id(int player) {
     if (deku || (style && (c == 0x0D || c == 0x0E))) return (deku ? deku : c) == 0x0E ? 0x1D : 0x1C;
     if (c <= 0x0A) return (int)(c * 2 + style);
     return c == 0x0C && style ? 0x1B : -1;
+}
+
+// Achievements (achievements.h; NOTES.md "Achievements"). The human's struct has flag bit 0, the computer's bit 1. The
+// stage index 0x8006A4C0 counts the one-player game's fights won: it goes up in the frame the last round is won, and is
+// 10 once Yuga is beaten. Gandara (0C) steps in between rounds (func_800D6C0C) and the fight then counts as his.
+static const AchCharacter k_ach_chars[] = {
+    {"haohmaru", "Haohmaru"}, {"nakoruru", "Nakoruru"}, {"genjuro", "Kibagami Genjuro"}, {"ukyo", "Tachibana Ukyo"},
+    {"galford", "Galford"}, {"hanzo", "Hattori Hanzo"}, {"kazuki", "Kazama Kazuki"}, {"sogetsu", "Kazama Sogetsu"},
+    {"hanma", "Yagyu Hanma"}, {"shiki", "Shiki"}, {"rimururu", "Rimururu"}, {"deku", "Deku"}, {"dekuina", "Dekuina"},
+};
+static bool ss_ach_match(AchMatch* m) {
+    if (hw_read8(0x8006A503u) != 1) return false;
+    const uint16_t f0 = hw_read16(k_ss_char[0] + 0x50) & 3, f1 = hw_read16(k_ss_char[1] + 0x50) & 3;
+    if (!((f0 == 1 && f1 == 2) || (f0 == 2 && f1 == 1))) return false;
+    const int h = f0 == 1 ? 0 : 1;
+    const uint32_t me = k_ss_char[h], cpu = k_ss_char[1 - h];
+    const uint32_t c = ss_deku_of(h) ? ss_deku_of(h) : hw_read16(me);
+    m->human = h;
+    m->character = c <= 0x0A ? (int)c : c == 0x0D ? 11 : c == 0x0E ? 12 : -1;
+    m->opponent = hw_read16(cpu);
+    m->rounds[0] = hw_read16(me + 0x12);
+    m->rounds[1] = hw_read16(cpu + 0x12);
+    m->health = (int32_t)hw_read32(me + 0x204);
+    m->match = hw_read32(0x8006A4C0u);
+    m->last_match = 10;
+    return true;
+}
+static bool ss_ach_dev_tools(void) {
+    if (hw_read8(0x8006A387u)) return true;                  // the debug menu is up
+    for (uint32_t o = 0x2010; o < 0x2018; o++) if (const uint8_t* d = ss_nv_byte((uint16_t)o)) if (*d) return true;
+    return false;
 }
 
 // ---------------------------------------------------------------- training mode and the title-screen mode menu
@@ -518,6 +553,7 @@ const GameInfo g_game = {
     0,                          // game_on2_ram
     ss_sprite_picture,
     ss_movelist_id,
+    ss_ach_match, "ss64", k_ach_chars, (int)(sizeof k_ach_chars / sizeof k_ach_chars[0]), 0x0C, ss_ach_dev_tools,
 };
 
 // The engine's shared pieces are in sams_common.h; these map SS64's addresses onto them.
