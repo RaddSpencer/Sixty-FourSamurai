@@ -7,6 +7,7 @@
 //
 // The 3D layer is composited here too (see draw_3d_layer); its renderer lives in video3d.cpp.
 #include "video.h"
+#include "sprite_art.h"
 #include "audio_out.h"
 #include "hw.h"
 #include "game.h"
@@ -230,6 +231,9 @@ inline void plot(u32* d, u32 c, int mode);
 // (always WIDE_W columns; screen x = 0 is column WIDE_M)
 u16 m_sprite_bitmap[WIDE_W * VIDEO_H];
 u16 m_sprite_zbuffer[WIDE_W * VIDEO_H];
+// Pictures in place of sprites (game.h sprite_picture): their colours, where m_sprite_bitmap has a picture's pixel.
+u32 m_sprite_art[WIDE_W * VIDEO_H];
+bool g_sprite_art_on = false;
 
 inline void plot(u32* d, u32 c, int mode) {
     if (!g_over_mode) {
@@ -530,7 +534,10 @@ void zoom_transpen(int gfxn, u32 code, u32 color, int flipx, int flipy, s32 xpos
         const u16 pix = srcpix;
         if (xdrawpos > g_visarea.max_x + g_spr_ext || xdrawpos < g_visarea.min_x - g_spr_ext) continue;
         if (zrev ? (zval >= destzptr[xdrawpos]) : (zval < destzptr[xdrawpos])) {
-            if (pix != 0) { destzptr[xdrawpos] = (u16)zval; destptr[xdrawpos] = (u16)(color + pix); }
+            if (pix != 0) {
+                destzptr[xdrawpos] = (u16)zval; destptr[xdrawpos] = (u16)(color + pix);
+                if (g_sprite_art_on) m_sprite_art[ypos * WIDE_W + WIDE_M + xdrawpos] = 0;
+            }
         }
         // A screen fill in widescreen (draw_sprites_buffer): carry the outermost pixels across the margins.
         if (fill_edges && pix != 0 && ((fill_edges & 1 && curx == 0) || (fill_edges & 2 && curx == (s32)dstwidth - 1))) {
@@ -577,14 +584,58 @@ struct SpriteJob {
     bool checkerboard;
     u8 mosaic;
     bool fill;          // a screen fill in widescreen: its edge pixels are carried across the margins
+    const SpritePicture* art;   // a picture drawn in its place (game.h sprite_picture), or nullptr
+    u32 art_base;               // the sprite's palette bank (for a picture in its colours)
+    int art_lo[3], art_hi[3];   // its black and white in this frame, R G B (sprite_art_shades)
 };
 std::vector<SpriteJob> g_sprite_jobs;
 bool g_sprite_zsort = false;
+
+// A picture in a sprite's place follows the fades and flashes the game does with that sprite's palette (SS64's select
+// screens mix it towards white): the palette's darkest and brightest value of each channel are black and white.
+// false: the palette is all greys (the portrait of a character not chosen yet): the game's own sprite then.
+bool sprite_art_shades(u16 pal, u8 region, SpriteJob& j) {
+    const Gfx& g = g_gfx[region];
+    const u32 base = j.art_base = g.granularity * (pal % g.colors);
+    for (int c = 0; c < 3; c++) { j.art_lo[c] = 255; j.art_hi[c] = 0; }
+    bool grey = true;
+    for (u32 i = 1; i < g.granularity; i++) {
+        const u32 v = pal_main[(base + i) & 0xfff];
+        const int ch[3] = {(int)(v >> 16 & 255), (int)(v >> 8 & 255), (int)(v & 255)};
+        grey &= ch[0] == ch[1] && ch[1] == ch[2];
+        for (int c = 0; c < 3; c++) { j.art_lo[c] = std::min(j.art_lo[c], ch[c]); j.art_hi[c] = std::max(j.art_hi[c], ch[c]); }
+    }
+    return !grey || j.art_lo[0] == j.art_hi[0];
+}
+
+void draw_sprite_art_line(const SpriteJob& j, int y) {
+    const SpritePicture& p = *j.art;
+    const int sy = (int)(((int64_t)(y - j.ystart) * j.dy) >> 16);
+    if (sy < 0 || sy >= p.h) return;
+    const u32* src = &p.px[(size_t)(j.yflip ? p.h - 1 - sy : sy) * p.w];
+    const size_t line = (size_t)y * WIDE_W + WIDE_M;
+    const int width = (int)(((int64_t)p.w * 0x10000 + j.dx - 1) / j.dx);
+    for (int i = 0; i < width; i++) {
+        const int x = j.xpos + i, sx = (int)(((int64_t)i * j.dx) >> 16);
+        if (x < g_visarea.min_x - g_spr_ext || x > g_visarea.max_x + g_spr_ext || sx >= p.w) continue;
+        const u32 c = src[j.xflip ? p.w - 1 - sx : sx];
+        if (c < 0x80000000u) continue;
+        const u16 z = m_sprite_zbuffer[line + x];
+        if (g_sprite_zsort ? j.zval < z : j.zval >= z) continue;
+        auto shade = [&](int k, int v) { return (u32)(j.art_lo[k] + v * (j.art_hi[k] - j.art_lo[k]) / 255); };
+        m_sprite_zbuffer[line + x] = j.zval;
+        const u16 flags = (u16)((j.blend ? 0x8000 : 0) | j.group);
+        if (p.indexed) { m_sprite_bitmap[line + x] = (u16)(flags | (j.art_base + (c & 255))); m_sprite_art[line + x] = 0; continue; }
+        m_sprite_bitmap[line + x] = (u16)(flags | 1);
+        m_sprite_art[line + x] = 0xFF000000u | shade(0, c >> 16 & 255) << 16 | shade(1, c >> 8 & 255) << 8 | shade(2, c & 255);
+    }
+}
 
 // One screen line of every queued sprite, in sprite-list order (MAME's per-sprite row loop).
 void draw_sprites_line(int y) {
     for (const SpriteJob& j : g_sprite_jobs) {
         const int curyy = y - j.ystart;
+        if (j.art) { draw_sprite_art_line(j, y); continue; }
         if (curyy < 0 || curyy >= j.height) continue;
         // MAME's mosaic row counter: realline repeats each (mosaic + 1) rows.
         const int realline = j.mosaic ? curyy - curyy % (j.mosaic + 1) : curyy;
@@ -624,6 +675,7 @@ void draw_sprites_buffer(int hud_shift = 0) {
     for (auto& z : m_sprite_zbuffer) z = zsort ? 0x0000 : 0x07ff;
     g_sprite_jobs.clear();
     g_sprite_zsort = zsort;
+    g_sprite_art_on = false;
 
     int nextsprite = 0, currentsprite = 0;
     while (currentsprite < (0xc000 / 4) / 8) {
@@ -679,6 +731,20 @@ void draw_sprites_buffer(int hud_shift = 0) {
         }
         g_sprite_jobs.push_back({currentsprite, ypos, xpos, (int)full_dstheight, dx, dy, chainx, chainy, chaini,
                                  xflip, yflip, zval, blend, group, checkerboard, mosaic, fill});
+        if (g_game.sprite_picture) {                      // a picture in its place (game.h sprite_picture)
+            u32 first; u16 pal; u8 region;
+            get_tile_details(chaini, (u16)currentsprite, 0, 0, (u8)chainx, (u8)chainy, false, false, first, pal, region);
+            SpriteJob& j = g_sprite_jobs.back();
+            const SpritePicture* p = g_game.sprite_picture(first, chainx + 1, chainy + 1, xpos, pal);
+            if (p && sprite_art_shades(pal, region, j)) {
+                if (!p->h) g_sprite_jobs.pop_back();
+                else {
+                    j.art = p;
+                    if (!g_sprite_art_on) memset(m_sprite_art, 0, sizeof m_sprite_art);
+                    g_sprite_art_on = true;
+                }
+            }
+        }
         currentsprite = nextsprite;
     }
     run_lines(g_visarea.min_y, g_visarea.max_y, draw_sprites_line);
@@ -784,6 +850,10 @@ void mixsprites_test(u16 priority, int y) {
     for (int x = g_visarea.min_x - g_ext; x <= g_visarea.max_x + g_ext; x++) {
         const u16 srcpix = src[x];
         if ((srcpix & 0x0fff) && (srcpix & 0x7000) == priority) {
+            if (g_sprite_art_on) if (const u32 art = m_sprite_art[y * WIDE_W + WIDE_M + x]) {
+                plot(&dst[x], art & 0xFFFFFF, !(srcpix & 0x8000) ? 1 : spriteblendtype ? 3 : 2);
+                continue;
+            }
             if (srcpix & 0x8000) plot(&dst[x], pal_main[srcpix & 0x0fff], spriteblendtype ? 3 : 2);
             else plot(&dst[x], pal_main[srcpix & 0x0fff], 1);
         }
@@ -1244,6 +1314,12 @@ void dump_sprites() {
         if (!(s[1] & 0xffff) || !(s[1] >> 16)) continue;   // zero zoom: not drawn
         if (!s[0] && !s[4]) continue;
         fprintf(stderr, "[spr %u] #%4d pos %08X zoom %08X ctl %08X pal %08X tile %08X\n", f, i, s[0], s[1], s[2], s[3], s[4]);
+        if (s[2] & 0x100) {                                // its tiles, one list entry each (8bpp numbers), row by row
+            const int n = (int)((s[2] >> 4 & 15) + 1) * (int)((s[2] & 15) + 1);
+            fprintf(stderr, "[spr %u]   tiles", f);
+            for (int k = 0; k < n && i + k < (0xc000 / 4) / 8; k++) fprintf(stderr, " %05X", (s[k * 8 + 4] & 0x7ffff) >> 1);
+            fprintf(stderr, "\n");
+        }
     }
 }
 

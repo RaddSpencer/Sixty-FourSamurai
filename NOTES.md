@@ -2303,6 +2303,109 @@ filter** (default: unchanged), Sharp pixels, Bilinear, **Smooth scaling**, **Smo
   - Not done for SS64 (its select has no challenger screen; whether its winner keeps the character is unchecked). The
     "PLEASE WAIT" of the winner's next stage shows for a few frames before the skip starts.
 
+## SS64: Deku and Dekuina as characters (2026-12-22)
+
+**Picking them:** on the character select, highlight Haohmaru, hold Start and press **A for Deku** (shown as Slash,
+修羅) or **B for Dekuina** (shown as Bust, 羅刹). Either player, one-player or versus. There is no style or colour step:
+each takes the side's own colour, so in a mirror match both look the same. The announcer still calls Haohmaru, and
+his face stays lit on the grid.
+
+**How (all in the game's RAM and from its own controls, so savestates, replays and netplay see the same thing):**
+- The game has a hidden pick of its own, Kuroko (0C style 1): D held on the character, C on the style, in a two-player
+  game. It sets the player's words 0x8005DC80 and 0x8005DC88 (4 apart per player); func_80122D10, state C7, then
+  keeps the real pick at +4 / +A / +E of the character struct and puts Kuroko in. We use the same route with 0D / 0E in
+  the first word instead of 1. The original code still works.
+- Structs: P1 0x8003DBD0, P2 0x8003DEA8: +0 character, +2 a sub id (0D Gandara, 0E Deku, 0F Dekuina), +8 style, +C colour,
+  +12 rounds won, +50 flags (bit 0 human, bit 1 computer), +204 health (0x10000 full), +22C MAX. In the game both are
+  **style 1** (0D style 1 Deku, 0E style 1 Dekuina); their style 0 is Kuroko with an animal's model.
+- Hooks in `recomp/sams64.toml`, code in `games/sams64.cpp` ("Deku and Dekuina as picks").
+- **After a fight** the kept pick (+4) has been overwritten with 0D / 0E, which has no portrait. ss_deku_keep_hook /
+  ss_deku_kept_hook put Haohmaru back there and set the words again, so whoever stays on stays Deku; choosing again
+  clears them.
+- **Boss rules off for a picked one** (ss_deku_plain). The game knows 0D / 0E by number: func_800D78F8 never lets them
+  lose a match by rounds (only in the 一閃の極み duel), func_800E65C0 gives them MAX at low health in any round,
+  func_800D8AC8 gives their opponent the draws, func_8012053C / 801206DC draw a third win box. A picked Deku gets the
+  ordinary rules; the computer's keeps the boss ones.
+
+**Portraits and names.** `GameInfo::sprite_picture` lets a game replace a sprite's picture as it is drawn (zoom, white
+flashes and fades still apply). Portraits: `recomp/portraits/deku.png` and `dekuina.png`, 256x304, cut from SNK artwork
+the user supplied: **git-ignored, never commit**. Without them Haohmaru's portrait shows. The names are the game's own
+victory-card lettering, 5x12 tiles (`k_deku_name`), read from the ROM.
+
+**Commands in the data.** The game data's command list is at record +0x40 (ids), with pointers from [0x80180008]; a
+command is steps of {mask, value, window, result}; attack code = result + 0x3C. Parser func_800E1FF8; the developers'
+printer func_800F0680. Reassigning a move means pointing a list entry at another command or giving a command new steps.
+
+### Move tables
+Numpad notation, facing right. Code = attack code at struct +5A. Damage = health lost in thousandths of a full bar,
+measured on an idle opponent at the start distance (so range and juggles matter; not a frame-data table). "x > y" = the
+first code runs into the second. Motions 46 and 4..6 need only 4 and then 6 with the button.
+
+**Deku, special moves**
+
+| Input | Code | Damage | What it does |
+|---|---|---|---|
+| 236+B | 03F | 182 | throws a hand forward; a whirlwind rises at the opponent and launches |
+| 623+B | 03E | 182 | bent-over close body strike |
+| 421+A | 040 | 229 | leaps up, lands with a fiery ground strike |
+| 421+B | 041 | 253 | leaping somersault slam with the weapon |
+| 46+AB | 042 | 253 (329 at MAX) | weapon thrust, then a heavy swing that launches |
+| 236+AB, MAX only | 043 | about 698 | super: energy, screen cut-in, explosion. Without MAX: the 2+AB normal |
+| ABC, MAX only | 032 | - | rage explosion. Otherwise AB comes out |
+| BCD | - | - | Issen; only when the game allows it, otherwise BC |
+
+**Deku, normal moves:** A 000 (152), B or BD 001 (213), BC 002 (213), AB 003 (152), 3A 004, 3B 005 (274), 1B 006 (304),
+6A 008, 6B 009 > 02E (182 + 183), 4B / 4AB 00C (304), 4A 019, 1A 01A, 3AB 01C, 1AB 01D, 6AB 03D (121), AD 021,
+CD 01F > 035 (109), throw C 03B > 039 (109), C, C 03B > 03A. Dash: A 00A (91), B / AB 00B > 02E (182 + 183). Crouching:
+2A 00F (152), 2B 010 (231), 2BC 011 (243), 2AB 012 (243). Side-step (2+D): A 00D, AB 00E, B 01B (243). Air: A 014,
+B 015 (268), AB 017 (268), 2A 018 (121). Rising (double-tap up, or 8+D): A 07E (73), B 07F (146), AB 080 (73).
+**Chains:** A, A 000 > 02B (257); A, B 000 > 02C (298); CD, A 01F > 035 > 087 > 044 (> 045); CD, B 01F > 035 > 05E > 05F.
+
+**Dekuina, special moves**
+
+| Input | Code | Damage | What it does |
+|---|---|---|---|
+| 236+A | 03E | 97 | crouching sweep that launches |
+| > A during it | 04B | 394 in all | leaping long-blade slash |
+| 236+C | 043 | 0 | leaps and lands standing on the opponent's shoulders |
+| > A or B | - | 182 | slash from there |
+| > 8 | 04E | 0 | jumps off |
+| 623+B | 03F | 182 | rising slash with ice |
+| > 4+B | 038 | 287 in all | follow-up slash |
+| 623+C | 041 | 182 | leg-scissor throw |
+| 4+C (also 421+C) | 040 | 182 (340 at MAX) | grabs and stabs |
+| 214+A | 046 > 04A | 306 | low long blade swing |
+| 214+B | 047 > 04B | 394 | leaping blade swing |
+| 421+A | 048 | 457 | jumping spin blade; hold the last 1 a moment, or 2A comes out |
+| 46+B | 042 | 0 | drops to the ground and plays dead |
+| 421+B, MAX only | 049 | not measured | super: sinks into the ground, screen cut-in, blade strike. Without MAX: 2B |
+| ABC, MAX only | 032 | - | rage explosion |
+| BCD | - | - | Issen, when the game allows it |
+
+**Dekuina, normal moves:** A 000 (60), B 001 (134), BC 002 (243), AB 003 (134), 3A 004 (48), 3B 005 (73), 1B 006 (97),
+6A 008 (73), 6B 009 > 064 (85 + 84), 4B 00C (97), 4A 019 (60), 1A 01A, 3AB 01C (109), 1AB 01D (121), 6AB 03D (134),
+AD 021, CD 01F > 06B (109), throw C 03B > 039 (109). Dash: A 00A (73), B 00B > 045 (97 + 84). Crouching: 2A 00F (48),
+2B 010 > 065 (36 + 32), 2BC 011 > 065, 2AB 012 (134). Side-step (2+D): B 01B (73). Air: AB 017 (219).
+**Chains:** A, A 02B; A, B 02C; A, A, B 02D > 060 (226); A, A, 6B 02E; the same after 4A, 1A and AD; BC, B 002 > 026;
+1AB, B 01D > 05C; 2D B, 6B 01B > 05F (167); CD, A 08C > 09B > 08C ...; CD, B 090 > 097 > 090 ...
+
+### The Moves page knows SS64's characters (2026-12-22)
+`GameInfo::movelist_id` (ss_movelist_id) gives the list's section for each player: id x 2 + style (0 Slash, 1 Bust) for
+00-0A, 1A / 1B Kuroko (0C style 1), 1C Deku, 1D Dekuina; none for Yuga and Gandara. Ids: 00 Haohmaru, 01 Nakoruru,
+02 Genjuro, 03 Ukyo, 04 Galford, 05 Hanzo, 06 Kazuki, 07 Sogetsu, 08 Hanma, 09 Shiki, 0A Rimururu, checked by picking each and
+reading its name in the fight (09 by elimination); 0B on the select grid is the random slot. Checked in hidden windows: Deku
+(at the select screen and in a fight), Dekuina, Bust Hanma.
+
+### Tests
+- `SAMS_MOVETEST=N,K,file` (savestate.cpp): saves the moment at frame N, tries each line of the file from it for K frames
+  and logs what the watched RAM did. Line 1: addresses to watch; then "name|steps[|picture folder]" (no "|" in names).
+- Checked headless: both sides, mirror matches, one-player wins (three opponents), a versus win staying on, a lost
+  versus match and then choosing plain Haohmaru, a one-player loss and continue, the story's Deku fight against
+  Haohmaru and against a picked Deku (boss rules intact), the Kuroko code. Hidden 1280x720 window, Enhanced: pictures
+  right. 3,000-frame fingerprints unchanged: SS64 AEA96BFD898AFBC4, WR 168F515C436099C3.
+- Not checked: netplay, loading a savestate made as Deku, the training dummy, an ending as Deku.
+- A trap: rewriting health while the 一閃の極み duel runs freezes the duel. That is the test, not the game.
+
 ## Next
 
 1. Check the widescreen fixes in a window: SS64 stage culling and the black-bar hold; apply the culling

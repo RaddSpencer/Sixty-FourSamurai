@@ -1,6 +1,7 @@
 // Samurai Shodown 64 (MAME "sams64"): ROM layout, interrupt dispatch, and the functions N64Recomp
 // can't translate (listed as "ignored" in recomp/sams64.toml). Each one mirrors the original MIPS
 // code, described in the comments. Addresses are from NOTES.md, "The loaders" and "First recompile".
+#include "sprite_art.h"
 #include "sams_common.h"
 #include "../frontend/ui.h"
 #include "../input.h"
@@ -186,6 +187,178 @@ void game_damage_hook(recomp_context* ctx) {
     if (p >= 0 && (g_practice.health[p] || g_training_mode) && (int32_t)ctx->r3 <= 0) ctx->r3 = 1;
 }
 
+// ---------------------------------------------------------------- Deku and Dekuina as picks
+// On the character select: Haohmaru highlighted, Start held, then A = Deku (0D, Slash), B = Dekuina (0E, Bust).
+// The game has a hidden pick of its own: in a two-player game, D held on the character and C on the style sets the
+// player's words at 0x8005DC80 and 0x8005DC88, and as the select screens end func_80122D10 (state C7) keeps the real
+// pick at +4 / +A / +E of the character struct and puts Kuroko (0C style 1) in its place; the next select screen puts the
+// real pick back. Deku and Dekuina use the same route: the first word holds their id instead of 1. All of it is
+// decided from the game's own controls and kept in its RAM, so netplay and replays see the same thing.
+// Inside the game both are style 1: character 0D (Deku) and 0E (Dekuina), as in the one-player opponents' table;
+// their style 0 is Kuroko with an animal's model. So "Slash" and "Bust" are only what the select screen shows.
+// The struct: +0 character, +8 style (0 Slash, 1 Bust), +C colour. Hooks: recomp/sams64.toml; NOTES.md "Deku".
+static const uint32_t k_ss_hidden = 0x8005DC80u, k_ss_hidden2 = 0x8005DC88u;
+static uint32_t ss_deku_of(uint32_t player) {
+    const uint32_t v = player < 2 ? hw_read32(k_ss_hidden + 4 * player) : 0;
+    return v == 0x0D || v == 0x0E ? v : 0;
+}
+// The game's boss rules know 0D / 0E by number: Deku can't lose a match by rounds (only in the 一閃の極み duel), gets
+// MAX at low health in any round, loses draws, and his opponent has a third win box. Fine for the computer's Deku; a
+// picked one plays by the ordinary rules: where those rules read the character, the hooks below give them Haohmaru.
+int ss_deku_plain(uint64_t s) {
+    const uint32_t a = (uint32_t)s, p = a == 0x8003DBD0u ? 0 : a == 0x8003DEA8u ? 1 : 2;
+    const uint32_t c = ss_deku_of(p);
+    return c && hw_read16(a) == c && (hw_read16(a + 0x50) & 1);
+}
+void ss_deku_boxes_hook(recomp_context* ctx) {             // the win boxes: r19 the side's struct offset, r3 / r4 both sub ids
+    const uint32_t own = 0x8003DBD0u + (uint32_t)ctx->r19, other = own == 0x8003DBD0u ? 0x8003DEA8u : 0x8003DBD0u;
+    if (ss_deku_plain(own)) ctx->r3 = 0;
+    if (ss_deku_plain(other)) ctx->r4 = 0;
+}
+static uint32_t ss_select_player(recomp_context* ctx, gpr obj) { return (uint32_t)MEM_W(0x10, obj); }
+static uint16_t ss_pad(uint32_t p, int32_t off) {           // +A0 held, +A2 just pressed: A 10, B 20, C 40, D 80, Start 100
+    return (uint16_t)MEM_HU(off + 10 * (int32_t)p, (gpr)(int32_t)hw_read32(0x8006DA40u));
+}
+// func_80124954, choosing: r2 = the "A pressed" test's result (1 or -1). B confirms too, on Haohmaru with Start held.
+void ss_deku_confirm_hook(recomp_context* ctx) {
+    const uint32_t p = ss_select_player(ctx, ctx->r16);
+    if (p > 1 || hw_read32(0x8006A860u + 4 * p) != 0) return;
+    if ((ss_pad(p, 0xA0) & 0x100) && (ss_pad(p, 0xA2) & 0x20)) ctx->r2 = 1;
+}
+// func_80124954, the character confirmed (0x8006A860[player] = highlighted character, 0x8006A838 = random pick).
+void ss_deku_pick_hook(recomp_context* ctx) {
+    const uint32_t p = ss_select_player(ctx, ctx->r16);
+    if (p > 1) return;
+    if (ss_deku_of(p)) { hw_write32(k_ss_hidden + 4 * p, 0); hw_write32(k_ss_hidden2 + 4 * p, 0); }   // an earlier pick
+    if (hw_read32(0x8006A860u + 4 * p) != 0 || hw_read32(0x8006A838u + 4 * p) != 0) return;
+    const uint16_t held = ss_pad(p, 0xA0);
+    if (!(held & 0x100) || !(held & 0x30)) return;         // Start, and A or B
+    hw_write32(k_ss_hidden + 4 * p, held & 0x10 ? 0x0D : 0x0E);
+    hw_write32(k_ss_hidden2 + 4 * p, 1);
+}
+// func_80125B6C, the style step: chosen already (r2 = the "A or B pressed" test's result, 1 or -1).
+void ss_deku_style_hook(recomp_context* ctx) {
+    const uint32_t p = ss_select_player(ctx, ctx->r17);
+    if (const uint32_t c = ss_deku_of(p)) { hw_write32(0x8006A898u + 4 * p, c == 0x0E); ctx->r2 = 1; }
+}
+void ss_deku_beginner_hook(recomp_context* ctx) {          // Start held here means beginner mode: not for these
+    if (ss_deku_of(ss_select_player(ctx, ctx->r17))) ctx->r2 = 0;
+}
+void ss_deku_colour_hook(recomp_context* ctx) {            // A picks the side's own colour, B the other: the side's own
+    if (ss_deku_of(ss_select_player(ctx, ctx->r17))) ctx->r3 = 0x10;
+}
+// func_80122D10, state C7: r16 the player, r5 the character (0C) and r4 the style (1) about to be stored.
+void ss_deku_swap_hook(recomp_context* ctx) {
+    const uint32_t c = ss_deku_of((uint32_t)ctx->r16);     // (set for each side: the game's constants are outside its loop)
+    ctx->r5 = c ? c : 0x0C;
+    ctx->r4 = 1;
+}
+// Its two compares with 0C: both sides the same hidden character (different colours), and which sides to load.
+void ss_deku_same_hook(recomp_context* ctx) { if (ctx->r3 == 0x0D || ctx->r3 == 0x0E) ctx->r2 = ctx->r3; }
+void ss_deku_load_hook(recomp_context* ctx) {
+    ctx->r19 = 0x0C;
+    if (const uint32_t c = ss_deku_of((uint32_t)ctx->r16)) if (ctx->r2 == c) ctx->r19 = c;
+}
+// func_800E237C (struct a0, character a1) sets a character up. State C7 calls it with a constant 0C. The style step
+// calls it with the real pick, for the 3D figure that takes the portrait's place: there too it is the hidden one
+// (0x8006A840[player]: style picked), and ss_deku_restore_hook puts Haohmaru back before state C7 keeps the real pick.
+void ss_deku_init_hook(recomp_context* ctx) {
+    for (uint32_t p = 0; p < 2; p++) {
+        if ((uint32_t)ctx->r4 != k_ss_char[p]) continue;
+        const uint32_t c = ss_deku_of(p);
+        if (!c) return;
+        if (ctx->r5 == 0x0C) ctx->r5 = c;
+        else if (ctx->r5 == 0 && hw_read32(0x8006A868u + 4 * p) && hw_read8(0x8006A503u) == 1) { ctx->r5 = c; MEM_H(8, ctx->r4) = 1; }
+    }
+}
+// func_80122D10, the stage map's turn: it has just copied the shown style (0x8006A898) into both structs and is about
+// to load the figures' palettes: 0D / 0E have theirs under style 1.
+void ss_deku_map_hook(recomp_context* ctx) {
+    for (uint32_t p = 0; p < 2; p++) {
+        const uint32_t c = ss_deku_of(p);
+        const gpr s = (gpr)(int32_t)k_ss_char[p];
+        if (c && MEM_HU(0, s) == c) MEM_H(8, s) = 1;
+    }
+}
+void ss_deku_restore_hook(recomp_context* ctx) {           // func_80122D10, state C7, before its loop over both sides
+    for (uint32_t p = 0; p < 2; p++) {
+        const uint32_t c = ss_deku_of(p);
+        const gpr s = (gpr)(int32_t)k_ss_char[p];
+        if (!c || MEM_HU(0, s) != c) continue;
+        MEM_H(0, s) = 0;
+        MEM_H(8, s) = (int16_t)hw_read32(0x8006A898u + 4 * p);
+    }
+}
+
+// Later select screens (a versus winner staying on, the next one-player opponent, a continue). As they start (state 0)
+// or between one-player fights (state 6E), func_80122D10 gives a human side its kept pick back and clears the words.
+// But a fight's start has overwritten the kept pick (+4) with 0D / 0E, which has no portrait: garbage on the screen.
+// So: before its loop, the kept pick is Haohmaru again, with ours noted in the high byte of the kept style; after it,
+// the words are set again, so who stays on stays Deku. A new pick (ss_deku_pick_hook) or a computer side clears them.
+void ss_deku_keep_hook(recomp_context* ctx) {
+    for (uint32_t p = 0; p < 2; p++) {
+        const uint32_t c = ss_deku_of(p);
+        const gpr s = (gpr)(int32_t)k_ss_char[p];
+        if (!c || !(MEM_HU(0x50, s) & 1)) continue;
+        MEM_H(4, s) = 0;
+        MEM_H(0xA, s) = (int16_t)(c << 8 | (c == 0x0E));
+    }
+}
+void ss_deku_kept_hook(recomp_context* ctx) {
+    for (uint32_t p = 0; p < 2; p++) {
+        const gpr s = (gpr)(int32_t)k_ss_char[p];
+        const uint32_t c = MEM_HU(0xA, s) >> 8;
+        if (c != 0x0D && c != 0x0E) continue;
+        MEM_H(0xA, s) = c == 0x0E;
+        MEM_H(8, s) = c == 0x0E;
+        hw_write32(k_ss_hidden + 4 * p, c);
+        hw_write32(k_ss_hidden2 + 4 * p, 1);
+    }
+}
+// The select screens' drawn portrait and name (game.h sprite_picture): Haohmaru's are sprites 0C074 (16x16 tiles, with
+// 0C174, 16x3, below it; palette 0B player 1, 0C player 2) and 1AAB2 (4x8, player 1's at the left). For these picks:
+// portraits\deku.png / dekuina.png beside the exe (256x304; not part of the project: without them Haohmaru's portrait
+// stays), and the names of the game's own victory card for them: two of 5x12 tiles, only the last 5 rows different.
+#define SS_DEKU_NAME 0x1E7AC, 0x1E7AD, 0x18000, 0x18000, 0x18000,  0x1E7AE, 0x1E7AF, 0x1E7B0, 0x1E7B1, 0x18000, \
+                     0x1E7B2, 0x1E7B3, 0x1E7B4, 0x1E7B5, 0x1E7B6,  0x1E7B7, 0x1E7B8, 0x1E7B9, 0x1E7BA, 0x18000, \
+                     0x1E7BB, 0x1E7BC, 0x1E7BD, 0x1E7BE, 0x1E7BF,  0x1E7C0, 0x1E7C1, 0x1E7C2, 0x1E7C3, 0x1E7C4, \
+                     0x1E7C5, 0x1E7C6, 0x1E7C7, 0x1E7C8, 0x1E7C9
+static const uint32_t k_deku_name[2][60] = {
+    {SS_DEKU_NAME,  0x18000, 0x1E7CA, 0x1E7CB, 0x1E7CC, 0x18000,  0x18000, 0x1E7CD, 0x1E7CE, 0x1E7CF, 0x18000,
+     0x1E7D0, 0x1E7D1, 0x1E7D2, 0x1E7D3, 0x18000,  0x1E7D4, 0x1E7D5, 0x1E7D6, 0x1E7D7, 0x18000,  0x18000, 0x1E7D8, 0x1E7D9, 0x18000, 0x18000},
+    {SS_DEKU_NAME,  0x18000, 0x1E79B, 0x1E79C, 0x1E79D, 0x18000,  0x18000, 0x1E79E, 0x1E79F, 0x1E7A0, 0x1E7A1,
+     0x18000, 0x1E7A2, 0x1E7A3, 0x1E7A4, 0x1E7A5,  0x18000, 0x1E7A6, 0x1E7A7, 0x1E7A8, 0x1E7A9,  0x18000, 0x18000, 0x1E7AA, 0x1E7AB, 0x18000},
+};
+static const SpritePicture* ss_sprite_picture(uint32_t tile, int cols, int rows, int x, uint32_t pal) {
+    static SpritePicture face[2], name[2];
+    static const SpritePicture none;
+    static int face_ok[2] = {-1, -1}, name_ok[2] = {-1, -1};
+    if (tile != 0x0C074 && tile != 0x0C174 && tile != 0x1AAB2) return nullptr;
+    const uint32_t p = tile == 0x1AAB2 ? (x >= 200 || x < -256) : pal == 0x0C;    // (x wraps while a name slides in)
+    const uint32_t c = ss_deku_of(p);
+    if (!c || hw_read8(0x8006A503u) != 1) return nullptr;
+    const int i = c == 0x0E;
+    if (tile == 0x1AAB2 && cols == 4 && rows == 8) {
+        if (name_ok[i] < 0) name_ok[i] = sprite_art_tiles(k_deku_name[i], 5, 12, name[i]);
+        return name_ok[i] ? &name[i] : nullptr;
+    }
+    if (face_ok[i] < 0) face_ok[i] = sprite_art_load(i ? "portraits/dekuina.png" : "portraits/deku.png", 256, 304, face[i]);
+    if (!face_ok[i]) return nullptr;
+    if (tile == 0x0C074 && cols == 16 && rows == 16) return &face[i];
+    return tile == 0x0C174 && cols == 16 && rows == 3 ? &none : nullptr;
+}
+
+// The Moves page: the list has two sections per character, id * 2 + style (0 Slash, 1 Bust), for 00-0A; 1A / 1B are
+// Kuroko (0C style 1), 1C Deku, 1D Dekuina. Yuga and Gandara have none. Between a pick and the fight the struct
+// still holds Haohmaru for Deku, so the pick itself is asked first.
+static int ss_movelist_id(int player) {
+    const uint32_t s = k_ss_char[player & 1], c = hw_read16(s), style = hw_read16(s + 8) & 1;
+    const uint32_t deku = (hw_read16(s + 0x50) & 1) ? ss_deku_of(player & 1) : 0;
+    if (deku || (style && (c == 0x0D || c == 0x0E))) return (deku ? deku : c) == 0x0E ? 0x1D : 0x1C;
+    if (c <= 0x0A) return (int)(c * 2 + style);
+    return c == 0x0C && style ? 0x1B : -1;
+}
+
 // ---------------------------------------------------------------- training mode and the title-screen mode menu
 // (as Warriors Rage's: NOTES.md "Training mode", "Title-screen mode menu"; SS64's addresses from RAM dumps over
 // scripted attract, one- and two-player games, NOTES.md "SS64: training mode and the mode menu".)
@@ -309,7 +482,7 @@ const GameInfo g_game = {
     0,              // stage_flag_settle
     nullptr,        // setting_written
     ss_training_frame,
-    {0, 0},         // char_id_ram (no Moves page yet)
+    {0, 0},         // char_id_ram (ss_movelist_id instead)
     nullptr,        // remap_song
     nullptr,        // keep_music
     nullptr,        // character_of
@@ -341,6 +514,10 @@ const GameInfo g_game = {
     0x8006A503u, 0x8006A403u, 0,   // game_on_ram, credits_ram, credits_split_ram (shared)
     ss_hide_sprite,
     ss_versus_select_ready,
+    false,                      // fights_60fps
+    0,                          // game_on2_ram
+    ss_sprite_picture,
+    ss_movelist_id,
 };
 
 // The engine's shared pieces are in sams_common.h; these map SS64's addresses onto them.

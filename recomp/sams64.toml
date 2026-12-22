@@ -50,3 +50,117 @@ text = "    game_cull_hook(ctx);"
 func = "func_800E3618"
 before_vram = 0x800E3620
 text = "    game_damage_hook(ctx);"
+
+# Deku and Dekuina on the character select (games/sams64.cpp "Deku and Dekuina as picks", NOTES.md): Haohmaru picked
+# with Start held. They go through the game's own hidden pick (D on the character, C on the style in versus: Gandara),
+# which swaps the character in as the select screens end; these hooks give it our characters and skip the style step.
+[[patches.hook]]
+func = "func_80124954"
+before_vram = 0x80124AB0
+text = "    ss_deku_confirm_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80124954"
+before_vram = 0x80124BC8
+text = "    ss_deku_pick_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80125B6C"
+before_vram = 0x80125D74
+text = "    ss_deku_style_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80125B6C"
+before_vram = 0x80125D9C
+text = "    ss_deku_beginner_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80125B6C"
+before_vram = 0x80125F44
+text = "    ss_deku_colour_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80122D10"
+before_vram = 0x80123860
+text = "    ss_deku_swap_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80122D10"
+before_vram = 0x80123898
+text = "    ss_deku_same_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80122D10"
+before_vram = 0x8012390C
+text = "    ss_deku_load_hook(ctx);"
+
+[[patches.hook]]
+func = "func_800E237C"
+text = "    ss_deku_init_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80122D10"
+before_vram = 0x801237C4
+text = "    ss_deku_restore_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80122D10"
+before_vram = 0x801232EC
+text = "    ss_deku_map_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80122D10"
+before_vram = 0x80122E64
+text = "    ss_deku_keep_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80122D10"
+before_vram = 0x80123644
+text = "    ss_deku_keep_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80122D10"
+before_vram = 0x801236FC
+text = "    ss_deku_kept_hook(ctx);"
+
+# A picked Deku / Dekuina plays by the ordinary rules, not the boss ones (sams64.cpp, ss_deku_plain)
+[[patches.hook]]   # has this player won the match?
+func = "func_800D78F8"
+before_vram = 0x800D7900
+text = "    if (ss_deku_plain(ctx->r2)) ctx->r3 = 0;"
+
+[[patches.hook]]   # the round winner's camera
+func = "func_800D73B0"
+before_vram = 0x800D7654
+text = "    if (ss_deku_plain(ctx->r2)) ctx->r3 = 0;"
+
+[[patches.hook]]   # a button skips the winner's pose
+func = "func_800D7A68"
+before_vram = 0x800D7AFC
+text = "    if (ss_deku_plain(ctx->r2)) ctx->r3 = 0;"
+
+[[patches.hook]]   # MAX at low health
+func = "func_800E65C0"
+before_vram = 0x800E6654
+text = "    if (ss_deku_plain(ctx->r16)) ctx->r3 = 0;"
+
+[[patches.hook]]   # a draw
+func = "func_800D8AC8"
+before_vram = 0x800D8B40
+text = "    if (ss_deku_plain(ctx->r4)) ctx->r2 = 0;"
+
+[[patches.hook]]   # a draw
+func = "func_800D8AC8"
+before_vram = 0x800D8B68
+text = "    if (ss_deku_plain(ctx->r4 + 0x2D8)) ctx->r2 = 0;"
+
+[[patches.hook]]   # the win boxes
+func = "func_8012053C"
+before_vram = 0x801205A4
+text = "    ss_deku_boxes_hook(ctx);"
+
+[[patches.hook]]   # the win boxes
+func = "func_801206DC"
+before_vram = 0x80120744
+text = "    ss_deku_boxes_hook(ctx);"
+

@@ -52,6 +52,8 @@ recomp/kernel_funcs_*.txt
 recomp/music/
 recomp/tracks.ini
 recomp/tracks_*.ini
+# (artwork for the select screen: SNK's, the player's own copy)
+recomp/portraits/
 recomp/movelist.ini
 recomp/movelist_*.ini
 recomp/music_*/

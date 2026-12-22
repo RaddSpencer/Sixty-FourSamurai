@@ -18,7 +18,15 @@
 //            a netplay design where it stays outside the rollback (NOTES.md, "Sound board and rollback").
 //            "Identical" then means the game, the I/O board and the controls.
 // It prints what it found and stops the program.
+//
+//   SAMS_MOVETEST=N,K,file       tries many inputs from one moment (NOTES.md, "Deku and Dekuina": how their moves
+// were mapped). The machine is saved at frame N or soon after; then each line of the file is played for K frames
+// from that same state and the state is put back. The file's first line: the RAM halfwords to watch, "ADDR,ADDR,..."
+// (hex). The others: "name|steps" or "name|steps|picture folder", the steps as for --input-script with the frames
+// counted from the save. Prints "[mt] name" and then "+frame v v v" whenever a watched value changed.
 #include "savestate.h"
+#include "input.h"
+#include "video.h"
 #include "hw.h"
 #include "funcs.h"
 #include "netplay.h"
@@ -131,9 +139,80 @@ void finish() {
     exit(g.different ? 4 : 0);
 }
 
+struct MoveTest {
+    bool parsed = false, on = false;
+    uint32_t n = 0, k = 0;
+    std::vector<uint32_t> watch;
+    std::vector<std::string> name, steps, dir;
+    std::vector<uint16_t> last;
+    std::vector<uint8_t> state;
+    int cur = -1;
+    const void* site = nullptr; uint32_t sp = 0;
+} mt;
+void mt_parse() {
+    mt.parsed = true;
+    const char* e = getenv("SAMS_MOVETEST");
+    char file[260];
+    if (!e || sscanf(e, "%u,%u,%259s", &mt.n, &mt.k, file) != 3) return;
+    FILE* f = fopen(file, "rb");
+    if (!f) { fprintf(stderr, "[mt] can't read %s\n", file); return; }
+    char line[1024];
+    for (bool first = true; fgets(line, sizeof line, f); first = false) {
+        std::string l = line;
+        while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+        if (first) { for (const char* c = l.c_str(); *c; ) { char* end; mt.watch.push_back((uint32_t)strtoul(c, &end, 16)); c = *end ? end + 1 : end; } continue; }
+        const size_t a = l.find('|'), b = a == std::string::npos ? a : l.find('|', a + 1);
+        if (a == std::string::npos) continue;
+        mt.name.push_back(l.substr(0, a));
+        mt.steps.push_back(l.substr(a + 1, b == std::string::npos ? b : b - a - 1));
+        mt.dir.push_back(b == std::string::npos ? "" : l.substr(b + 1));
+    }
+    fclose(f);
+    mt.on = !mt.name.empty();
+}
+void mt_next() {
+    if (++mt.cur >= (int)mt.name.size()) { fprintf(stderr, "[mt] done, %zu tests\n", mt.name.size()); fflush(stderr); exit(0); }
+    // the steps' frames, from the save
+    std::string out; const std::string& in = mt.steps[mt.cur];
+    for (size_t p = 0; p < in.size(); ) {
+        size_t end = in.find(';', p); if (end == std::string::npos) end = in.size();
+        const size_t eq = in.find('=', p);
+        if (eq < end) out += std::to_string(atoi(in.c_str() + p) + mt.n) + in.substr(eq, end - eq) + ";";
+        p = end + 1;
+    }
+    input_set_script(out.c_str());
+    g_video_cfg.dump_dir = mt.dir[mt.cur].empty() ? nullptr : mt.dir[mt.cur].c_str();
+    mt.last.assign(mt.watch.size(), 0xDEAD);
+    fprintf(stderr, "[mt] %s\n", mt.name[mt.cur].c_str());
+}
+void mt_frame(void* ctx, const void* site, bool in_irq) {
+    const uint32_t frame = hw_frame_number(), sp = (uint32_t)((recomp_context*)ctx)->r29;
+    if (mt.cur < 0) {
+        if (frame < mt.n || in_irq) return;
+        mt.site = site; mt.sp = sp; mt.n = frame;
+        StateIO io{mt.state, true}; machine(io, ctx); mt.state.resize(io.pos);
+        fprintf(stderr, "[mt] saved at frame %u\n", frame);
+        mt_next();
+        return;
+    }
+    bool ch = false;
+    for (size_t i = 0; i < mt.watch.size(); i++) {
+        const uint16_t v = (uint16_t)(hw_read8(mt.watch[i]) << 8 | hw_read8(mt.watch[i] + 1));
+        ch |= v != mt.last[i]; mt.last[i] = v;
+    }
+    if (ch) {
+        fprintf(stderr, "+%u", frame - mt.n);
+        for (uint16_t v : mt.last) fprintf(stderr, " %04X", v);
+        fprintf(stderr, "\n");
+    }
+    if (frame < mt.n + mt.k || in_irq || site != mt.site || sp != mt.sp) return;
+    StateIO io{mt.state, false}; machine(io, ctx);
+    mt_next();
+}
+
 } // namespace
 
-bool savestate_skip_video(void) { return (g.on && g.novideo && g.phase == 2) || netplay_replaying(); }
+bool savestate_skip_video(void) { return (mt.on && mt.cur >= 0 && !g_video_cfg.dump_dir) || (g.on && g.novideo && g.phase == 2) || netplay_replaying(); }
 bool savestate_skip_sound(void) { return (g.on && g_nosound && g.phase == 2) || netplay_replaying(); }
 bool savestate_without_sound(void) { return g_nosound; }
 void savestate_machine(StateIO& io, void* recomp_ctx) { machine(io, recomp_ctx); }
@@ -144,6 +223,8 @@ bool savestate_pages_separate(void) { return g_pages_separate; }
 
 void savestate_frame(void* ctx, const void* site, bool in_irq) {
     if (!g.parsed) parse();
+    if (!mt.parsed) mt_parse();
+    if (mt.on) { mt_frame(ctx, site, in_irq); return; }
     if (!g.on) return;
     const uint32_t frame = hw_frame_number();
     const uint32_t sp = (uint32_t)((recomp_context*)ctx)->r29;

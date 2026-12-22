@@ -57,6 +57,7 @@ bool script_held(const char* name) {
 
 void input_set_script(const char* script) {
     g_use_script = true;
+    g_script.clear();
     std::string s = script;
     if (!s.empty() && s[0] == '@') {   // "@file": read the script from a file (long scripts)
         FILE* f = fopen(s.c_str() + 1, "rb");

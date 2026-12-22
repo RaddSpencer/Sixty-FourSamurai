@@ -333,6 +333,7 @@ std::string arrows(const std::string& in) {
 
 int current_id(void) {
     if (g_side == 2) return COMMON_ID;
+    if (g_game.movelist_id) return g_game.movelist_id(g_side ? 1 : 0);
     const uint32_t a = g_game.char_id_ram[g_side ? 1 : 0];
     if (!a) return -1;
     return hw_read8(a);
@@ -431,7 +432,7 @@ void refresh(void) {
 // The page is there when the game says where it keeps the characters' ids, or the list has common actions.
 int fe_movelist_available(void) {
     if (!g_loaded) load();
-    if (g_game.char_id_ram[0]) return 1;
+    if (g_game.char_id_ram[0] || g_game.movelist_id) return 1;
     for (const Character& c : g_chars) if (c.id == COMMON_ID) return 1;
     return 0;
 }

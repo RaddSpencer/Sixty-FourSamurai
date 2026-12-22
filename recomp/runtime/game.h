@@ -190,6 +190,12 @@ struct GameInfo {
     // game is on while either is 1, and in a Versus from the mode menu the side whose byte drops after a match is the
     // loser, who rejoins for the next one (setting versus_reselect; input.cpp). 0: game_on_ram covers the whole game.
     uint32_t game_on2_ram;
+    // A picture to draw in a sprite's place, with its position, zoom, depth and fades (video.cpp; sprite_art.h). tile,
+    // cols, rows as for hide_sprite; x = its left edge, pal its palette bank. nullptr: the sprite itself. Picture only.
+    const struct SpritePicture* (*sprite_picture)(uint32_t tile, int cols, int rows, int x, uint32_t pal);
+    // The section of the move list ([character XX]) for a player's character, -1 for none, where the character id
+    // alone doesn't tell (SS64: the style is a byte of its own). nullptr: the byte at char_id_ram.
+    int (*movelist_id)(int player);
 };
 
 // The practice options, set by the pause menu. timer: 1 = the fight clock and the select screen's timer stand
