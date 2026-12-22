@@ -41,7 +41,11 @@ struct Audio {
 struct Track { bool decoding = false, failed = false, reported = false; std::shared_ptr<const Audio> pcm; std::string path; };
 std::mutex g_mu;
 std::map<int, Track> g_tracks;              // by song number; + ARRANGED for the song's arranged file (NNa.*)
-constexpr int ARRANGED = 0x1000;
+constexpr int ARRANGED = 0x10000;
+// Files for single sounds (music_effect_request): "81B9.mp3" and the like, by request number in g_tracks (0x8000 up).
+bool g_effects_listed = false;
+int g_effect = -1;                          // the sound's file playing now, beside the song (emulation thread only)
+size_t g_effect_pos = 0;
 
 // What plays now (emulation thread only).
 int g_song = -1;                            // the track (g_tracks key) standing in for a song, -1 = none
@@ -331,12 +335,13 @@ void start_decoding(int song, const std::string& path) {
             if (ok) t.pcm = pcm;
         }
         const size_t n = pcm->pcm.size() / 2;
+        const char* kind = (song & 0x8000) ? "sound" : "song";
         if (ok && pcm->loop_end)
-            fprintf(stderr, "[music] song %02X: %s, %d:%02d (%zu samples), loops %zu-%zu\n", song & 0xFF, path.c_str(),
+            fprintf(stderr, "[music] %s %02X: %s, %d:%02d (%zu samples), loops %zu-%zu\n", kind, song & 0xFFFF, path.c_str(),
                     (int)(n / 44100 / 60), (int)(n / 44100 % 60), n, pcm->loop_start, pcm->loop_end);
-        else if (ok) fprintf(stderr, "[music] song %02X: %s, %d:%02d (%zu samples), plays once\n", song & 0xFF, path.c_str(),
+        else if (ok) fprintf(stderr, "[music] %s %02X: %s, %d:%02d (%zu samples), plays once\n", kind, song & 0xFFFF, path.c_str(),
                              (int)(n / 44100 / 60), (int)(n / 44100 % 60), n);
-        else fprintf(stderr, "[music] song %02X: can't play %s (%s)\n", song & 0xFF, path.c_str(), why.c_str());
+        else fprintf(stderr, "[music] %s %02X: can't play %s (%s)\n", kind, song & 0xFFFF, path.c_str(), why.c_str());
         CoUninitialize();
     }).detach();
 }
@@ -365,7 +370,43 @@ int resolve(int song) {
     return t.path.empty() || t.failed ? -1 : song;
 }
 
+// The files named after a sound, looked for once and decoded at once: a jingle can't wait for its decoding.
+void list_effects() {
+    g_effects_listed = true;
+    const std::string dir = fe_music_dir();
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA((dir + "\\????*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        const char* n = fd.cFileName;
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || strlen(n) < 5 || !strchr(". -_", n[4])) continue;
+        if (strspn(n, "0123456789ABCDEFabcdef") != 4) continue;
+        const int req = (int)strtol(std::string(n, 4).c_str(), nullptr, 16);
+        if (req < 0x8000) continue;
+        Track& t = g_tracks[req];
+        if (!t.path.empty()) continue;
+        t.path = dir + "\\" + n;
+        t.decoding = true;
+        start_decoding(req, t.path);
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+}
+
 } // namespace
+
+bool music_effect_request(int req) {
+    if (req < 0x8000 || !fe_arranged()) return false;
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (!g_effects_listed) list_effects();
+    auto it = g_tracks.find(req);
+    if (it == g_tracks.end() || !it->second.pcm) return false;   // no file, or not ready: the board's own sound
+    g_effect = req;
+    g_effect_pos = 0;                                            // past the silence an album track starts with
+    const Pcm& p = it->second.pcm->pcm;
+    while (g_effect_pos + 1 < p.size() / 2 && std::abs(p[g_effect_pos * 2]) < 33 && std::abs(p[g_effect_pos * 2 + 1]) < 33) g_effect_pos++;
+    if (logreq()) fprintf(stderr, "[music %u] sound %04X: the file plays\n", hw_frame_number(), req);
+    return true;
+}
 
 bool music_request(int song) {
     if (!fe_arranged()) { stop(); return false; }
@@ -388,7 +429,24 @@ bool music_has_file(int song) {
 
 void music_fade(void) { if (g_song >= 0) g_fading = true; }
 
+static void effect_mix(int16_t* stereo, int frames) {
+    if (g_effect < 0) return;
+    std::shared_ptr<const Audio> a;
+    { std::lock_guard<std::mutex> lk(g_mu); a = g_tracks[g_effect].pcm; }
+    const size_t end = a ? a->pcm.size() / 2 : 0;
+    const float level = std::clamp(fe_arranged_volume(), 0, 100) / 100.0f;
+    for (int i = 0; i < frames; i++) {
+        if (g_effect_pos >= end) { g_effect = -1; return; }     // sounds play once, whatever their loop tags
+        for (int c = 0; c < 2; c++) {
+            const int v = stereo[i * 2 + c] + (int)(a->pcm[g_effect_pos * 2 + c] * level);
+            stereo[i * 2 + c] = (int16_t)std::clamp(v, -32768, 32767);
+        }
+        g_effect_pos++;
+    }
+}
+
 void music_mix(int16_t* stereo, int frames) {
+    effect_mix(stereo, frames);
     if (g_song < 0) return;
     if (!g_pcm) {                              // still decoding?
         std::lock_guard<std::mutex> lk(g_mu);

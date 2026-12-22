@@ -1,0 +1,35 @@
+# Samurai Shodown 64: Warriors Rage soundtrack: loop points in samples at 44.1 kHz (tools/set_loop_tags.py). Length 0: plays once, as the arcade does.
+# exact: the arcade song's own loop, found in the recording. similar: an arranged track, the closest repeat of the passage.
+00.mp3 | 2745449 | 3810377   # similar 62.255s + 86.403s
+00o.mp3 | 4010778 | 3925361   # exact 90.947s + 89.010s
+01.mp3 | 4766710 | 6482814   # similar 108.089s + 147.003s
+01o.mp3 | 1174414 | 6082750   # exact 26.631s + 137.931s
+02.mp3 | 1889631 | 2923299   # similar 42.849s + 66.288s
+02o.mp3 | 4621532 | 4746401   # exact 104.797s + 107.628s
+03.mp3 | 2882488 | 5805936   # similar 65.363s + 131.654s
+03o.mp3 | 3044771 | 4644774   # exact 69.042s + 105.324s
+04.mp3 | 2034048 | 4747406   # similar 46.124s + 107.651s
+04o.mp3 | 937799 | 4745805   # exact 21.265s + 107.615s
+05.mp3 | 0 | 8273616   # from the top again 187.610s: nothing in this arrangement repeats closely enough
+05o.mp3 | 4617779 | 5176632   # exact 104.712s + 117.384s
+06.mp3 | 0 | 10303656   # from the top again 233.643s: nothing in this arrangement repeats closely enough
+06o.mp3 | 1616884 | 5831520   # exact 36.664s + 132.234s
+07.mp3 | 0 | 7390235   # from the top again 167.579s: nothing in this arrangement repeats closely enough
+07o.mp3 | 1760458 | 6264351   # exact 39.920s + 142.049s
+08.mp3 | 2743741 | 3076604   # exact 62.216s + 69.764s
+09.mp3 | 0 | 7944820   # from the top again 180.155s: nothing in this arrangement repeats closely enough
+09o.mp3 | 1105714 | 5557856   # exact 25.073s + 126.028s
+0A.mp3 | 205663 | 1153713   # the repeat inside the file; the arcade loops later (103.8 s) than the file is long 4.664s + 26.161s
+0B.mp3 | 234860 | 3416908   # exact 5.326s + 77.481s
+0E.mp3 | 6036484 | 6612860   # similar 136.882s + 149.951s
+0Eo.mp3 | 2929213 | 7454402   # exact 66.422s + 169.034s
+11.mp3 | 132638 | 4838279   # exact 3.008s + 109.712s
+12.mp3 | 1673657 | 4684325   # exact 37.951s + 106.221s
+13.mp3 | 5425114 | 2646049   # similar 123.018s + 60.001s
+13o.mp3 | 3500782 | 2644673   # exact 79.383s + 59.970s
+14.mp3 | 242640 | 476991   # a repeat inside the file; the arcade loop is longer than the file 5.502s + 10.816s
+15.mp3 | 124287 | 141657   # a steady sound, closest join; the arcade loop is longer than the file 2.818s + 3.212s
+16.mp3 | 0 | 0   # plays once
+1A.mp3 | 0 | 0   # plays once
+1B.mp3 | 0 | 0   # plays once
+81B9.mp3 | 0 | 0   # plays once (the jingle after a match)

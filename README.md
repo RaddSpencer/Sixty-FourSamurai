@@ -188,6 +188,9 @@ voices are the arcade's own.
   the game, named by song number in two hex digits: `05.mp3`, `0A.flac`, … (MP3, WAV, FLAC, AAC / M4A or WMA).
 - **Arranged**: the same, but a song that also has an arranged file (`05a.mp3`) plays that instead.
 
+A file named after a sound's four-digit number plays in place of that sound: Warriors Rage's jingle after a match
+is `81B9.mp3`. Online play keeps the board's.
+
 Songs without a file play the board's own. `tracks.ini` (`tracks_sams64_2.ini` for Warriors Rage) names the
 songs and can be edited. **Use character themes in Arcade Mode** plays the opponent's theme in one-player
 fights, as Versus does.

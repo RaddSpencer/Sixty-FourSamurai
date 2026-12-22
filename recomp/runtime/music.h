@@ -16,6 +16,10 @@ bool music_request(int song);
 // Whether the player has a file for song `song` (and the arranged soundtrack is on). For songs the game
 // doesn't have: Warriors Rage's extra character themes (games/sams64_2.cpp, wr_remap_song).
 bool music_has_file(int song);
+// The game asked for a single sound, request 80 00 or up (effects, voices, the jingle after a match). True: the
+// music folder has a file named after the request in four hex digits (81B9.mp3), which plays once beside the
+// song, so the board should not play it.
+bool music_effect_request(int req);
 // The game asked the board to fade its music out (00 8x).
 void music_fade(void);
 // Mix the playing file into one frame's worth of the game's sound (interleaved stereo, 44.1 kHz).

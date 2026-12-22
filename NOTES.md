@@ -2458,6 +2458,17 @@ reading its name in the fight (09 by elimination); 0B on the select grid is the 
   the list; 0D, 0E and Jet Black are the weakest matches. Not checked by ear.
 - `music.cpp` blends the 10 ms before the loop's end into the 10 ms before its start, so the seam can't click.
 
+- Warriors Rage's list is `tools/data/music_loops_sams64_2.txt`. The board's loop lengths come from the song data; the 15
+  recordings long enough to hold them repeat at those lengths. 0A, 14 and 15 are shorter than the arcade's loop: a repeat inside the file.
+  Arrangements 05, 06, 07 and 09 (Puppet Master) have no close repeat, so they start again from the top.
+- Warriors Rage's Victory jingle is no song but the sound request `81 B9`, asked for about 1 s after a match is won, whoever
+  wins (the board's recording matches the album track at .98). `music_effect_request` plays a file named after such a
+  request (`81B9.mp3`) once, beside the song; not in online play or the jukebox.
+
+- `tools/trim_lead.py LIST FOLDER` cuts the silence album tracks start with (about 0.4 s) without re-encoding and moves
+  the list's loop points. Used on both games' files (2026-12-22), Warriors Rage's with `11.mp3=0.380 12.mp3=0.384` (those start with the end of the
+  track before). `music_effect_request` also skips silence at a sound file's start.
+
 ### Achievements (`achievements.cpp`; the list is `docs/ACHIEVEMENTS.md`)
 - They only read RAM, once a frame. The game's file fills in `AchMatch`; the rules are shared.
 - SS64: struct flags +0x50 bit 0 human / bit 1 computer, +0x12 rounds won, +0x204 health; 0x8006A4C0 = fights won, up by

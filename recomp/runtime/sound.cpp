@@ -400,6 +400,9 @@ extern "C" void sound_main_write(uint32_t pa, uint32_t v, uint32_t mask) {
                     main_latch[0] = req;
                 }
             }
+            // A sound with a file of its own (81B9.mp3): the board isn't asked. Online play keeps the board's, as a
+            // request that a rollback adds late goes straight to the board.
+            if (!netplay_active() && music_effect_request(req)) return;
             if ((req >> 8) == 0x01) { if (music_request(req & 0xFF)) main_latch[0] = 0x0081; }
             else if (is_music_fade(req)) music_fade();
             if (g_running) g_cpu.set_input_line(v53::V53A::LINE_IRQ5, true);
