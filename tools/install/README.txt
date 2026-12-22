@@ -2,7 +2,7 @@
 {display}
 {repo}
 
-This is a beta: the first public test of {product}, an unofficial PC version of the Hyper Neo Geo 64 arcade games
+This is a beta of {product}, an unofficial PC version of the Hyper Neo Geo 64 arcade games
 Samurai Shodown 64 and Samurai Shodown 64 Warriors Rage. It is made by recompiling the arcade code to run natively on
 Windows, with widescreen, enhanced graphics, controller support, an arranged-soundtrack option and online play.
 
@@ -12,34 +12,47 @@ This download contains NO game data. You need your own copies of the arcade ROM 
 WHAT YOU NEED
 -------------
 - Windows 10 or 11, 64-bit, and a graphics card with Direct3D 11.
-- About 2 GB of free space while Setup builds the games (about 600 MB once installed).
+- About 2 GB of free space while the games are built (about 600 MB once installed).
 - The ROM sets, as MAME names them:
     sams64.zip      Samurai Shodown 64
     sams64_2.zip    Samurai Shodown 64 Warriors Rage
     hng64.zip       the Hyper Neo Geo 64 system files (BIOS), needed by both
-  One game's zip is enough; put the others in the same folder and Setup builds both games.
-  Setup checks every file in them against the known good dumps and says which are missing or different.
+  One game's zip is enough; put the others in the same folder and both games are built.
+  Every file in them is checked against the known good dumps, and you are told which are missing or different.
 
 
-INSTALLING
-----------
-1. Unzip this whole folder anywhere (Setup needs the "files" folder next to it).
-2. Run Setup.exe. Choose your sams64.zip or sams64_2.zip and a folder to install to.
-3. Press Install. Setup builds each game from your ROMs on your own PC: this takes a few minutes per game.
-   It then starts each game once, unseen, to check that it runs.
-4. Shortcuts named "Samurai Shodown 64" and "Samurai Shodown 64 Warriors Rage" go on the Start menu (and the
-   desktop if you ask).
+TWO WAYS TO PLAY
+----------------
+Unzip this whole folder first, anywhere of your own (not Program Files). Both ways need the "files" folder.
 
-Setup needs no administrator rights and writes only to the folder you choose, your Start menu / desktop
-shortcuts and the Apps list entry for uninstalling. It never connects to the internet.
+A. INSTALL: run Setup.exe. Choose your sams64.zip or sams64_2.zip and a folder to install to, then press Install.
+   Shortcuts go on the Start menu (and the desktop if you ask). To update, install into the same folder: your settings
+   and saves are kept. To uninstall: Windows Settings > Apps > {product} > Uninstall, or run Uninstall.exe in the
+   install folder. It asks whether to keep your settings and saves.
 
-To uninstall: Windows Settings > Apps > {product} > Uninstall, or run Uninstall.exe in the install folder.
-It asks whether to keep your settings and saves.
+B. WITHOUT INSTALLING: run SixtyFourSamurai.exe, choose Set Up from Your ROMs and pick your ROM sets, then press a game's
+   button. Everything it makes goes into the recompdata folder next to it: the games, settings, saves and logs. Delete
+   the folder to remove it all.
+
+Either way the games are built from your ROMs on your own PC, which takes a few minutes per game, and each is started
+once, unseen, to check that it runs. No administrator rights are needed, and building never uses the internet.
+
+This download also works with RecompLauncher (https://recomplauncher.com), which sets the games up and starts them
+from its own pages. It uses way B by itself.
+
+
+DOWNLOADING MUSIC AND ART
+-------------------------
+The games can play music files in place of the arcade's songs, and show portraits for Deku and Dekuina. None of these
+files come with this download. "Download Music and Art" in SixtyFourSamurai.exe fetches them from mega.nz (about 260 MB
+for both games) and unpacks them into the games' folders. Files that are already there are kept. It never downloads
+anything by itself. "Edit Download Locations" opens each game's ini file (sams64.ini, sams64_2.ini), for other
+addresses (a direct link to a .zip, or a mega.nz file link) or other folders.
 
 
 ABOUT ANTIVIRUS WARNINGS
 ------------------------
-Setup.exe and the games are not code-signed (signing costs money every year), and each game is compiled on your
+The programs here and the games are not code-signed (signing costs money every year), and each game is compiled on your
 own PC, so it is new to every antivirus. Windows SmartScreen may say "Windows protected your PC": choose
 "More info", then "Run anyway". Every file of this download is listed in SHA256SUMS.txt; compare them with the
 release page if you want to be sure your copy is the one that was published. The full source is in files\source
@@ -87,8 +100,8 @@ Only controller input and timing information travel between the two PCs. Nothing
 player can run code, change files or change anything outside the game being played.
 
 
-FILES IN THE INSTALL FOLDER
----------------------------
+FILES IN THE GAMES' FOLDER
+--------------------------
   SamuraiShodown64.exe, SamuraiShodown64WR.exe    the games
   settings.ini        your settings (both games)
   controls.ini        keys, controller buttons; the comments at its top explain it
@@ -109,7 +122,7 @@ KNOWN GAPS IN THIS BETA
 REPORTING A PROBLEM
 -------------------
 Open an issue at {repo}
-Say which game, what you did and what happened, and attach the game's .log file from the install folder
+Say which game, what you did and what happened, and attach the game's .log file from the games' folder
 (and the other player's, for online problems).
 
 

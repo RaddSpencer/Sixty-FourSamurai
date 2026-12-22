@@ -28,6 +28,7 @@ again), and leaves out every game that this version already built. The launcher 
 Everything is written under <dest>/_build (removed afterwards) and <dest>; the source folder is only read.
 """
 import argparse
+import array
 import concurrent.futures
 import ctypes
 import hashlib
@@ -508,6 +509,23 @@ def link(game, build, clangxx, objs, exe):
     # not packed: a compressed or symbol-less exe is what malware looks like to antivirus heuristics.
     run([clangxx, "-O2", "-static", "-mwindows", "@" + rsp, "-o", exe] + ["-l" + l for l in LIBS], build,
         "Linking the game")
+    set_checksum(exe)
+
+
+def set_checksum(exe):
+    """Fill in the exe's checksum field, which this linker leaves at 0 (Microsoft's own programs all have it; a
+    zero is one of the small things antivirus heuristics count). The same sum as Windows' CheckSumMappedFile."""
+    with open(exe, "r+b") as f:
+        b = bytearray(f.read())
+        at = int.from_bytes(b[0x3C:0x40], "little") + 0x58
+        b[at:at + 4] = bytes(4)
+        n = len(b)
+        words = array.array("H", bytes(b) + bytes(n & 1))
+        s = sum(words)
+        while s >> 16:
+            s = (s & 0xFFFF) + (s >> 16)
+        f.seek(at)
+        f.write((s + n).to_bytes(4, "little"))
 
 
 def our_exes(dest):
@@ -657,7 +675,8 @@ def main():
         f"jobs={jobs} python={sys.executable}")
 
     progress(1, "Preparing")
-    check_dest(dest)
+    if not a.update:                             # (--update: the launcher's own folder, where RecompLauncher may put saves back)
+        check_dest(dest)
     if a.update:
         # what is wanted: the games given (told by file name; a zip under another name is always read), and those there
         stamps = {g: source_stamp(g) for g in GAME_ROMS}

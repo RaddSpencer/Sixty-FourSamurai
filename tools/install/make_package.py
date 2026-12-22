@@ -5,9 +5,9 @@ Make the Setup download (developer machine only):
     python tools/install/make_package.py     -> dist/<name>/ and dist/<name>.zip  (name from product.py)
     python tools/install/make_package.py --launcher recomp      only builds the launcher, into that folder (tests)
 
-It makes two downloads with the same files folder: <name>-Setup.zip (Setup.exe, which installs) and
-<name>-Windows-x64.zip (SixtyFourSamurai.exe, nothing to install: it builds the games into its own folder and plays
-them; the one RecompLauncher takes, with recomplauncher.json at its top).
+It makes one download, <name>-Windows-x64.zip, for both ways to play: Setup.exe installs the games; SixtyFourSamurai.exe
+builds them into its own folder and plays them, with nothing to install. RecompLauncher uses that second way, from
+recomplauncher.json at the top. One zip, because RecompLauncher takes one file per system from a release.
 
 The package holds Setup.exe, a trimmed Python, a trimmed 64-bit clang++, the N64Recomp translator and this
 project's source (tracked files only, and only what the Samurai Shodown 64 builds need). It holds NO ROM data and
@@ -23,7 +23,7 @@ Against false virus alarms (the package is not code-signed): every exe gets a ve
 asks for no administrator rights, and an icon; nothing is packed or compressed inside the zip's own deflate; Setup
 writes only into the folder the player chooses, the per-user Apps list and shortcuts; the uninstaller runs from a
 copy in the temp folder instead of deleting itself with a script; Python's own signed exe and DLLs are shipped
-untouched; and SHA256SUMS.txt lists every file so a download can be checked.
+untouched; every exe made here has its checksum field filled in; and SHA256SUMS.txt lists every file so a download can be checked.
 
 Adapted from ReBuriki's tools/install/make_package.py (https://github.com/QuietClubGames/ReBuriki, MIT License),
 itself from ReLayer's (Copyright (c) 2026 The ReLayer project, MIT License). The names (product, exes, version,
@@ -32,6 +32,7 @@ publisher) are in product.py.
 import hashlib
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import zipfile
@@ -40,11 +41,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import product  # noqa: E402
+from build_from_rom import set_checksum  # noqa: E402
 
 DIST = os.path.join(ROOT, "dist")
-NAME = product.PRODUCT.replace(" ", "").replace("-", "") + "-" + product.VERSION_LABEL.replace(" ", "-") + "-Setup"
-# RecompLauncher picks a release's file by the system in its name
-PORTABLE = NAME[:-len("Setup")] + "Windows-x64"
+NAME = product.PRODUCT.replace(" ", "").replace("-", "") + "-" + product.VERSION_LABEL.replace(" ", "-") + "-Windows-x64"
+# (RecompLauncher picks a release's file by the system in its name)
 LAUNCHER = product.PRODUCT.replace(" ", "").replace("-", "") + ".exe"
 OUT = os.path.join(DIST, NAME)
 FILES = os.path.join(OUT, "files")
@@ -238,6 +239,7 @@ def build_setup_exe(tc, ico, out):
                            exe_resource(tc, tmp, ico, product.PRODUCT + " Setup", "Setup.exe"),
                            "-o", os.path.join(out, "Setup.exe"), "-lcomctl32", "-lcomdlg32", "-lshell32", "-lole32",
                            "-luuid", "-lgdi32", "-luser32", "-ladvapi32"])
+    set_checksum(os.path.join(out, "Setup.exe"))
 
 
 def build_launcher(tc, ico, out):
@@ -247,7 +249,8 @@ def build_launcher(tc, ico, out):
                            "-municode", "-mwindows", "-Wall", "-I", tmp, os.path.join(HERE, "launcher.cpp"),
                            exe_resource(tc, tmp, ico, product.PRODUCT, LAUNCHER),
                            "-o", os.path.join(out, LAUNCHER), "-lcomctl32", "-lcomdlg32", "-lshell32", "-lole32",
-                           "-luuid", "-lgdi32", "-luser32", "-ladvapi32", "-lwinhttp", "-lwindowscodecs"])
+                           "-luuid", "-lgdi32", "-luser32", "-ladvapi32", "-lwinhttp", "-lbcrypt", "-lwindowscodecs"])
+    set_checksum(os.path.join(out, LAUNCHER))
 
 
 def package_source(ico):
@@ -316,6 +319,27 @@ UTF8_MANIFEST = b"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 """
 
 
+def version_block(what, exe, name, copyright):
+    """A version resource as bytes (VS_VERSIONINFO), for an exe that is already linked."""
+    def node(key, value=b"", text=False, children=()):
+        pad = lambda b: b + bytes(-len(b) % 4)
+        body = pad(bytes(6) + (key + "\0").encode("utf-16le")) + value
+        for c in children:
+            body = pad(body) + c
+        size = len(value) // 2 if text else len(value)
+        return len(body).to_bytes(2, "little") + size.to_bytes(2, "little") + int(text).to_bytes(2, "little") + body[6:]
+    n = [int(x) for x in (product.VERSION.split(".") + ["0", "0", "0"])[:4]]
+    ms, ls = n[0] << 16 | n[1], n[2] << 16 | n[3]
+    fixed = struct.pack("<13I", 0xFEEF04BD, 0x10000, ms, ls, ms, ls, 0x3F, 0, 0x40004, 1, 0, 0, 0)
+    strings = [("CompanyName", product.PUBLISHER), ("FileDescription", what), ("FileVersion", product.VERSION_LABEL),
+               ("InternalName", name), ("LegalCopyright", copyright), ("OriginalFilename", exe), ("ProductName", name),
+               ("ProductVersion", product.VERSION_LABEL)]
+    table = node("040904B0", text=True, children=[node(k, (v + "\0").encode("utf-16le"), True) for k, v in strings])
+    return node("VS_VERSION_INFO", fixed, children=[
+        node("StringFileInfo", text=True, children=[table]),
+        node("VarFileInfo", text=True, children=[node("Translation", struct.pack("<2H", 0x409, 1200))])])
+
+
 def add_utf8_manifest(exe):
     """Give an exe a manifest that makes its file paths UTF-8 (Windows 10 1903 and later). N64Recomp turns
     paths into narrow strings and stops on a folder name with letters outside the PC's code page (an install
@@ -333,6 +357,9 @@ def add_utf8_manifest(exe):
         sys.exit(f"can't open {exe} to add its manifest (error {ctypes.get_last_error()})")
     RT_MANIFEST, ID, LANG_EN_US = 24, 1, 0x0409
     ok = k.UpdateResourceW(h, RT_MANIFEST, ID, LANG_EN_US, UTF8_MANIFEST, len(UTF8_MANIFEST))
+    v = version_block("N64Recomp: MIPS to C translator (built for %s)" % product.PRODUCT, "N64Recomp.exe", "N64Recomp",
+                      "Copyright (c) 2024 Wiseguy. MIT License.")
+    ok = ok and k.UpdateResourceW(h, 16, ID, LANG_EN_US, v, len(v))          # 16: RT_VERSION
     if not k.EndUpdateResourceW(h, not ok) or not ok:
         sys.exit(f"can't add the manifest to {exe} (error {ctypes.get_last_error()})")
 
@@ -344,6 +371,7 @@ def package_n64recomp():
         sys.exit("third_party/N64Recomp/build/N64Recomp.exe is missing: build N64Recomp first")
     copy(exe, os.path.join(dst, "N64Recomp.exe"))
     add_utf8_manifest(os.path.join(dst, "N64Recomp.exe"))
+    set_checksum(os.path.join(dst, "N64Recomp.exe"))
     copy(os.path.join(N64RECOMP, "include", "recomp.h"), os.path.join(dst, "recomp.h"))
     copy(os.path.join(N64RECOMP, "LICENSE"), os.path.join(dst, "LICENSE.txt"))
 
@@ -402,10 +430,8 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--launcher":
         build_launcher(tc, make_icon(), os.path.abspath(sys.argv[2]))
         return
-    portable = os.path.join(DIST, PORTABLE)
-    for d in (OUT, portable):
-        if os.path.isdir(d):
-            shutil.rmtree(d)
+    if os.path.isdir(OUT):
+        shutil.rmtree(OUT)
     os.makedirs(FILES)
     ico = make_icon()
     build_launcher(tc, ico, OUT)
@@ -415,18 +441,12 @@ def main():
     package_n64recomp()
     package_art()
     licenses()
-    # the portable download: the same, with the launcher in Setup's place
-    shutil.copytree(OUT, portable)
-    copy(os.path.join(ROOT, "recomplauncher.json"), os.path.join(portable, "recomplauncher.json"))
-    readme("README-portable.txt", portable)
-    # Setup's copy of the launcher goes into files: it installs it with the games
-    shutil.move(os.path.join(OUT, LAUNCHER), os.path.join(FILES, LAUNCHER))
+    copy(os.path.join(ROOT, "recomplauncher.json"), os.path.join(OUT, "recomplauncher.json"))
     build_setup_exe(tc, ico, OUT)
     readme("README.txt", OUT)
     shutil.rmtree(os.path.join(DIST, "obj"), ignore_errors=True)
-    for d in (OUT, portable):
-        checksums(d)
-        write_zip(d)
+    checksums(OUT)
+    write_zip(OUT)
 
 
 if __name__ == "__main__":

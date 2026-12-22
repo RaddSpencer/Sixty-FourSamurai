@@ -10,6 +10,7 @@
  *
  * Layout of the Setup folder (made by tools/install/make_package.py):
  *     Setup.exe
+ *     SixtyFourSamurai.exe  the launcher: installed with the games, or used as it is without Setup
  *     files/python/      Python (standard library only)
  *     files/clang/       64-bit clang++ + linker + Windows and C++ headers/libraries
  *     files/n64recomp/   N64Recomp.exe (the MIPS-to-C translator) and its recomp.h
@@ -437,10 +438,10 @@ static void register_uninstall(const wchar_t *dest, const wchar_t *exe) {
     RegCloseKey(k);
 }
 
-/* The launcher (files\\<P_LAUNCHER>) goes next to the games: it plays them and downloads their extra music and art. */
+/* The launcher (<P_LAUNCHER>, next to Setup.exe) goes next to the games: it plays them and downloads their extra music and art. */
 static int install_launcher(const wchar_t *dest) {
     wchar_t from[MAX_PATH], to[MAX_PATH], art_from[MAX_PATH], art_to[MAX_PATH];
-    path_join(from, g_files, P_LAUNCHER);
+    path_join(from, g_setup_dir, P_LAUNCHER);
     path_join(to, dest, P_LAUNCHER);
     path_join(art_from, g_files, L"title_art.png");
     path_join(art_to, dest, L"title_art.png");

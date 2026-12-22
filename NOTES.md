@@ -2469,6 +2469,11 @@ reading its name in the fight (09 by elimination); 0B on the select grid is the 
   the list's loop points. Used on both games' files (2026-12-22), Warriors Rage's with `11.mp3=0.380 12.mp3=0.384` (those start with the end of the
   track before). `music_effect_request` also skips silence at a sound file's start.
 
+- Downloads from MEGA (2026-12-22): the ini files have mega.nz links. MEGA has no direct links, so `launcher.cpp` (`Mega`) asks
+  its API for the file's temporary address, decrypts it (AES-128-CTR, key after the #) and checks MEGA's checksum. One-file
+  links only. Tested with the real links: 50 + 2 + 33 files, identical to the originals. MEGA limits free downloads per
+  connection (error 509, reported as such). A new pack needs a new link in `tools/data/sams64*.ini`.
+
 ### Achievements (`achievements.cpp`; the list is `docs/ACHIEVEMENTS.md`)
 - They only read RAM, once a frame. The game's file fills in `AchMatch`; the rules are shared.
 - SS64: struct flags +0x50 bit 0 human / bit 1 computer, +0x12 rounds won, +0x204 health; 0x8006A4C0 = fights won, up by
@@ -2488,6 +2493,18 @@ reading its name in the fight (09 by elimination); 0B on the select grid is the 
 - RecompLauncher can't show a button of our own (its `actions` only open or clear folders), so its settings page has "Show
   the games' own launcher", which brings up ours with the download button.
 - Under RecompLauncher (`RECOMPLAUNCHER`) errors are not shown in message boxes, and Big Picture starts full screen.
+
+- **Checked against RecompLauncher's guide (2026-12-22)** (its docs\DEVELOPERS.md and ADD-SUPPORT.md): one download per system, never
+  an installer alone. So there is one zip, `-Windows-x64`, with Setup.exe, the launcher and `recomplauncher.json`. Each game
+  has `"console": "arcade"`. The store lists us as `sixty-foursamurai`; the games' ids `ss64` and `wr` must never change.
+  The file passes their schema. Not tried in the real RecompLauncher (Developers > Add a build).
+- `--update` skips the "other files in this folder" check: RecompLauncher may put saves back before the first build.
+
+### Against false virus alarms (2026-12-22)
+- Every exe we make (Setup, launcher, N64Recomp, the built games) has version details, a manifest without administrator rights
+  and a PE checksum (`set_checksum`; the linker leaves 0). Nothing is packed or stripped. There is no code-signing certificate.
+- What can still look suspicious: the launcher downloads and decrypts (MEGA), and Setup compiles programs. Report false alarms
+  at https://www.microsoft.com/wdsi/filesubmission (sign-in needed) and to the antivirus maker.
 
 ## Next
 

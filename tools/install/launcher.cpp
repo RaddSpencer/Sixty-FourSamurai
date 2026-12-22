@@ -13,8 +13,8 @@
 // recompdata\game (RECOMPLAUNCHER_DATA\game under RecompLauncher). The build itself is build_from_rom.py, run by the
 // Python in the files folder; its messages are described there.
 //
-// Downloads: [downloads] in <game folder>\<game>.ini has the addresses (blank until someone fills them in) and the
-// folders. Only http and https; a .zip is unpacked to a temporary folder and only music (mp3 flac ogg wav m4a) or
+// Downloads: [downloads] in <game folder>\<game>.ini has the addresses and the folders. Only http and https, or a mega.nz
+// link to one file (Mega below). A .zip is unpacked to a temporary folder, and only music (mp3 flac ogg wav m4a) or
 // pictures (png) are taken from it, by file name, never over a file that is already there.
 #define WIN32_LEAN_AND_MEAN
 #define _WIN32_WINNT 0x0A00
@@ -25,6 +25,7 @@
 #include <shlobj.h>
 #include <wincodec.h>
 #include <winhttp.h>
+#include <bcrypt.h>
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -232,7 +233,8 @@ static BuildResult build(const std::vector<wstring>& roms, const wstring& bios, 
 // ---------------------------------------------------------------- downloading music and art
 struct Http { HINTERNET h = nullptr; ~Http() { if (h) WinHttpCloseHandle(h); } operator HINTERNET() const { return h; } };
 
-static wstring http_get(const wstring& url, const wstring& file, wstring& name, const Report& report) {   // "" or the error
+// Opens a request (post: its body, sent as JSON; else a GET). Returns what went wrong.
+static wstring http_open(const wstring& url, const std::string* post, Http& s, Http& c, Http& r, wstring& name) {
     URL_COMPONENTS u = {sizeof u};
     wchar_t host[256], path[2048], extra[2048];
     u.lpszHostName = host; u.dwHostNameLength = 256;
@@ -242,36 +244,187 @@ static wstring http_get(const wstring& url, const wstring& file, wstring& name, 
         return L"isn't a web address (http or https)";
     if (wchar_t* hash = wcschr(extra, L'#')) *hash = 0;
     name = base_of(path);
-    Http s, c, r;
     s.h = WinHttpOpen(L"SixtyFourSamurai", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
     if (s) c.h = WinHttpConnect(s, host, u.nPort, 0);
-    if (c) r.h = WinHttpOpenRequest(c, L"GET", (wstring(path) + extra).c_str(), nullptr, nullptr, nullptr, u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0);
-    if (!r || !WinHttpSendRequest(r, nullptr, 0, nullptr, 0, 0, 0) || !WinHttpReceiveResponse(r, nullptr))
+    if (c) r.h = WinHttpOpenRequest(c, post ? L"POST" : L"GET", (wstring(path) + extra).c_str(), nullptr, nullptr, nullptr, u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0);
+    const DWORD n = post ? (DWORD)post->size() : 0;
+    if (!r || !WinHttpSendRequest(r, post ? L"Content-Type: application/json" : nullptr, post ? (DWORD)-1 : 0, post ? (void*)post->data() : nullptr, n, n, 0) || !WinHttpReceiveResponse(r, nullptr))
         return L"couldn't be reached (error " + std::to_wstring(GetLastError()) + L")";
-    DWORD status = 0, n = sizeof status;
-    WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &n, nullptr);
+    DWORD status = 0, k = sizeof status;
+    WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &k, nullptr);
+    if (status == 509) return L"was refused: MEGA's free download limit for your connection is used up. Try again in a few hours";
     if (status != 200) return L"answered with error " + std::to_wstring(status);
+    return L"";
+}
+
+// ---------------------------------------------------------------- MEGA links (https://mega.nz/file/ID#KEY)
+// MEGA has no direct links: its API gives a temporary address for the ID, and the file there is encrypted. KEY holds 32
+// bytes k: the AES-128 key is k[0..15] ^ k[16..31], the counter starts at k[16..23] (then the block number), and
+// k[24..31] is a checksum over the whole decrypted file, checked at the end.
+struct Aes {
+    BCRYPT_ALG_HANDLE a = nullptr; BCRYPT_KEY_HANDLE k = nullptr;
+    ~Aes() { if (k) BCryptDestroyKey(k); if (a) BCryptCloseAlgorithmProvider(a, 0); }
+    bool open(const uint8_t* key, bool cbc) {
+        const wchar_t* mode = cbc ? BCRYPT_CHAIN_MODE_CBC : BCRYPT_CHAIN_MODE_ECB;
+        return BCryptOpenAlgorithmProvider(&a, BCRYPT_AES_ALGORITHM, nullptr, 0) >= 0 &&
+               BCryptSetProperty(a, BCRYPT_CHAINING_MODE, (PUCHAR)mode, (ULONG)(wcslen(mode) + 1) * 2, 0) >= 0 &&
+               BCryptGenerateSymmetricKey(a, &k, nullptr, 0, (PUCHAR)key, 16, 0) >= 0;
+    }
+    bool crypt(bool enc, uint8_t* p, size_t n, uint8_t* iv = nullptr) {      // whole blocks, in place
+        ULONG got = 0;
+        return (enc ? BCryptEncrypt(k, p, (ULONG)n, nullptr, iv, iv ? 16 : 0, p, (ULONG)n, &got, 0)
+                    : BCryptDecrypt(k, p, (ULONG)n, nullptr, iv, iv ? 16 : 0, p, (ULONG)n, &got, 0)) >= 0 && got == n;
+    }
+};
+static std::vector<uint8_t> base64url(const std::string& s) {
+    std::vector<uint8_t> o; uint32_t v = 0; int bits = 0;
+    for (char c : s) {
+        const int d = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '-' || c == '+' ? 62 : c == '_' || c == '/' ? 63 : -1;
+        if (d < 0) break;
+        v = v << 6 | (uint32_t)d; bits += 6;
+        if (bits >= 8) { bits -= 8; o.push_back((uint8_t)(v >> bits)); }
+    }
+    return o;
+}
+static std::string json_text(const std::string& j, const char* key) {       // "key":"text"
+    const std::string k = std::string("\"") + key + "\":\"";
+    size_t i = j.find(k);
+    std::string o;
+    if (i == std::string::npos) return o;
+    for (i += k.size(); i < j.size() && j[i] != '"'; i++) { if (j[i] == '\\' && i + 1 < j.size()) i++; o += j[i]; }
+    return o;
+}
+struct Mega {
+    Aes ctr, cbc;
+    uint8_t k[32] = {}, mac[16] = {};
+    uint64_t block = 0, size = 0;
+    std::vector<uint8_t> part;                 // decrypted data of the checksum's present chunk
+    size_t chunk = 0x20000;                    // 128 KB, 256 KB ... 1 MB, then 1 MB each
+    bool failed = false;
+
+    static bool is_link(const wstring& u) {
+        for (const wchar_t* h : {L"https://mega.nz/", L"https://www.mega.nz/", L"https://mega.co.nz/", L"https://mega.io/"}) if (!_wcsnicmp(u.c_str(), h, wcslen(h))) return true;
+        return false;
+    }
+    // The link's temporary address and file name.
+    wstring ask(const wstring& link, wstring& url, wstring& name) {
+        const std::string l = utf8(link);
+        size_t i = l.find("/file/"), j;
+        if (i != std::string::npos) { i += 6; j = l.find('#', i); }
+        else if ((i = l.find("/#!")) != std::string::npos) { i += 3; j = l.find('!', i); }       // the old form
+        else return L"is a MEGA link of a kind this program doesn't know (it takes links to one file)";
+        const std::string id = l.substr(i, j == std::string::npos ? j : j - i);
+        const std::vector<uint8_t> key = j == std::string::npos ? std::vector<uint8_t>() : base64url(l.substr(j + 1));
+        if (key.size() != 32 || id.empty() || id.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") != std::string::npos)
+            return L"has an incomplete MEGA link (it needs the key, the part after #)";
+        memcpy(k, key.data(), 32);
+        uint8_t aes[16];
+        for (int b = 0; b < 16; b++) aes[b] = k[b] ^ k[b + 16];
+        if (!ctr.open(aes, false) || !cbc.open(aes, true)) return L"can't be decrypted on this PC";
+        const std::string body = "[{\"a\":\"g\",\"g\":1,\"ssl\":2,\"p\":\"" + id + "\"}]";
+        std::string j2;
+        for (int tries = 0;; tries++) {
+            Http s, c, r; wstring n;
+            const wstring err = http_open(L"https://g.api.mega.co.nz/cs?id=" + std::to_wstring(GetTickCount()), &body, s, c, r, n);
+            if (!err.empty()) return err;
+            char buf[4096]; DWORD got = 0;
+            j2.clear();
+            while (WinHttpReadData(r, buf, sizeof buf, &got) && got && j2.size() < 65536) j2.append(buf, got);
+            if ((j2 != "-3" && j2 != "[-3]") || tries == 4) break;       // -3: busy, ask again
+            Sleep(500u << tries);
+        }
+        url = wide(json_text(j2, "g"));
+        const size_t z = j2.find("\"s\":");
+        if (url.empty() || z == std::string::npos) {
+            const int code = atoi(j2.c_str() + (j2[0] == '['));
+            return code == -9 || code == -16 ? L"is no longer on MEGA" : code == -17 || code == -18 || code == -24 ? L"isn't available from MEGA just now. Try again later"
+                 : L"was refused by MEGA (" + wide(j2.substr(0, 40)) + L")";
+        }
+        size = strtoull(j2.c_str() + z + 4, nullptr, 10);
+        std::vector<uint8_t> at = base64url(json_text(j2, "at"));
+        uint8_t iv[16] = {};
+        at.resize(at.size() / 16 * 16);
+        if (at.empty() || !cbc.crypt(false, at.data(), at.size(), iv) || memcmp(at.data(), "MEGA{", 5)) return L"has a MEGA link with the wrong key";
+        name = wide(json_text(std::string(at.begin(), at.end()), "n"));
+        return L"";
+    }
+    void end_chunk() {
+        if (part.empty()) return;
+        std::vector<uint8_t> p = part;
+        p.resize((p.size() + 15) / 16 * 16);
+        uint8_t iv[16];
+        memcpy(iv, k + 16, 8); memcpy(iv + 8, k + 16, 8);
+        failed |= !cbc.crypt(true, p.data(), p.size(), iv);
+        for (int i = 0; i < 16; i++) mac[i] ^= p[p.size() - 16 + i];
+        failed |= !ctr.crypt(true, mac, 16);
+        part.clear();
+        if (chunk < 0x100000) chunk += 0x20000;
+    }
+    // Decrypts in place. Every call but the last has a whole number of blocks.
+    void data(uint8_t* p, size_t n) {
+        std::vector<uint8_t> pad((n + 15) / 16 * 16);
+        for (size_t i = 0; i < pad.size(); i += 16, block++) {
+            memcpy(&pad[i], k + 16, 8);
+            for (int b = 0; b < 8; b++) pad[i + 8 + b] = (uint8_t)(block >> (56 - 8 * b));
+        }
+        if (!pad.empty()) failed |= !ctr.crypt(true, pad.data(), pad.size());
+        for (size_t i = 0; i < n; i++) p[i] ^= pad[i];
+        while (n) {
+            const size_t t = std::min(n, chunk - part.size());
+            part.insert(part.end(), p, p + t);
+            p += t; n -= t;
+            if (part.size() == chunk) end_chunk();
+        }
+    }
+    bool good() {
+        end_chunk();
+        for (int i = 0; i < 4; i++) failed |= (mac[i] ^ mac[i + 4]) != k[24 + i] || (mac[i + 8] ^ mac[i + 12]) != k[28 + i];
+        return !failed;
+    }
+};
+
+static wstring http_get(const wstring& link, const wstring& file, wstring& name, const Report& report) {
+    wstring url = link, err;
+    Mega mega;
+    const bool is_mega = Mega::is_link(link);
+    wstring mega_name;
+    if (is_mega) {
+        report(-1, L"Asking MEGA for the file");
+        err = mega.ask(link, url, mega_name);
+        if (!err.empty()) return err;
+    }
+    Http s, c, r;
+    err = http_open(url, nullptr, s, c, r, name);
+    if (!err.empty()) return err;
+    if (is_mega) name = mega_name;
     wchar_t len[32] = L"";
-    n = sizeof len;
+    DWORD n = sizeof len;
     WinHttpQueryHeaders(r, WINHTTP_QUERY_CONTENT_LENGTH, nullptr, len, &n, nullptr);
-    const uint64_t total = _wcstoui64(len, nullptr, 10);
+    const uint64_t total = is_mega ? mega.size : _wcstoui64(len, nullptr, 10);
     constexpr uint64_t LIMIT = 4ull << 30;
     if (total > LIMIT) return L"is far too large";
     HANDLE f = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     if (f == INVALID_HANDLE_VALUE) return L"couldn't be saved to the temporary folder";
-    std::vector<char> buf(1 << 16);
+    std::vector<uint8_t> buf(1 << 16);
     uint64_t got = 0;
-    wstring err;
-    for (;;) {
+    for (bool more = true; more;) {
         DWORD k = 0, w = 0;
-        if (!WinHttpReadData(r, buf.data(), (DWORD)buf.size(), &k)) { err = L"stopped part of the way"; break; }
+        while (k < buf.size()) {                // full buffers, so that MEGA's blocks stay whole
+            DWORD t = 0;
+            if (!WinHttpReadData(r, buf.data() + k, (DWORD)buf.size() - k, &t)) { err = L"stopped part of the way"; break; }
+            if (!t) { more = false; break; }
+            k += t;
+        }
+        if (!err.empty()) break;
         if (!k) break;
+        if (is_mega) mega.data(buf.data(), k);
         if (!WriteFile(f, buf.data(), k, &w, nullptr) || w != k) { err = L"couldn't be saved (is the disk full?)"; break; }
         if ((got += k) > LIMIT) { err = L"is far too large"; break; }
         report(total ? (int)(got * 100 / total) : -1, L"Downloading " + name + L" (" + std::to_wstring(got >> 20) + L" MB)");
     }
     CloseHandle(f);
     if (err.empty() && total && got != total) err = L"stopped part of the way";
+    if (err.empty() && is_mega && !mega.good()) err = L"arrived damaged. Try again";
     return err;
 }
 
@@ -326,6 +479,7 @@ static wstring fetch(const wstring& what, const wstring& url, const wstring& fol
         if (err.empty() && failed) err = L"arrived, but " + std::to_wstring(failed) + L" files couldn't be saved to " + folder;
     }
     delete_tree(tmp);
+    RemoveDirectoryW(g_data.c_str());          // (only when empty: an installed game keeps nothing there)
     if (!err.empty()) return what + L": the download " + err + L".";
     ok = true;
     return what + L": " + std::to_wstring(added) + (added == 1 ? L" new file" : L" new files") + (kept ? L", " + std::to_wstring(kept) + L" already there and kept" : L"") + L".";

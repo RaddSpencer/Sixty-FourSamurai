@@ -27,9 +27,9 @@
     }
   ],
   "games": [
-    { "id": "ss64", "name": "Samurai Shodown 64", "args": ["--game=sams64"], "inputs": ["sams64"],
+    { "id": "ss64", "name": "Samurai Shodown 64", "console": "arcade", "args": ["--game=sams64"], "inputs": ["sams64"],
       "saves": ["{data}/game/nvram.bin", "{data}/game/achievements.ini", "{data}/game/settings.ini", "{data}/game/controls.ini"] },
-    { "id": "wr", "name": "Samurai Shodown 64 Warriors Rage", "args": ["--game=sams64_2"], "inputs": ["sams64wr"],
+    { "id": "wr", "name": "Samurai Shodown 64 Warriors Rage", "console": "arcade", "args": ["--game=sams64_2"], "inputs": ["sams64wr"],
       "saves": ["{data}/game/nvram_sams64_2.bin", "{data}/game/achievements_sams64_2.ini", "{data}/game/settings.ini", "{data}/game/controls.ini"] }
   ],
   "start": { "program": ["SixtyFourSamurai.exe"] },
@@ -64,6 +64,21 @@
       "defaults": { "arranged_soundtrack": "1" }
     },
     {
+      "id": "musicvolume", "label": "Music folder volume", "group": "Music and Art",
+      "help": "How loud your music files play. The arcade's own music isn't changed.",
+      "slider": { "key": "arranged_volume", "min": 0, "max": 100, "step": 5, "format": "%.0f" },
+      "defaults": { "arranged_volume": "60" }
+    },
+    {
+      "id": "themes", "label": "Character themes in Arcade Mode", "group": "Music and Art",
+      "help": "Arcade Mode fights play the opponent's theme, as Versus does. Needs a music folder soundtrack.",
+      "choices": [
+        { "label": "Off", "set": { "single_player_themes": "0" } },
+        { "label": "On", "set": { "single_player_themes": "1" } }
+      ],
+      "defaults": { "single_player_themes": "0" }
+    },
+    {
       "id": "display", "label": "Display", "group": "Display",
       "help": "Alt+Enter or F11 also switches while you play. From Big Picture mode the game always starts full screen.",
       "choices": [
@@ -81,6 +96,41 @@
         { "label": "Original", "set": { "enhanced_graphics": "0" } }
       ],
       "defaults": { "enhanced_graphics": "1" }
+    },
+    {
+      "id": "shape", "label": "Picture shape", "group": "Display",
+      "help": "The arcade monitor was 4:3. Widescreen shows more of the arena in fights and needs Enhanced graphics.",
+      "choices": [
+        { "label": "Arcade 4:3", "set": { "picture_shape": "0" } },
+        { "label": "Stretch to fill", "set": { "picture_shape": "1" } },
+        { "label": "4:3, whole-number scale", "set": { "picture_shape": "2" } },
+        { "label": "Widescreen", "set": { "picture_shape": "3" } }
+      ],
+      "defaults": { "picture_shape": "0" }
+    },
+    {
+      "id": "quality", "label": "Quality", "group": "Display",
+      "help": "Enhanced graphics only. Auto picks the sharpest setting your PC can hold at full speed.",
+      "choices": [
+        { "label": "Auto", "set": { "quality": "0" } },
+        { "label": "Performance (2x)", "set": { "quality": "1" } },
+        { "label": "Balanced (3x)", "set": { "quality": "2" } },
+        { "label": "High (4x)", "set": { "quality": "3" } },
+        { "label": "Ultra (6x)", "set": { "quality": "4" } },
+        { "label": "Extreme (8x)", "set": { "quality": "5" } }
+      ],
+      "defaults": { "quality": "0" }
+    },
+    {
+      "id": "filter", "label": "Screen filter", "group": "Display",
+      "help": "Sharp pixels, smooth scaling, or arcade-monitor scanlines.",
+      "choices": [
+        { "label": "Sharp", "set": { "screen_filter": "0" } },
+        { "label": "Smooth", "set": { "screen_filter": "1" } },
+        { "label": "Scanlines", "set": { "screen_filter": "2" } },
+        { "label": "Scanlines (boosted)", "set": { "screen_filter": "3" } }
+      ],
+      "defaults": { "screen_filter": "0" }
     },
     {
       "id": "fps", "label": "Show FPS", "group": "Display",
@@ -124,6 +174,13 @@
     "4": "This game isn't built yet. Set it up on its page with your copy of its ROM set.",
     "5": "The game couldn't be started. Set it up again on its page."
   },
-  "system": { "windows": { "version": "10", "graphics": { "d3d11": "11_0" } } },
+  "system": {
+    "windows": { "version": "10", "graphics": { "d3d11": "11_0" } },
+    "minimum": {
+      "os": "Windows 10 or 11, 64-bit",
+      "gpu": "A graphics card with Direct3D 11",
+      "storage": "About 2 GB while the games are built, about 600 MB once installed"
+    }
+  },
   "looks": { "graphics": "d3d11" }
 }

@@ -1,5 +1,7 @@
 <p align="center"><img src="docs/images/logo.png" alt="Sixty-Four Samurai" width="420"></p>
 
+<p align="center"><a href="https://recomplauncher.com/game/sixty-foursamurai"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a></p>
+
 # Sixty-Four Samurai
 
 **Samurai Shodown 64 and Samurai Shodown 64: Warriors Rage, running natively on Windows PCs.**
@@ -17,7 +19,7 @@ tools and online play with rollback.
 > data from the games. You need your own copies of the MAME ROM sets. Setup builds the games from those ROMs
 > on your own PC.
 
-**Status: beta (0.1.0 beta 2).** Both games can be played from start to finish. Please report anything that
+**Status: beta (0.1.0 beta 3).** Both games can be played from start to finish. Please report anything that
 looks or plays differently from the arcade (see [Reporting a problem](#reporting-a-problem)).
 
 ## Contents
@@ -76,20 +78,24 @@ looks or plays differently from the arcade (see [Reporting a problem](#reporting
 
 ## Installing
 
-1. Download the latest `SixtyFourSamurai-…-Setup.zip` from the
-   [Releases](https://github.com/RaddSpencer/Sixty-FourSamurai/releases) page and unzip **all** of it.
-   Setup needs the `files` folder next to it.
-2. Run **Setup.exe**. Choose your `sams64.zip` or `sams64_2.zip`. If `hng64.zip` is in the same folder, Setup
-   fills it in; otherwise choose it too. Pick a folder to install to (by default your user's Programs folder).
-3. Press **Install**. Setup unpacks your ROMs, recompiles each game and builds it with the compiler it
-   carries. This takes a few minutes per game. It then starts each game once, unseen, to check it runs.
-4. Start the games from the **Samurai Shodown 64** and **Samurai Shodown 64 Warriors Rage** shortcuts on the
-   Start menu (and the desktop, if you ticked that).
+Download the latest `SixtyFourSamurai-…-Windows-x64.zip` from the
+[Releases](https://github.com/RaddSpencer/Sixty-FourSamurai/releases) page and unzip **all** of it. Then either:
 
-Setup needs no administrator rights and does not connect to the internet. It writes only to the folder you
-choose, your shortcuts and the Apps list entry used for uninstalling.
+- **Install it:** run **Setup.exe**, choose your `sams64.zip` or `sams64_2.zip` and a folder, and press **Install**. If
+  `hng64.zip` is in the same folder as the ROM set, Setup fills it in; otherwise choose it too. Shortcuts go on the
+  Start menu (and the desktop, if you ticked that).
+- **Or play without installing:** run **SixtyFourSamurai.exe**, choose **Set Up from Your ROMs**, then press a game's
+  button. Everything it makes stays in the `recompdata` folder next to it.
+- **Or use [RecompLauncher](https://recomplauncher.com/game/sixty-foursamurai):** it downloads this, asks for your ROM
+  sets, builds the games and starts them.
 
-**Windows SmartScreen** may say "Windows protected your PC" because Setup is not code-signed. Choose
+Either way your ROMs are unpacked and each game is recompiled and built on your PC with the compiler in the download. This
+takes a few minutes per game. Each game is then started once, unseen, to check it runs.
+
+No administrator rights are needed, and building doesn't use the internet. Setup writes only to the folder you choose,
+your shortcuts and the Apps list entry used for uninstalling.
+
+**Windows SmartScreen** may say "Windows protected your PC" because the programs are not code-signed. Choose
 **More info**, then **Run anyway**. Every file in the download is listed in `SHA256SUMS.txt` so you can check
 your copy against the release.
 
@@ -168,12 +174,12 @@ The screenshot, pause and frame-advance keys can be changed in `controls.ini`.
 
 ## The launcher, music and art downloads, achievements
 
-`SixtyFourSamurai.exe` plays either game, sets them up from your ROMs (portable download) and has a **Download Music and
-Art** button. No addresses are filled in: **Edit Download Locations** opens `sams64.ini` and `sams64_2.ini`, where you
-enter a direct link to a `.zip` and, if you like, another folder. Files you already have are kept, and nothing is ever
+`SixtyFourSamurai.exe` plays either game, sets them up from your ROMs and has a **Download Music and
+Art** button for the soundtracks and the portraits of Deku and Dekuina. **Edit Download Locations** opens `sams64.ini`
+and `sams64_2.ini`, where you can enter other addresses (a direct link to a `.zip`, or a mega.nz file link) and folders. Files you already have are kept, and nothing is ever
 downloaded by itself.
 
-The portable download also works with [RecompLauncher](https://recomplauncher.com): it builds the games, starts them
+The download also works with [RecompLauncher](https://recomplauncher.com): it builds the games, starts them
 and shows their settings on its own pages. The [achievements](docs/ACHIEVEMENTS.md) are for clearing each game with
 every character, defeating Gandara, a double perfect, and beating the final boss without losing a round.
 
@@ -331,8 +337,7 @@ powershell -ExecutionPolicy Bypass -File tools\recomp_sams.ps1 -Game sams64 -Rom
 powershell -ExecutionPolicy Bypass -File tools\recomp_sams.ps1 -Game sams64_2 -Roms C:\path\to\roms
 ```
 
-**The release packages:** `python tools\install\make_package.py` writes `dist\SixtyFourSamurai-<version>-Setup.zip` and the
-portable `dist\SixtyFourSamurai-<version>-Windows-x64.zip` (the one RecompLauncher installs).
+**The release package:** `python tools\install\make_package.py` writes `dist\SixtyFourSamurai-<version>-Windows-x64.zip`.
 
 Nothing made from the ROMs is ever committed or shipped: ROM dumps and generated code stay in ignored
 folders (`work/`, `recomp/generated_*`), and players build the games from their own ROMs.

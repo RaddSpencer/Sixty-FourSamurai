@@ -1,5 +1,53 @@
 # Sixty-Four Samurai release notes
 
+## 0.1.0 beta 3
+
+A launcher, one-click music and art downloads, RecompLauncher support, achievements, and Deku and Dekuina as
+characters of their own.
+
+> **No game is included.** You need your own MAME ROM sets: `sams64.zip` and / or `sams64_2.zip`, plus `hng64.zip`.
+
+### Download
+
+`SixtyFourSamurai-0.1.0-beta-3-Windows-x64.zip` (82 MB)
+SHA-256: `82f0b9b78da980adfcdb6426163dd1fcd00d5e9d51142eaf3cd780bdca18d32a`
+
+There is now one download for every way to play:
+
+- **Install:** run `Setup.exe`. To update beta 1 or 2, choose the same folder: your settings, controls, saves and edited
+  move lists are kept.
+- **Without installing:** run `SixtyFourSamurai.exe` and choose **Set Up from Your ROMs**.
+- **[RecompLauncher](https://recomplauncher.com/game/sixty-foursamurai):** it downloads, builds and starts the games.
+
+### New
+
+- **A launcher**, `SixtyFourSamurai.exe`: plays either game and sets them up from your ROMs.
+- **Download Music and Art** in the launcher fetches the soundtracks of both games, and portraits for Deku and
+  Dekuina, and unpacks them where the games look for them. Nothing is downloaded unless you press it, and files you already
+  have are kept. The addresses are in `sams64.ini` and `sams64_2.ini`.
+- **Music files loop properly.** Files with LOOPSTART and LOOPLENGTH tags repeat from the right place, and jingles play once. In
+  Warriors Rage a file can replace the jingle after a match too (`81B9.mp3`).
+- **RecompLauncher support:** setup from your ROMs, settings on the game's page, and save backups.
+- **Achievements** for clearing each game with every character, defeating Gandara, a double perfect, and beating the final
+  boss without losing a round. They are kept on your PC, and reported to RecompLauncher when it runs the game. RecompLauncher
+  shows them once its lists for these games are published.
+- **Samurai Shodown 64: Deku and Dekuina** can be picked as separate characters (hold Start on
+  Haohmaru, then A for Deku or B for Dekuina), with their own move lists and move
+  names. The pause menu's Moves page opens at the character you are playing.
+
+### Antivirus warnings
+
+The programs are not code-signed, and the games are compiled on your PC, so Windows or an antivirus may not know them
+yet. To make that less likely, every program now carries its name, version and a
+valid checksum. `SHA256SUMS.txt` lists every file. If your antivirus reports something, please open an issue with
+its name and the exact message.
+
+### Known issues
+
+- The music files' loops were set by measurement and haven't all been checked by ear.
+- MEGA, where the music is kept, limits free downloads per connection. If the limit is reached, try again in a few hours.
+- The other known issues of beta 1 below still apply.
+
 ## 0.1.0 beta 2
 
 A fix for beta 1.
