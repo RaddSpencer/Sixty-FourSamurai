@@ -2303,6 +2303,72 @@ filter** (default: unchanged), Sharp pixels, Bilinear, **Smooth scaling**, **Smo
   - Not done for SS64 (its select has no challenger screen; whether its winner keeps the character is unchecked). The
     "PLEASE WAIT" of the winner's next stage shows for a few frames before the skip starts.
 
+## SS64: Yuga, Gandara and Kuroko as characters (2026-12-24)
+
+**Picking them:** as Deku (below), with Start held on the highlighted character: **Shiki: A = Yuga, B = Gandara. Hanzo: A or
+B = Kuroko** (there is only one: 0C style 1). Either side, one-player or versus. Kuroko's own code (two-player game, D on
+the character, C on the style) still works.
+
+**How:** the Deku hooks, now driven by a table (`k_ss_picks` in `games/sams64.cpp`: code in the hidden word, character, style, the
+grid's character, buttons, move list). In the fight Yuga is 0B style 0, Gandara 0C style 0. What these two needed besides:
+- **Select screen:** their 3D figures are too big for the spot, so ss_deku_place_hook (func_801176C4) and place2 (func_80117854, as
+  the stage map comes up) put them further back; Gandara has no pose there, so he stands in his fighting stance. The
+  portrait and big name before that stay Shiki's / Hanzo's: we have no pictures of these three.
+- **Boss rules off for a picked one**, on top of Deku's: func_800DA340 (a match's start) does not reset Yuga's rounds won, nor his
+  opponent's MAX; func_800D8AC8 gives Gandara's opponent the draws (by the second id, 0C at +2). Yuga's change to his
+  second form (func_800D65FC) looks at the computer's side only (flag bit 1), so a picked Yuga stays in the first.
+- **Left as they are, being how these characters work:** Yuga's rage never builds (func_800DD064), neither can be thrown
+  (func_800DC284 / 800DD140), Gandara doesn't flinch and can't guard. No clear achievement for these three; the
+  no-damage and time events don't count for Yuga and Gandara.
+
+**Moves.** Codes and damage as in Deku's table below (thousandths of a bar, idle opponent, close). Most entries of their attack
+tables are placeholders: Yuga's all give the wheel 77C, Gandara's animation 05A, with no real attack behind them.
+
+| Yuga (0B style 0) | Code | Damage | What it does | Name |
+|---|---|---|---|---|
+| A | 000 | 91 | claw | |
+| B | 001 | 121 | claw, launches | |
+| 6+A | 008 | 91 | long claw | |
+| 25+A, or 2+D then A | 00D | 60 | low claw | |
+| 6+AB | 03D | 152 | a hand strike | |
+| C close | 03B > 02B | 243 | throw, the wheel | |
+| 6+B | 009 | 121 | sends out a wheel, launches | 金剛 (guess) |
+| 214+A | 043 | 137 | purple flame, burns and launches | 魔障 |
+| AB, BC, AD, CD, other directions | 003 ... | 0 | wheel around the opponent; hit only one already in the air | 波旬 (guess) |
+
+| Gandara (0C style 0) | Code | Damage | What it does | Name |
+|---|---|---|---|---|
+| A | 000 | 213 | back of the hand | こづき |
+| B | 001 | 274 | upswing, launches | 振り上げ |
+| BC | 002 | 213 | wound-up blow, knocks back | 溜め打ち |
+| AB, 6+AB, AD | 003 / 03D / 021 > 02B | 0 | spinning swing; never hit at any distance tried | |
+| 3+A | 004 | 219 | stomp | 踏みつけ |
+| 3+B | 005 | 0 (58 on a retreating one) | smashes the ground | 地面叩き付け |
+| 6+A | 008 | 213 | shoulder charge, launches | 肩当り |
+| 6+B | 009 | 335 | falls forward, unblockable | 前倒れ |
+| 4+B | 00C | 0 from the front | falls backward, unblockable | 後ろ倒れ |
+| 2+A, 4+A | 00F / 019 > 032 | 182 (second hit) | low sweep, then a blow | 下打ち |
+| 2+B, 3+AB | 010 / 01C > 034 | 182 + 157 / 121 + 157 | up, then down | 上げ下ろし |
+| 1+A | 01A | 255 | kick | 蹴り上げ |
+| 66+A | 00A > 031 | 121 + 157 | two swings | |
+| 66+B | 00B > 033 | 213 + 243 | two lunging bites | 荒れ狂い |
+| 236+A / B / AB | 040 / 041 / 042 | 312 / 373 / 396 | rocks fall on the opponent | 瓦礫投げ |
+| 623+C close | 043 | 274 | grabs and bites | 噛み付き |
+
+- Second hits come by themselves. Neither has any chain that needs another press (tried after every real move).
+- Gandara's list also has AC (03E) and AB (03F), animations 814 / 815: they never came out, standing, at MAX, after other moves, or
+  while being hit. AB is always 003.
+- **Names** from kakuge.com/wiki (pages 壊帝ユガ and 巖陀羅), which give descriptions but no inputs. Gandara's are from 侍魂 完全攻略マニュアル,
+  whose own note says he has no named moves. Matched by eye with the descriptions. Not matched: 降り下ろし, 跳ね突進. Yuga's first form
+  has three: 魔障 is the only one the second form lacks, as animation 81C is; the other two are guesses.
+- The Moves page: sections 1E Yuga, 1F Gandara; Kuroko's say how to pick him.
+
+**Tests** (`work/bosspick/`, headless): each pick on both sides, the pairs and mirrors, versus wins and losses with the winner staying
+on, draws, one-player wins (up to four opponents), losing and continuing, Deku then the computer's Yuga (both forms, boss rules intact)
+to the ending as Yuga, Gandara and Kuroko; Kuroko's own code; Deku and Dekuina on both sides; the Moves page in a
+hidden window. 3,000-frame fingerprints unchanged: SS64 AEA96BFD898AFBC4, WR 168F515C436099C3. Not checked: netplay, savestates
+made with these picks, a real gamepad. A trap: jumping straight to stage 9 by a RAM poke gives a black screen with any character.
+
 ## SS64: Deku and Dekuina as characters (2026-12-22)
 
 **Picking them:** on the character select, highlight Haohmaru, hold Start and press **A for Deku** (shown as Slash,
@@ -2315,7 +2381,7 @@ his face stays lit on the grid.
   game. It sets the player's words 0x8005DC80 and 0x8005DC88 (4 apart per player); func_80122D10, state C7, then
   keeps the real pick at +4 / +A / +E of the character struct and puts Kuroko in. We use the same route with 0D / 0E in
   the first word instead of 1. The original code still works.
-- Structs: P1 0x8003DBD0, P2 0x8003DEA8: +0 character, +2 a sub id (0D Gandara, 0E Deku, 0F Dekuina), +8 style, +C colour,
+- Structs: P1 0x8003DBD0, P2 0x8003DEA8: +0 character, +2 a sub id (0B Yuga, 0C Gandara, 0D Kuroko, 0E Deku, 0F Dekuina), +8 style, +C colour,
   +12 rounds won, +50 flags (bit 0 human, bit 1 computer), +204 health (0x10000 full), +22C MAX. In the game both are
   **style 1** (0D style 1 Deku, 0E style 1 Dekuina); their style 0 is Kuroko with an animal's model.
 - Hooks in `recomp/sams64.toml`, code in `games/sams64.cpp` ("Deku and Dekuina as picks").
@@ -2431,7 +2497,7 @@ some of it Persian (gardan, naraz) or Turkic (chaku) by origin; the grammar is w
 
 ### The Moves page knows SS64's characters (2026-12-22)
 `GameInfo::movelist_id` (ss_movelist_id) gives the list's section for each player: id x 2 + style (0 Slash, 1 Bust) for
-00-0A, 1A / 1B Kuroko (0C style 1), 1C Deku, 1D Dekuina; none for Yuga and Gandara. Ids: 00 Haohmaru, 01 Nakoruru,
+00-0A, 1A / 1B Kuroko (0C style 1), 1C Deku, 1D Dekuina, 1E Yuga, 1F Gandara. Ids: 00 Haohmaru, 01 Nakoruru,
 02 Genjuro, 03 Ukyo, 04 Galford, 05 Hanzo, 06 Kazuki, 07 Sogetsu, 08 Hanma, 09 Shiki, 0A Rimururu, checked by picking each and
 reading its name in the fight (09 by elimination); 0B on the select grid is the random slot. Checked in hidden windows: Deku
 (at the select screen and in a fight), Dekuina, Bust Hanma.

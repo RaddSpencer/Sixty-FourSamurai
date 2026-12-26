@@ -51,8 +51,8 @@ func = "func_800E3618"
 before_vram = 0x800E3620
 text = "    game_damage_hook(ctx);"
 
-# Deku and Dekuina on the character select (games/sams64.cpp "Deku and Dekuina as picks", NOTES.md): Haohmaru picked
-# with Start held. They go through the game's own hidden pick (D on the character, C on the style in versus: Gandara),
+# Hidden characters on the character select (games/sams64.cpp "hidden characters as picks", NOTES.md): Haohmaru (Deku,
+# Dekuina), Shiki (Yuga, Gandara) or Hanzo (Kuroko) picked with Start held. They go through the game's own hidden pick (D on the character, C on the style in versus: Gandara),
 # which swaps the character in as the select screens end; these hooks give it our characters and skip the style step.
 [[patches.hook]]
 func = "func_80124954"
@@ -123,7 +123,17 @@ func = "func_80122D10"
 before_vram = 0x801236FC
 text = "    ss_deku_kept_hook(ctx);"
 
-# A picked Deku / Dekuina plays by the ordinary rules, not the boss ones (sams64.cpp, ss_deku_plain)
+[[patches.hook]]   # Yuga's and Gandara's figure at the style step
+func = "func_801176C4"
+before_vram = 0x80117798
+text = "    ss_deku_place_hook(ctx);"
+
+[[patches.hook]]   # and again as the other side has picked
+func = "func_80117854"
+before_vram = 0x801178BC
+text = "    ss_deku_place2_hook(ctx);"
+
+# A picked one plays by the ordinary rules, not the boss ones (sams64.cpp, ss_deku_plain)
 [[patches.hook]]   # has this player won the match?
 func = "func_800D78F8"
 before_vram = 0x800D7900
@@ -153,6 +163,26 @@ text = "    if (ss_deku_plain(ctx->r4)) ctx->r2 = 0;"
 func = "func_800D8AC8"
 before_vram = 0x800D8B68
 text = "    if (ss_deku_plain(ctx->r4 + 0x2D8)) ctx->r2 = 0;"
+
+[[patches.hook]]   # a draw (Gandara, by the second id)
+func = "func_800D8AC8"
+before_vram = 0x800D8B54
+text = "    if (ss_deku_plain(ctx->r4)) ctx->r2 = 0;"
+
+[[patches.hook]]   # a draw (Gandara)
+func = "func_800D8AC8"
+before_vram = 0x800D8B7C
+text = "    if (ss_deku_plain(ctx->r4 + 0x2D8)) ctx->r2 = 0;"
+
+[[patches.hook]]   # a match's start: against Yuga (his second form) MAX and wounds are kept
+func = "func_800DA340"
+before_vram = 0x800DA3F0
+text = "    if (ss_deku_plain(ctx->r3)) ctx->r2 = 0;"
+
+[[patches.hook]]   # and Yuga's rounds won are kept: a picked one starts from 0
+func = "func_800DA340"
+before_vram = 0x800DA43C
+text = "    if (ss_deku_plain(ctx->r6)) ctx->r2 = 0;"
 
 [[patches.hook]]   # the win boxes
 func = "func_8012053C"

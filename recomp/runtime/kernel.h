@@ -28,6 +28,8 @@ void ss_deku_load_hook(recomp_context* ctx);
 void ss_deku_init_hook(recomp_context* ctx);
 void ss_deku_restore_hook(recomp_context* ctx);
 void ss_deku_map_hook(recomp_context* ctx);
+void ss_deku_place_hook(recomp_context* ctx);
+void ss_deku_place2_hook(recomp_context* ctx);
 void ss_deku_keep_hook(recomp_context* ctx);
 void ss_deku_kept_hook(recomp_context* ctx);
 int ss_deku_plain(uint64_t s);

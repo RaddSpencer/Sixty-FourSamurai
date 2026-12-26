@@ -228,7 +228,8 @@ offline fight. None of them are saved when you quit.
 - **Hit spheres** and other readouts from the developers' debug switches.
 - **Player 1 / 2 plays as**: characters the select screen doesn't offer (the bosses).
 - **Deku and Dekuina** (Samurai Shodown 64) can also be picked on the character select, in any mode: highlight
-  Haohmaru, hold Start and press A for Deku or B for Dekuina.
+  Haohmaru, hold Start and press A for Deku or B for Dekuina. **Yuga and Gandara** are on Shiki (Start + A / Start + B),
+  and **Kuroko** on Hanzo (Start + A or B); the arcade's own code for Kuroko still works too.
 - **Animation viewer** and **debug menu**: the developers' own tools, left in the games.
 - **Moves** page: every character's moves with their inputs, from `movelist.ini` /
   `movelist_sams64_2.ini`, which you can edit.

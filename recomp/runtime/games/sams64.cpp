@@ -189,28 +189,41 @@ void game_damage_hook(recomp_context* ctx) {
     if (p >= 0 && (g_practice.health[p] || g_training_mode) && (int32_t)ctx->r3 <= 0) ctx->r3 = 1;
 }
 
-// ---------------------------------------------------------------- Deku and Dekuina as picks
-// On the character select: Haohmaru highlighted, Start held, then A = Deku (0D, Slash), B = Dekuina (0E, Bust).
+// ---------------------------------------------------------------- hidden characters as picks
+// On the character select, with Start held on the highlighted character:
+//   Haohmaru: A = Deku, B = Dekuina.   Shiki: A = Yuga, B = Gandara.   Hanzo: A or B = Kuroko.
 // The game has a hidden pick of its own: in a two-player game, D held on the character and C on the style sets the
 // player's words at 0x8005DC80 and 0x8005DC88, and as the select screens end func_80122D10 (state C7) keeps the real
 // pick at +4 / +A / +E of the character struct and puts Kuroko (0C style 1) in its place; the next select screen puts the
-// real pick back. Deku and Dekuina use the same route: the first word holds their id instead of 1. All of it is
+// real pick back. These picks use the same route: the first word holds a code of ours instead of 1. All of it is
 // decided from the game's own controls and kept in its RAM, so netplay and replays see the same thing.
-// Inside the game both are style 1: character 0D (Deku) and 0E (Dekuina), as in the one-player opponents' table;
-// their style 0 is Kuroko with an animal's model. So "Slash" and "Bust" are only what the select screen shows.
-// The struct: +0 character, +8 style (0 Slash, 1 Bust), +C colour. Hooks: recomp/sams64.toml; NOTES.md "Deku".
+// Inside the game Deku and Dekuina are 0D and 0E style 1 (as in the one-player opponents' table; their style 0 is Kuroko
+// with an animal's model), Yuga is 0B style 0, Gandara 0C style 0 and Kuroko 0C style 1. So "Slash" and "Bust" are only
+// what the select screen shows.
+// The struct: +0 character, +8 style (0 Slash, 1 Bust), +C colour. Hooks: recomp/sams64.toml (named after Deku, who came
+// first); NOTES.md "Deku", "Yuga, Gandara and Kuroko".
 static const uint32_t k_ss_hidden = 0x8005DC80u, k_ss_hidden2 = 0x8005DC88u;
-static uint32_t ss_deku_of(uint32_t player) {
-    const uint32_t v = player < 2 ? hw_read32(k_ss_hidden + 4 * player) : 0;
-    return v == 0x0D || v == 0x0E ? v : 0;
+struct SsPick { uint8_t code, id, style, face, shown; uint16_t buttons; int8_t list; bool boss; const char* art; };   // art: Haohmaru's two only (ss_sprite_picture)
+static const SsPick k_ss_picks[] = {   // code in the word, character, style; on the grid: character, style shown, buttons
+    {0x0D, 0x0D, 1, 0x00, 0, 0x10, 0x1C, false, "deku.png"},
+    {0x0E, 0x0E, 1, 0x00, 1, 0x20, 0x1D, false, "dekuina.png"},
+    {0x0B, 0x0B, 0, 0x09, 0, 0x10, 0x1E, true, nullptr},
+    {0x10, 0x0C, 0, 0x09, 1, 0x20, 0x1F, true, nullptr},
+    {0x11, 0x0C, 1, 0x05, 0, 0x30, 0x1B, false, nullptr},
+};
+static const SsPick* ss_pick_code(uint32_t code) {
+    for (const SsPick& k : k_ss_picks) if (k.code == code) return &k;
+    return nullptr;
 }
+static const SsPick* ss_pick_of(uint32_t player) { return player < 2 ? ss_pick_code(hw_read32(k_ss_hidden + 4 * player)) : nullptr; }
+static bool ss_pick_face(uint32_t face) { for (const SsPick& k : k_ss_picks) if (k.face == face) return true; return false; }
 // The game's boss rules know 0D / 0E by number: Deku can't lose a match by rounds (only in the 一閃の極み duel), gets
 // MAX at low health in any round, loses draws, and his opponent has a third win box. Fine for the computer's Deku; a
 // picked one plays by the ordinary rules: where those rules read the character, the hooks below give them Haohmaru.
 int ss_deku_plain(uint64_t s) {
     const uint32_t a = (uint32_t)s, p = a == 0x8003DBD0u ? 0 : a == 0x8003DEA8u ? 1 : 2;
-    const uint32_t c = ss_deku_of(p);
-    return c && hw_read16(a) == c && (hw_read16(a + 0x50) & 1);
+    const SsPick* k = ss_pick_of(p);
+    return k && hw_read16(a) == k->id && (hw_read16(a + 0x50) & 1);
 }
 void ss_deku_boxes_hook(recomp_context* ctx) {             // the win boxes: r19 the side's struct offset, r3 / r4 both sub ids
     const uint32_t own = 0x8003DBD0u + (uint32_t)ctx->r19, other = own == 0x8003DBD0u ? 0x8003DEA8u : 0x8003DBD0u;
@@ -221,99 +234,125 @@ static uint32_t ss_select_player(recomp_context* ctx, gpr obj) { return (uint32_
 static uint16_t ss_pad(uint32_t p, int32_t off) {           // +A0 held, +A2 just pressed: A 10, B 20, C 40, D 80, Start 100
     return (uint16_t)MEM_HU(off + 10 * (int32_t)p, (gpr)(int32_t)hw_read32(0x8006DA40u));
 }
-// func_80124954, choosing: r2 = the "A pressed" test's result (1 or -1). B confirms too, on Haohmaru with Start held.
+// func_80124954, choosing: r2 = the "A pressed" test's result (1 or -1). B confirms too, on these characters with Start held.
 void ss_deku_confirm_hook(recomp_context* ctx) {
     const uint32_t p = ss_select_player(ctx, ctx->r16);
-    if (p > 1 || hw_read32(0x8006A860u + 4 * p) != 0) return;
+    if (p > 1 || !ss_pick_face(hw_read32(0x8006A860u + 4 * p))) return;
     if ((ss_pad(p, 0xA0) & 0x100) && (ss_pad(p, 0xA2) & 0x20)) ctx->r2 = 1;
 }
 // func_80124954, the character confirmed (0x8006A860[player] = highlighted character, 0x8006A838 = random pick).
 void ss_deku_pick_hook(recomp_context* ctx) {
     const uint32_t p = ss_select_player(ctx, ctx->r16);
     if (p > 1) return;
-    if (ss_deku_of(p)) { hw_write32(k_ss_hidden + 4 * p, 0); hw_write32(k_ss_hidden2 + 4 * p, 0); }   // an earlier pick
-    if (hw_read32(0x8006A860u + 4 * p) != 0 || hw_read32(0x8006A838u + 4 * p) != 0) return;
+    if (ss_pick_of(p)) { hw_write32(k_ss_hidden + 4 * p, 0); hw_write32(k_ss_hidden2 + 4 * p, 0); }   // an earlier pick
+    if (hw_read32(0x8006A838u + 4 * p) != 0) return;
+    const uint32_t face = hw_read32(0x8006A860u + 4 * p);
     const uint16_t held = ss_pad(p, 0xA0);
-    if (!(held & 0x100) || !(held & 0x30)) return;         // Start, and A or B
-    hw_write32(k_ss_hidden + 4 * p, held & 0x10 ? 0x0D : 0x0E);
-    hw_write32(k_ss_hidden2 + 4 * p, 1);
+    if (!(held & 0x100)) return;                           // Start, and A or B (both held: the first in the list)
+    for (const SsPick& k : k_ss_picks)
+        if (k.face == face && (held & k.buttons)) {
+            hw_write32(k_ss_hidden + 4 * p, k.code);
+            hw_write32(k_ss_hidden2 + 4 * p, 1);
+            return;
+        }
 }
 // func_80125B6C, the style step: chosen already (r2 = the "A or B pressed" test's result, 1 or -1).
 void ss_deku_style_hook(recomp_context* ctx) {
     const uint32_t p = ss_select_player(ctx, ctx->r17);
-    if (const uint32_t c = ss_deku_of(p)) { hw_write32(0x8006A898u + 4 * p, c == 0x0E); ctx->r2 = 1; }
+    if (const SsPick* k = ss_pick_of(p)) { hw_write32(0x8006A898u + 4 * p, k->shown); ctx->r2 = 1; }
 }
 void ss_deku_beginner_hook(recomp_context* ctx) {          // Start held here means beginner mode: not for these
-    if (ss_deku_of(ss_select_player(ctx, ctx->r17))) ctx->r2 = 0;
+    if (ss_pick_of(ss_select_player(ctx, ctx->r17))) ctx->r2 = 0;
 }
 void ss_deku_colour_hook(recomp_context* ctx) {            // A picks the side's own colour, B the other: the side's own
-    if (ss_deku_of(ss_select_player(ctx, ctx->r17))) ctx->r3 = 0x10;
+    if (ss_pick_of(ss_select_player(ctx, ctx->r17))) ctx->r3 = 0x10;
 }
 // func_80122D10, state C7: r16 the player, r5 the character (0C) and r4 the style (1) about to be stored.
 void ss_deku_swap_hook(recomp_context* ctx) {
-    const uint32_t c = ss_deku_of((uint32_t)ctx->r16);     // (set for each side: the game's constants are outside its loop)
-    ctx->r5 = c ? c : 0x0C;
-    ctx->r4 = 1;
+    const SsPick* k = ss_pick_of((uint32_t)ctx->r16);      // (set for each side: the game's constants are outside its loop)
+    ctx->r5 = k ? k->id : 0x0C;
+    ctx->r4 = k ? k->style : 1;
 }
 // Its two compares with 0C: both sides the same hidden character (different colours), and which sides to load.
-void ss_deku_same_hook(recomp_context* ctx) { if (ctx->r3 == 0x0D || ctx->r3 == 0x0E) ctx->r2 = ctx->r3; }
+void ss_deku_same_hook(recomp_context* ctx) { if (ctx->r3 >= 0x0B && ctx->r3 <= 0x0E) ctx->r2 = ctx->r3; }
 void ss_deku_load_hook(recomp_context* ctx) {
     ctx->r19 = 0x0C;
-    if (const uint32_t c = ss_deku_of((uint32_t)ctx->r16)) if (ctx->r2 == c) ctx->r19 = c;
+    if (const SsPick* k = ss_pick_of((uint32_t)ctx->r16)) if (ctx->r2 == k->id) ctx->r19 = k->id;
 }
 // func_800E237C (struct a0, character a1) sets a character up. State C7 calls it with a constant 0C. The style step
 // calls it with the real pick, for the 3D figure that takes the portrait's place: there too it is the hidden one
-// (0x8006A840[player]: style picked), and ss_deku_restore_hook puts Haohmaru back before state C7 keeps the real pick.
+// (0x8006A840[player]: style picked), and ss_deku_restore_hook puts the real pick back before state C7 keeps it.
 void ss_deku_init_hook(recomp_context* ctx) {
     for (uint32_t p = 0; p < 2; p++) {
         if ((uint32_t)ctx->r4 != k_ss_char[p]) continue;
-        const uint32_t c = ss_deku_of(p);
-        if (!c) return;
-        if (ctx->r5 == 0x0C) ctx->r5 = c;
-        else if (ctx->r5 == 0 && hw_read32(0x8006A868u + 4 * p) && hw_read8(0x8006A503u) == 1) { ctx->r5 = c; MEM_H(8, ctx->r4) = 1; }
+        const SsPick* k = ss_pick_of(p);
+        if (!k) return;
+        if (ctx->r5 == 0x0C) ctx->r5 = k->id;
+        else if (ctx->r5 == k->face && hw_read32(0x8006A868u + 4 * p) && hw_read8(0x8006A503u) == 1) { ctx->r5 = k->id; MEM_H(8, ctx->r4) = k->style; }
     }
 }
 // func_80122D10, the stage map's turn: it has just copied the shown style (0x8006A898) into both structs and is about
-// to load the figures' palettes: 0D / 0E have theirs under style 1.
+// to load the figures' palettes: they go by the real style.
 void ss_deku_map_hook(recomp_context* ctx) {
     for (uint32_t p = 0; p < 2; p++) {
-        const uint32_t c = ss_deku_of(p);
+        const SsPick* k = ss_pick_of(p);
         const gpr s = (gpr)(int32_t)k_ss_char[p];
-        if (c && MEM_HU(0, s) == c) MEM_H(8, s) = 1;
+        if (k && MEM_HU(0, s) == k->id) MEM_H(8, s) = k->style;
     }
 }
 void ss_deku_restore_hook(recomp_context* ctx) {           // func_80122D10, state C7, before its loop over both sides
     for (uint32_t p = 0; p < 2; p++) {
-        const uint32_t c = ss_deku_of(p);
+        const SsPick* k = ss_pick_of(p);
         const gpr s = (gpr)(int32_t)k_ss_char[p];
-        if (!c || MEM_HU(0, s) != c) continue;
-        MEM_H(0, s) = 0;
+        if (!k || MEM_HU(0, s) != k->id) continue;
+        MEM_H(0, s) = k->face;
         MEM_H(8, s) = (int16_t)hw_read32(0x8006A898u + 4 * p);
     }
 }
 
+// func_801176C4 (r17 = 1 or -1 by now, r16 the struct) has put the style step's 3D figure in its place and is about to start
+// its pose (r5). Yuga and Gandara are too big for the spot, so they stand further back, and Gandara has no such pose: his
+// fighting stance instead.
+void ss_deku_place_hook(recomp_context* ctx) {
+    const uint32_t p = (uint32_t)ctx->r16 == k_ss_char[1];
+    const SsPick* k = ss_pick_of(p);
+    if (!k || !k->boss || hw_read8(0x8006A503u) != 1) return;
+    const bool yuga = k->id == 0x0B;
+    union { float f; int32_t i; } v[3] = {{yuga ? -230.0f : -330.0f}, {yuga ? -140.0f : -230.0f}, {yuga ? -500.0f : -900.0f}};
+    if (p) v[0].f = -v[0].f - 40.0f;                          // (player 2's spot is nearer the middle)
+    const gpr pos = MEM_W(0xAC, ctx->r16);
+    for (int i = 0; i < 3; i++) MEM_W(4 * i, pos) = v[i].i;
+    if (!yuga) ctx->r5 = 0;
+}
+void ss_deku_place2_hook(recomp_context* ctx) {            // func_80117854 puts it there again (r16 = player * 2D8)
+    const gpr s = ctx->r16;
+    ctx->r16 = (gpr)(int32_t)(k_ss_char[0] + (uint32_t)s);
+    ss_deku_place_hook(ctx);                               // (r5 is free there)
+    ctx->r16 = s;
+}
+
 // Later select screens (a versus winner staying on, the next one-player opponent, a continue). As they start (state 0)
 // or between one-player fights (state 6E), func_80122D10 gives a human side its kept pick back and clears the words.
-// But a fight's start has overwritten the kept pick (+4) with 0D / 0E, which has no portrait: garbage on the screen.
-// So: before its loop, the kept pick is Haohmaru again, with ours noted in the high byte of the kept style; after it,
+// But a fight's start has overwritten the kept pick (+4) with the hidden one, which has no portrait: garbage on the screen.
+// So: before its loop, the kept pick is the grid's character again, with ours noted in the high byte of the kept style; after it,
 // the words are set again, so who stays on stays Deku. A new pick (ss_deku_pick_hook) or a computer side clears them.
 void ss_deku_keep_hook(recomp_context* ctx) {
     for (uint32_t p = 0; p < 2; p++) {
-        const uint32_t c = ss_deku_of(p);
+        const SsPick* k = ss_pick_of(p);
         const gpr s = (gpr)(int32_t)k_ss_char[p];
-        if (!c || !(MEM_HU(0x50, s) & 1)) continue;
-        MEM_H(4, s) = 0;
-        MEM_H(0xA, s) = (int16_t)(c << 8 | (c == 0x0E));
+        if (!k || !(MEM_HU(0x50, s) & 1)) continue;
+        MEM_H(4, s) = k->face;
+        MEM_H(0xA, s) = (int16_t)(k->code << 8 | k->shown);
     }
 }
 void ss_deku_kept_hook(recomp_context* ctx) {
     for (uint32_t p = 0; p < 2; p++) {
         const gpr s = (gpr)(int32_t)k_ss_char[p];
-        const uint32_t c = MEM_HU(0xA, s) >> 8;
-        if (c != 0x0D && c != 0x0E) continue;
-        MEM_H(0xA, s) = c == 0x0E;
-        MEM_H(8, s) = c == 0x0E;
-        hw_write32(k_ss_hidden + 4 * p, c);
+        const SsPick* k = ss_pick_code(MEM_HU(0xA, s) >> 8);
+        if (!k) continue;
+        MEM_H(0xA, s) = k->shown;
+        MEM_H(8, s) = k->shown;
+        hw_write32(k_ss_hidden + 4 * p, k->code);
         hw_write32(k_ss_hidden2 + 4 * p, 1);
     }
 }
@@ -339,28 +378,29 @@ static const SpritePicture* ss_sprite_picture(uint32_t tile, int cols, int rows,
     static int face_ok[2] = {-1, -1}, name_ok[2] = {-1, -1};
     if (tile != 0x0C074 && tile != 0x0C174 && tile != 0x1AAB2) return nullptr;
     const uint32_t p = tile == 0x1AAB2 ? (x >= 200 || x < -256) : pal == 0x0C;    // (x wraps while a name slides in)
-    const uint32_t c = ss_deku_of(p);
-    if (!c || hw_read8(0x8006A503u) != 1) return nullptr;
-    const int i = c == 0x0E;
+    const SsPick* k = ss_pick_of(p);
+    if (!k || k->face != 0 || hw_read8(0x8006A503u) != 1) return nullptr;
+    const int i = k->id == 0x0E;
     if (tile == 0x1AAB2 && cols == 4 && rows == 8) {
         if (name_ok[i] < 0) name_ok[i] = sprite_art_tiles(k_deku_name[i], 5, 12, name[i]);
         return name_ok[i] ? &name[i] : nullptr;
     }
-    if (face_ok[i] < 0) face_ok[i] = sprite_art_load((ss_art_dir() + (i ? "dekuina.png" : "deku.png")).c_str(), 256, 304, face[i]);
+    if (face_ok[i] < 0) face_ok[i] = sprite_art_load((ss_art_dir() + k->art).c_str(), 256, 304, face[i]);
     if (!face_ok[i]) return nullptr;
     if (tile == 0x0C074 && cols == 16 && rows == 16) return &face[i];
     return tile == 0x0C174 && cols == 16 && rows == 3 ? &none : nullptr;
 }
 
 // The Moves page: the list has two sections per character, id * 2 + style (0 Slash, 1 Bust), for 00-0A; 1A / 1B are
-// Kuroko (0C style 1), 1C Deku, 1D Dekuina. Yuga and Gandara have none. Between a pick and the fight the struct
-// still holds Haohmaru for Deku, so the pick itself is asked first.
+// Kuroko (0C style 1), 1C Deku, 1D Dekuina, 1E Yuga, 1F Gandara. Between a pick and the fight the struct still holds
+// the grid's character, so the pick itself is asked first.
 static int ss_movelist_id(int player) {
     const uint32_t s = k_ss_char[player & 1], c = hw_read16(s), style = hw_read16(s + 8) & 1;
-    const uint32_t deku = (hw_read16(s + 0x50) & 1) ? ss_deku_of(player & 1) : 0;
-    if (deku || (style && (c == 0x0D || c == 0x0E))) return (deku ? deku : c) == 0x0E ? 0x1D : 0x1C;
+    if (const SsPick* k = (hw_read16(s + 0x50) & 1) ? ss_pick_of(player & 1) : nullptr) return k->list;
     if (c <= 0x0A) return (int)(c * 2 + style);
-    return c == 0x0C && style ? 0x1B : -1;
+    if (c == 0x0B) return 0x1E;
+    if (c == 0x0C) return style ? 0x1B : 0x1F;
+    return style && (c == 0x0D || c == 0x0E) ? (c == 0x0E ? 0x1D : 0x1C) : -1;
 }
 
 // Achievements (achievements.h; NOTES.md "Achievements"). The human's struct has flag bit 0, the computer's bit 1. The
@@ -377,7 +417,7 @@ static bool ss_ach_match(AchMatch* m) {
     if (!((f0 == 1 && f1 == 2) || (f0 == 2 && f1 == 1))) return false;
     const int h = f0 == 1 ? 0 : 1;
     const uint32_t me = k_ss_char[h], cpu = k_ss_char[1 - h];
-    const uint32_t c = ss_deku_of(h) ? ss_deku_of(h) : hw_read16(me);
+    const uint32_t c = ss_pick_of(h) ? ss_pick_of(h)->id : hw_read16(me);
     m->human = h;
     m->character = c <= 0x0A ? (int)c : c == 0x0D ? 11 : c == 0x0E ? 12 : -1;
     m->opponent = hw_read16(cpu);
@@ -390,6 +430,7 @@ static bool ss_ach_match(AchMatch* m) {
 }
 static bool ss_ach_dev_tools(void) {
     if (hw_read8(0x8006A387u)) return true;                  // the debug menu is up
+    for (uint32_t p = 0; p < 2; p++) if (const SsPick* k = ss_pick_of(p)) if (k->boss) return true;   // Yuga, Gandara
     for (uint32_t o = 0x2010; o < 0x2018; o++) if (const uint8_t* d = ss_nv_byte((uint16_t)o)) if (*d) return true;
     return false;
 }
