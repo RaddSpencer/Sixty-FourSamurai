@@ -2303,6 +2303,32 @@ filter** (default: unchanged), Sharp pixels, Bilinear, **Smooth scaling**, **Smo
   - Not done for SS64 (its select has no challenger screen; whether its winner keeps the character is unchecked). The
     "PLEASE WAIT" of the winner's next stage shows for a few frames before the skip starts.
 
+## Mirrored player 2 side (Warriors Rage, 2026-12-26)
+
+Setting `mirror_left` (Game page, "Mirror the 2P side (experimental)", off by default, `--set mirror_left=1`; not online).
+A fighter facing left is a mirror image of one facing right, as in 2D fighting games, instead of the same figure turned
+180 degrees. It follows the facing, not the player. City of the Wolves was the example, but its game files are encrypted and
+were not read: this is built from how such games look.
+
+**How:** fights run along world X. Yaw 0 faces right, 0x8000 left. `func_80109624` makes a matrix from the angles; for a
+fighter's own angles (model +0x34) with a yaw past a quarter turn, `game_mirror_hook` negates its Z row. Bones, hit spheres,
+trails and held weapons are built on that matrix, so they follow. A victim copies the thrower's angles, so both are mirrored.
+
+**What had to follow** (all in `games/sams64_2.cpp`, hooks in `sams64_2.toml`):
+- the facing test `func_801062E8`, which reads the same Z row;
+- the stick: in / out of the screen is no longer swapped for a fighter facing left (`func_8016D970` and its users);
+- the sidestep (`func_8016BE70`, direction at +0xDC), the roll after a knockdown (`func_80176604`, +0x214), and what the
+  computer and the effects make of a sidestep (`func_80191270`, `80191380`, `80192A74`, `80197164`);
+- the scripted close-up cameras (`func_801157CC`, `80115F48`, `80116230`): yaw = the fighter's minus the script's. Some
+  scripts are already turned round for a performer facing left (0x802335E0); that is skipped so it isn't done twice.
+
+**Tested (2026-12-26), scripted, never by hand:** all 14 characters x 5 attacks x 2 distances: with it on, player 1 and
+player 2 always do the same damage. Against the arcade, 12 of 140 differ, by 2 points of health at most (the depth offset between
+the two fighters changes a little). An earlier test had one forward+C of Asura miss at one distance. When two blades meet,
+the result can differ from the arcade. Sidesteps and rolls go the same way as with it off. Player 1 and player 2 against the
+computer, rounds and win poses: fine, also with 60 FPS fights. Off: 15,000 and 12,000 frames of play give the same RAM as the
+build before the change.
+
 ## SS64: Yuga, Gandara and Kuroko as characters (2026-12-24)
 
 **Picking them:** as Deku (below), with Start held on the highlighted character: **Shiki: A = Yuga, B = Gandara. Hanzo: A or
@@ -2572,6 +2598,64 @@ reading its name in the fight (09 by elimination); 0B on the select grid is the 
 - What can still look suspicious: the launcher downloads and decrypts (MEGA), and Setup compiles programs. Report false alarms
   at https://www.microsoft.com/wdsi/filesubmission (sign-in needed) and to the antivirus maker.
 
+## Cel shading (2026-12-26): done, off by default
+
+Setting `cel_shading` (0 / 1), Display page (`cel_outlines` removed 2026-12-31: always thin); needs Enhanced graphics.
+- **Fighters only** (user's wish: no stages, no boot logo; no outline on WR's floor or on sword swings). A fighter's polygons
+  are lit (packet[1] & 8) and use 256-colour textures; stages, swing trails and sparks are unlit; the boot logo is the only lit
+  4bpp model. Checked over 14,000 frames of each game (env `SAMS_CELLOG=1` prints each kind of lit polygon once).
+- video3d.cpp carries smoothed normals (averaged over a model's vertices at the same place) and the light; hd3d.cpp's
+  `kShaderCel` flattens the texture (Kuwahara, strong fine detail kept) and draws two tones and a highlight; `kShaderInk` draws
+  the outlines from the second difference of 1/distance and of the normals, only where the nearest thing is a fighter, and not on
+  thin things such as blades. Everything else goes through its own shader (`psrest`) with the plain look.
+- **Each fighter's own light** (2026-12-27, user's design after Guilty Gear Xrd: every character has a light that touches nothing
+  else in the scene). `fighter_light` (video3d.cpp), once per picture and player (packet flag 0x100 = player 2, his weapon and
+  companions included): two feet ahead and two feet to the side, at head height (the height is our choice), measured from his
+  model's own axes, so it turns with him on every axis and a pose, throw or spin doesn't move it. 1 foot = 52/32768 eye units.
+  The side is the one towards the camera; it changes after 5 pictures facing the other way and slides over in 3.
+  - Axes (`GameInfo::fighter_axes`): SS64 the 3x4 matrix 0x3C before the position that [0x8003DBD0 / 0x8003DEA8 + 0xAC] points
+    at, seen through the hardware camera; WR model + 0x4C (model = [fighter object + 4]), view matrix at [0x802FB328]; it includes
+    the mirror option. Rows: ahead, up, side. The select screens have only leftovers there: the hips' heading is used
+    instead (first lit block of the fighter; X ahead, Y up). On a stage (the stage flag is set) the model's own axes are always used.
+  - `soften_normal` bends the normals halfway to a plain ellipsoid round each body part, against small stray shadows: a stand-in
+    for Xrd's hand-edited and transferred normals. The outlines use the unbent ones. Real per-face edits are not attempted.
+  - Bug found on the way: the first version (2026-12-26) reused the plain shader's input layout, which leaves out what that
+    shader doesn't read, so normals and light arrived as nothing: no shadow side was ever drawn. The cel shader has its own now.
+  - Diagnostics: `SAMS_CELLIGHT=1` (now and then) or `2` (every picture) logs axes, side and light; `SAMS_CELVIEW=1` shows light and
+    shade only, `2` the normals, `3` the way to the light.
+  - Sources: slideshare.net/slideshow/guilty-gear-xrdtips-124324946, gdcvault.com/play/1022031.
+- Off: identical to the build before it (a few pixels by 1 level, which two runs of one build also differ by).
+  On: 60 fps at quality 5 in 1920x1080 here.
+
+## Sprites past the right edge in widescreen (2026-12-26): fixed
+
+WR's big flag by the torii gates (user report) vanished the moment it was wholly past the 4:3 screen's right edge, and earlier jumped
+about at the left. The game doesn't drop it: sprite positions have 10 bits (-512..511), so at column 512 it comes back at -512.
+`draw_sprites_buffer` now adds 1024 to a sprite that lies wholly left of the left margin when that puts it in the right margin.
+Checked walking the stage both ways; 4:3 unaffected.
+
+## Full-screen pictures in widescreen (2026-12-26)
+
+User request: carry full-screen pictures (such as WR's card that splits before a match) on into the sides, not by mirroring, with
+the paper's round spotlight kept and the texture darkening towards the screen's edge. The art ends at the 4:3 edge in the ROMs.
+- **How** (extend2d.cpp): image quilting. Patches (52x52, 12 overlapping, cut along the least visible seam) from the outer 110
+  columns are laid outwards; only patches with even light are used. They are then relit: when the picture gets darker with the
+  distance from its middle, by that same curve (measured round the circle), else by its edge's light, falling away (a plain colour doesn't fall away). Patches much darker than
+  the place they go to, or of another colour, are avoided and relighting is limited (2.5x): it brought out coloured speckles. The result
+  is a map: margin pixel -> source pixel and light. It is drawn through the current palette, modifiers and fade registers, so
+  fades, flashes, slides and splits need nothing more. No picture data is stored or shipped. 30-50 ms per picture on another
+  thread, waited for (up to 60 ms) so the sides are there from the first frame; not during fast animations.
+- **Which** (video.cpp): `layer_picture` / `find_layer_pictures` find them by themselves: a tilemap page that fills the screen
+  (400+ rows) and whose edge columns are drawn, up to where the map stops carrying it on (WR's red warrior is 560 wide). A map that
+  goes on is a panorama and is its own margin. With a stage up only plain covers and lone backdrops count (SS64's cherry
+  trees). `sprite_pictures_extend` does the same for pictures made of unmagnified sprites side by side (WR's red card: 4 sprites,
+  the two halves part). Layers that don't belong in the margins are hidden there.
+- `k_wide_screens` (mirrored strips) still handles the select screens and SS64's Issen; WR's two entries for the paper are gone.
+- A flash that brightens the whole palette is told apart by its darkest colour (`lift`) and added after the relighting.
+- Seen in 16:9: both intros, titles, selects, WR's challenger / versus cards, one-player games of both. **Not seen: the endings**
+  (same rules apply) and 21:9. WR's continue screen (a dimmed stage) is 4:3 as before, as are the intro's narrow picture strips.
+- Env `SAMS_PICLOG=1` prints each picture found and how long it took.
+
 ## Next
 
 1. Check the widescreen fixes in a window: SS64 stage culling and the black-bar hold; apply the culling
@@ -2587,3 +2671,256 @@ reading its name in the fight (09 by elimination); 0B on the select grid is the 
 ## Ideas for the end product
 
 - **Warriors Rage debug mode.** Done: see "Debug menu: works".
+
+## Samurai Shodown (2019) models in place of the fighters (2026-12-29): Haohmaru works in both games
+
+User request, with the clothing's physics kept or baked. Verdict: feasible as a picture-only option, fed by files each user exports.
+- **Source.** Steam build, UE 4.21, two paks (29 + 13 GB, version 7) with an encrypted index; not opened. Others have exported its
+  models with UModel (gildor.org topic 6910); animations (SNK's `_OTRA`) need a special build. Texture export is unconfirmed.
+  Polygon and bone counts, and which clothes are cloth, are unknown until a model is exported.
+- **Clothing.** The program's symbols have NvCloth and `UBattleSkeletalMeshComponent` with `SkipClothSimulation` / `InvalidateCloth`, so
+  cloth is simulated live and restarted by hand; its motion isn't in the animations.
+- **Our side.** A fighter is 15-35 rigid lit parts, each with its own matrix per 3D picture. `skel.py` (in work/cel, git-ignored)
+  finds the skeleton from those matrices alone: parts joined at a point that stays put in both. Asura, Haohmaru, Nakoruru and Hanma: 13-31
+  moving bones, joints fit within 1 unit (a fighter is about 300 tall). Not joined: one part of Hanma, and Nakoruru's hawk (rightly).
+- **Overlap.** WR's Haohmaru, Nakoruru, Genjuro, Ukyo, Galford, Hanzo, Kazuki, Sogetsu, Shiki, Rimururu are in the 2019 game (some as
+  DLC); Hanma, Asura, Taizan are not, nor Yuga, Gandara, Deku / Dekuina.
+- **Drawing.** `models3d.cpp` loads `recomp/models/*.hnm` (git-ignored; format in `models3d.h`). `video3d.cpp` collects the matrices of
+  the replaced parts into a pose; `hd3d.cpp` skins the model with them, in place of those triangles, cel shading and ink included.
+  Enhanced picture only: the original-graphics picture keeps the game's fighter. Setting: Display > Replacement models, shown only when a
+  model is loaded.
+- **What stays the game's.** Blood and shadows. The sword, scabbard and gourd are the 2019 ones, on the game's own parts.
+- **Skeleton.** With every part's rotation at zero the figure stands upright, X ahead, Y up, Z to his left. Haohmaru's joints are the same
+  within a unit in both games. Parts: SS64 130BA0 (Slash and Bust), WR 22E111 (Slash), WR 1A0042 (Bust), 7 apart; tables in
+  `tools/models/characters.json`. Other fighters need their own table: the part order differs.
+- **Converter.** `tools/models/import_model.py` (Python 3, numpy, Pillow) reads PSK or glTF, finds the facing and the 15 bones, turns the
+  limbs to the upright pose and stretches each to the original's length (so a squat model gets the game's proportions). `--list` prints a
+  skeleton, `--bone` names one, `--width --head --hands --feet` scale the rest.
+- **Tested** with a made-up mannequin (Unreal-style names, A pose), as PSK and glTF: all four Haohmarus, cel on and off, WR widescreen,
+  fire and hit tints. 160,000 triangles: 59 fps at 1080p, quality 5. No model installed: same fingerprints, same pictures.
+- **The real model.** UModel export of `Character/001HAO` (PSK + TGA), converted with `--folder DIR` and the recipe in `characters.json`:
+  94,000 triangles, 59 fps at 1080p. The colour texture's alpha is shading data, not holes. Body pieces 13, 14, 17 are the coarse meshes
+  its cloth simulation moves (coat, trousers, sash): not drawn, but what live cloth needs; piece 7 is a cut face.
+- **Proportions.** With equal joint heights he was still stockier than the original, measured part by part: hips and feet 35-45%, torso and
+  legs 15-35%, head 13%. The recipe narrows those (`build`, `head`, `feet`), raises the belt (`raise_hips`), lengthens coat and trouser
+  legs (`stretch`; the coat follows the thighs, as the original's does), closes the hands into a grip and tints the skin.
+- **Torso.** The game's chest joint is at the waist, the 2019 one is higher: matching them stretched the upper torso by a third. `fit()`
+  now scales the whole torso evenly, by the height of the head.
+- **Faces.** The game swaps head parts; each head part picks one of ten expressions made from the 2019 face bones.
+- **Colours.** A fighter's 256 colours have the same layout in every outfit and both games (ranges under "palette" in `characters.json`:
+  skin, light and dark cloth, wraps, sash, gold, hilt, gourd, scabbard, cord). The converter writes masks of those areas (HNM4) and each
+  part set's home colours; per picture `palette_tint` compares the live palette with them, and the shader scales an area that keeps
+  its hue and recolours one that doesn't. Burning and flashes go through the same path. "home" must be the colour the TEXTURE has, not the first
+  outfit's: with the latter the scabbard stayed 2019 navy in outfit 1.
+- **Bust.** SS64's Bust uses Slash's parts and differs by palette only. WR's has his own (1A0042), so `variants` makes a second file,
+  `haohmaru_bust.hnm`: scars, harder faces, torn hems (`cuts`), and `wings`, the ragged cloth over the shoulders. The 2019 coat has
+  nothing like it, so `wing()` builds a sheet out of the coat round each arm hole.
+- **Trousers and tail.** The 2019 trousers are one piece with a low seam: between spread legs they made an arch, where the original's
+  thighs are closed cones that overlap past the middle. `trousers()` (recipe "legs") cuts them along the middle, gives each leg an inner
+  side with a small picture of its own, and adds a gusset held by both thighs that rounds the point. The coat's tail stays in one
+  piece, its middle with the hips, cut to a point. `stance.py` (work/cel) draws model and original in the same made-up stances.
+- **Checked.** All eight outfits against the originals, cel off; four with cel on or in moves (hit, knocked down, burning, crouching). HNM3 files
+  load; fingerprints as before (AEA96BFD898AFBC4, 168F515C436099C3).
+- **Moving clothes** (2026-12-29, setting `moving_clothes`, on). Live, not baked: `cloth3d.cpp`, on the processor, once per picture.
+  - The converter (`tools/models/cloth.py`, recipe "cloth") lays a net of points over each loose piece (coat or Bust's torn top and
+    shoulders, sash ends, trouser legs, hair, the scabbard's cords: about 1,000 to 1,400 points) and gives every vertex four of them
+    (HNM5; HNM1-4 still load, without cloth). The 2019 simulation meshes (13, 14, 17) aren't used: they don't fit the cut and reshaped clothes.
+  - Each point swings round the place the body takes it to, in the game's world, in steps of 1/240 s: weight (only what differs from
+    how it hangs on an upright figure, so at rest nothing changes), a pull back, ties that don't stretch, a farthest distance, and
+    layers (trousers 1, coat 2, sash 3) that stay outside those below. The renderer adds the drift and the normal's turn.
+  - The world comes from `GameInfo::view_camera`: SS64 the hardware's rotation and the camera's place at 0x8001CE00, WR the matrix at
+    [0x802FB328]. Both read when the hips are drawn: a picture earlier or later makes the fighter jitter.
+  - Against cloth showing through cloth: linings go by the points of their outside, the drift is smoothed over the net, the trousers'
+    lining is moved in 2 units, and each layer counts as 2.5 units nearer in depth.
+  - A jump of more than 160 units, or 12 pictures without him, starts over; after-images each get a state, copied from the nearest.
+  - 0.7 to 1.2 ms a fighter usually (`SAMS_CLOTHLOG=1` logs it and how far each layer is out). 1080p, quality 5, cel: 3,400 frames in 59 s
+    with, 62 s without: no measurable cost. Checked: both games, Slash and Bust, cel on and off, WR's 2P mirrored; fingerprints as before.
+  - Leftovers: a few dots at the back of a sharply bent knee; clothes don't touch arms, the sword, the other fighter or the ground.
+- **Drawn models** (2026-12-29): an own Slash Haohmaru after Senri Kita's artwork, `tools/models/make_haohmaru.py` (shapes by code: `sculpt.py`; ink:
+  `brush.py`; seat, cloth: `haohmaru.json`; parts, joints, palette ranges: `characters.json`). Needs nothing of the 2019 game.
+  - First try, everything drawn by smooth strokes and flat patches: looked like a TV cartoon. What carries the style is the ink itself, so
+    it now comes from the games' own pictures (`work/refs`, written from the player's ROM by `tmexport.py`): the victory portrait is
+    warped onto the front of the face (`MARKS`: place on the head <-> pixel), the clash's profile onto temples, cheeks and ears, and six
+    brush strokes (`STROKES`) are pulled straight and laid along every line, fold and lock of hair. The model file thus holds SNK's art:
+    it stays in `recomp/models/` (ignored). The scripts hold none.
+  - Section flags: 2 = drawn, a chart of flat colours; 2+4 = a painted picture; 2+1 = ink strokes (alpha: coverage). In the first two alpha
+    is how much lighter or darker than the light has it. Shader `drawn()`: three hard tones and black; outlines thin (once thicker, most underneath).
+  - `replacement_models`: 0 off, 1 drawn first, 2 imported first; a fighter with one kind only has that one.
+  - Work tools in work/cel: `face.py` (artwork beside the model), `kita.py` (preview), `run2.sh`. 334,000 triangles; 3,400 frames in 61 s, 60 s
+    without a model. Fingerprints as before.
+  - Second round, for depth. Two painted faces, victory portrait from ahead and the clash's from the side (mouth closed by `shut()`), as
+    one picture can't serve both; section flag bits 16-17 (1 ahead, 2 side), chosen per picture by how far the head is turned (hd3d.cpp).
+    The profile picture is stretched row by row to the model's outline. Neck and chest from the victory portrait (`CHEST`), one half mirrored.
+  - Shadows are painted, not left to the light: `hollow()` darkens where a shape closes in, `deepen()` lays a two-step wedge along each ink
+    line. The light counts 0.8 on those, 0.4 on pictures: at full strength it washed the mid tones out. Grey dry-brush sheen on black.
+  - The forelock's crescents are traced from the clash (`CRESCENTS`); the ponytail is ten big blades, tapered to points.
+  - Third round, after measuring him against the art (`versus.py`): where they differ, the art wins. Replaces parts of the above:
+    - Hair: the drawings themselves as cut-out sheets (`TAILBOX` Issen, `LOCKBOX` clash) that wave across him; the forelock leans away from
+      whoever looks at him, so the face stays free. Cap: the clash's hair with its grey.
+    - Cloth: pieces of the pictures pulled straight between two traced lines (`PANELS`, `ruled()`): two coat panels and a trouser leg from the
+      super's picture, the upper garment's front from the victory portrait (its yellows read as white and greys).
+    - The victory portrait shows his left; seen from his right it is mirrored. Section flag bits 16-18: 1 ahead from his left, 3 ahead from
+      his right, 2 side, 4 / 5 anywhere on his left / right. The clash's face from about 45 degrees on.
+    - Skin tones: mid f6a24e (art f6a25a), dark c6722a (art d2722a); before: c67e4e, 8a4e2a.
+  - Fourth round:
+    - Arms: his raised arm in the super's picture (`PANELS['ARM']`), laid round the arm; the side turned away repeats the side seen.
+    - Mouth from the side: closed by default, his own from the victory portrait (`calm()`, `CALM`); the clash's bared teeth (`bare_teeth()`,
+      `SIDE`) only on the head parts listed under `faces` in haohmaru.json (pain, snarl, teeth), as section expressions 1 and 2. From ahead
+      he has one expression; the cheeks there are the clash's without a mouth (`CHEEK`, `shut()`).
+    - From the side, past the nose, the far half of the head shows the victory portrait: section codes 6 (his left) and 7 (his right).
+    - Coat flares wider, inside black; hems in long brush points; ponytail in two sheets.
+    - Clothes loosened to the games' own and the 2019 model's measure (units, 2019 / before / now): upper garment front to back at the chest
+      75 / 54 / 67, trouser leg at the shin 81 / 68 / 87; short drooping sleeves; coat open ahead, so that it parts over the legs.
+    - Build: every part as broad as the original's, measured on its meshes at equal heights (`tools/models/native.py`; checked with
+      `work/cel/slices.py`). His arms had been 20-30% thinner. `proportions()` widens arms, hands, feet and head; neck, shoulders and the
+      upper garment's taper (broad above, narrow at the waist) are in the shapes themselves. The importer uses the same table (recipe "girth").
+    - Still by code: hands, feet, sash, wraps, hem shapes.
+- **Remastered models (2026-12-29; these replace the drawn Haohmaru as "Drawn").** `tools/models/remaster.py` makes a fighter from the
+  original's own parts, one file for each game (their meshes and textures differ): `models/haohmaru_drawn_wr.hnm`, `haohmaru_drawn_ss.hnm`.
+  The original textures are the guide; Kita's art only says which way to refine them. Built by `work/cel/rem.sh` from the ripped parts
+  (`work/cel/haw`, `hao`) and a palette dump. Holds game textures: never committed or shipped, only the script.
+    - Shapes: Loop subdivision solved to keep the original's size; edges stay at hems, folds, lids, sword and scabbard. Head, chest, arms,
+      hands and feet move only along the normal, or the painted face slides (mouth bent, nose pinched). Layers under another stay under it.
+    - Textures: x6, each palette ramp by itself (borders between ramps, then steps of tone inside each); colour 0 is a hole. Ramps give the
+      palette areas exactly, so other outfits follow. The scabbard's reds (A2-A5) are a ramp of their own.
+    - Every head part is an expression and every hand part a hand: section flag bits 8-15 = 1-63 head, 64+ left hand, 160+ right hand
+      (`ModelPose::hand`). Flag 32: counts as the drawn kind though shaded like the painted ones. Bones 20-22: the three hair parts.
+    - Shaded by evened-out normals (`broad`), so that shadows have one clean edge.
+    - **One-sided, as the games' own (2026-12-30).** The games cull by polygon normal (packet flag 0x10): through a tear there is nothing of the
+      cloth's far side to see, nor of the black funnel inside a trouser leg. Section flag 64 does the same (`g_rs_side`; the side turns round with
+      a mirrored figure). `"both sides"` in characters.json lists the parts sent without the flag (hair; SS64's hips): look it up in a scene's
+      `.parts` dump for every new fighter.
+    - **Fingers.** SNK painted them in full on a mitten of 44 or 86 triangles. `fingers()` finds the thin dark lines and sinks them as grooves,
+      round between two lines; none where the shape has a gap or a fold already. Hands alike but for what they hold are stored once.
+      `work/cel/sheetg.py wr|ss` draws every hand part, original beside remastered, with what it holds. Known faults: from straight ahead the forelock crosses the face; heavy black
+      patch inside the arm; small notch at the nostril and specks on the neck in profile.
+    - **One body (2026-12-30).** `join()` finds skin near the neighbouring part, evens the normals across the seam and marks it by a shorter
+      normal (1 down to 0.3): no outline there, and at elbow and wrist the skin fades to one common tone (`Model::skin`). Under 0.83 = marked.
+    - Per fighter options in `haohmaru.json`: `slimmer` (forearms at 78-86%, the user found the original's bulky), `fuller` (SS64's left trouser
+      top, against a scrap in the coat's tear), `scabbard` (cloth pressed in under it, SS64 only: in WR it opens a gap at the hip).
+      Lining behind torn cloth is pushed in, not deleted (deleting it left holes).
+    - **Bust** (`haohmaru_drawn_bust.hnm`): chest and torn top are two parts in one frame (`"worn"`), trousers join at the knee (`"bare legs"`).
+      Hair is a palette area of its own, so the red hit tint reaches it.
+    - A flash to white goes through the shading (`add3d` is added before the bands), as on the games' own fighters.
+    - **Shiki (2026-12-30).** `shiki.json`; files `shiki_drawn_wr.hnm` (Slash), `_bust.hnm`, `_ss.hnm` (SS64, both styles); built by `work/cel/kr.sh`.
+      Smooth silhouette and rounded corners on the games' own shapes. The 2019 model was looked at only: proportions are the games' own.
+      Bones 20 and up are her loose parts. Same rules as for Haohmaru: joins without outlines (also bare thighs, knees, hips), native sizes.
+    - **Nakoruru (2026-12-30).** `nakoruru.json`; `nakoruru_drawn_wr.hnm` and `_ss.hnm`, built by `work/cel/nr.sh`. Slash and Bust share every body
+      part in both games, so one model per game does both and the head part says which it is.
+      - **Second look** (HNM7: the file gives its own joint count). `--palette slash.pal,bust.pal`: the pictures and measured colours are kept once per look
+        (`Model::looks`); `second look` in `characters.json` lists the Bust heads. The outfit tint is measured again when a Bust head turns up (video3d.cpp).
+      - **Hair the game moves itself**: up to 10 pieces (`hidden`, `moved at`; bones 20-29 of 30); `chains` bends two pieces into each other where they meet.
+      - **Skirt**: cloth by `with` (whole pieces of the hips that wear the trim colour), let out over the trousers by `clear`.
+      - **Knees**: thigh and shin each end in a dome about the joint. They turn whole; blended, the knee fell in when she knelt.
+      - **Fan of blades** (WR hands 70-78): `holds more`, drawn as the game's own polygons over the new hand. recoverPolygonBlock runs again once the
+        keep-mask is there, or the first draw of such a block is lost.
+      - Checked beside the original (`work/cel/nd.py`): 12 fights, both games, Slash, Bust and other colours, every hand (`sheetn.py`). 1080p, quality 5,
+        cel: 3,400 frames in 57 s, also with two of her. Fingerprints unchanged; Haohmaru and Shiki fine (their files are still HNM6).
+      - Later the same day: skirt with `yield` 0 and `follow` (it goes with the thighs when she crouches); face and bow with `clear face`, `crisp`.
+      - **Hawk and wolf**: `remaster_beast.py` + `beasts.json`, built by `work/cel/bst.sh`; section flag 128 = a beast (own bones, its parents where a
+        fighter's file has his grips). Thin parts are `flat`, small ones `solid`. SS64 leaves a wolf paw unlit: part kind 5. Hock joints still pinch a little.
+    - **Rounded joints (2026-12-30).** Both games send every joint's place in whole units, each rounded by itself (1 unit = 3 dots at 1080p), and
+      aim the arms anew from rounded places each picture (1 degree of twitch, the upper arm up to 4% too long): PS1-like jitter, in the original look too.
+      `models3d_steady()` fits one rigid figure (bone offsets learned as it runs) through all joints, then evens root, elbow and wrist out within
+      the size of the rounding, so nothing lags. Shake at rest 5-10 times less. `SAMS_NOSTEADY=1` turns it off; `work/cel/who.py` measures.
+      Tunic points also jumped between two valid places when grazing a thigh: `result()` in cloth3d.cpp limits their speed to the body's own,
+      unless that leaves them in a limb (`SAMS_NOEASE=1` off, `work/cel/pop.py` counts). `--shot-from N` starts `--shot-every` later.
+    - **SS64's shadows** sample one corner texel of a black swatch: light neighbours leaked in as grey triangles. A triangle whose three UVs are one
+      point now samples the texel's middle (video3d.cpp, both renderers).
+    - **Input scripts**: buttons held together are joined by commas (`p1down,p1b1`), not `+`, which was silently ignored: no special move ran in tests
+      before this. In WR the button comes one step after the last direction. `work/cel/mv.py`, `mv4.py` write scripts with every move of hers.
+    - **Skirts in a fast crouch (2026-12-30).** Bust Shiki's seat showed through as she knelt (`kb1` frame 2820). Cause: the skirt lagged 5-6
+      pictures behind her. Now its `stiff` is 1500 (was 420), and in `cloth3d.cpp` the threads of strict cloth take their length from the pose
+      (0.4-1.5 of their own) and no strict point is drawn further from its place than 1.4 x its limit + 4.
+    - **Other choices of colours, tone by tone (2026-12-30).** One factor for an area made SS64 Bust Rimururu's skin pink and her white shorts lavender:
+      only the dark tones of those ramps change hue. Model files now end with "RAMP" and the 256 colours of each palette they were made with, and
+      `palette_tint` puts a line through what every tone of an area has become. Files without it work as before. `remaster.py` writes it;
+      `work/cel/rampall.py go` added it to the files that existed (it checks that the palette is the right one). Seen beside the original for
+      alternate colours of Rimururu (SS64), Shiki and Nakoruru; not for Haohmaru, and not burning or shocked.
+    - **Haohmaru's hair (2026-12-31).** The games go from one pose to another in one picture and jolt whoever is hit to and fro; his hair was thrown to its
+      limits and bounced there. `cloth3d.cpp`: what is not strict cloth is taken along beyond 11 units a game picture, and is evened out over
+      pictures like the strict kind. Shake while the game's pose stands still (`work/cel/gs.py`): 0.50 -> 0.13 (SS64), 0.07 WR, 0.11 WR Bust.
+    - **Sogetsu (2026-12-31).** `tools/models/sogetsu.json` (written by `work/cel/ocfg.py`), built by `work/cel/so.sh`: `sogetsu_drawn_wr.hnm`, `_bust.hnm`,
+      `_ss.hnm` (SS64's two styles share it). Move scripts owx, obx, osx, osy (`mvo.py`); ow2 has him as player 2 (`mvp2.py`).
+      - His Bust has joints of his own (`joints` inside `parts`). `held`: how far from the grip's line a blade may curve.
+      - The games draw the ball on his sash with Kazuki's parts (05441B, 054422; SS64 1315BE, 1315C5; given as ROM places in `hidden`), so two models hold
+        them: `models3d_find` gives a part to whoever the player was last seen as.
+      - What doesn't shine (`own_effects`, video.cpp; user's wish): his water, and Genjuro's flower cards. Each player's own effects have sprite palettes 1 / 3 and
+        polygon palettes from 100 / 300 (190, 1D0, 3A0 and the like are the sparks of a hit); SS64 has a hit's flash there too, from tile 1C000.
+    - **Genjuro and Kazuki again (2026-12-31).** Trouser legs of one piece as Ukyo's (`hakama` with `seat` 0: the seat stays under the coat), and their faces have
+      their shades back. `pscel` smooths SNK's textures (squares of five texels, then a spline), where the cel look had left them in steps.
+    - **Ukyo (2026-12-31).** `tools/models/ukyo.json` (written by `work/cel/ucfg.py`), built by `work/cel/uk.sh`: `ukyo_drawn_wr.hnm`, `_ss.hnm`; Slash and Bust
+      share every part and differ in colours only. Move scripts uwx, ubx, usx, usy (`mv9.py`).
+      - `tools/models/hakama.py`: each leg is one tube from the hip to the hem, the games' two pictures (thigh, shin) laid round it, stripes shifted to go on over
+        the knee and out of the seat. The knee goes by a bone turned half as far (chunk `BETW` at the end of the .hnm, `Model::between`). The seat stays a part of
+        its own with the legs turning in it as in the games: made one with the legs, the hip caved in when a leg went far back (user: "collapsed").
+        `tuck` in remaster.py flattens SNK's rounded lobe between the legs (user: "bulbous"). `inside`: plain dark lining.
+      - Face: `clear face` (made for the girls: even light) took away the shade at nose, cheek and jaw. `face form` [n, much] lights a face by its own forms,
+        `soft` draws edges sharper. `chin above`: where the chin may be looked for (else no jaw line).
+        `head hair`: loose locks count as head (no line at the crown); `ears`, `hair over`: skin showing between his locks; `sheathed`: blade inside its scabbard.
+      - A sword bare in one hand and sheathed in the other (WR's win pose; the games draw it twice): the bare one counts (`model_part`, video3d.cpp).
+      - His apple is not fire: left out of `glow_build()` by its place in the textures (WR bank E, 909,0; SS64 bank 6, 781,0).
+    - **Thin outlines only (2026-12-31, user's wish).** Setting `cel_outlines` and its menu item are gone, and so is the brush effect on drawn models:
+      a quarter of an arcade line to each side, one pixel at least (`ink_px`).
+    - **Kazuki (2026-12-31).** `tools/models/kazuki.json` (written by `work/cel/zcfg.py`), built by `work/cel/ka.sh`: `kazuki_drawn_wr.hnm`, `_bust.hnm`, `_ss.hnm`.
+      New settings: `hem`, `straight` (a rounded shape blended back towards SNK's flat one), `hand plate`, `hair points`/`spikes`, `whole`, `leg below`; cloth
+      `pin` (cloth sewn to something still is held there and freer further off: a gap opened at the ankle) and `each` (each leg's net by itself: SS64's hems reach
+      16 units past the middle, and what lay there went by the other leg's cloth: a stair-step hem). Move scripts zwx, zbx, zsx, zsy. Bust's swollen upper body
+      (parts 53-60) is in the model as its second shape, but no recorded move shows it: the user thinks it is left from a cut move (SS4: his upper body bursts,
+      the legs drop, he reappears elsewhere).
+    - **Heads against chests (2026-12-31).** A head gets a line where it stands before (or behind) skin that isn't head, at a step in depth of .0015-.0035 or a
+      turn of the surface. The G buffer's fourth value: + .6 / + .125 = head (`HEAD` in the ink shader), + .75 = skin going on. `remaster.py` marks the throat, up to
+      a slanting line from under the chin to the ear, as not head; a head without a throat (`throat` 0) is all head. No line at the collarbones.
+    - **Feet on the ground (2026-12-31).** SS64's toes lie level with the grass or just under it, so the step in depth found no line. Stage polygons (palette
+      0x400 up) now write 1.25, effects 1.0: a fighter next to the stage always gets its line, unless the stage is over 3% nearer. Swings still get none.
+    - **Kazuki's fireballs (2026-12-31).** Two triangles, palette 0x100: 256 colours in WR, which `glow_build()` had left out; 16 in SS64. Small warm
+      polygons are fire (`g_fire`): red counts too, up to 2.5 times as bright, and hardly dimmed for burning all the time. Not Shiki's seal (too big) nor ice (blue).
+    - **Genjuro (2026-12-31).** `tools/models/genjuro.json`; one file per game, Slash and Bust differ only in colours. The games change his hips with the pose
+      (Warriors Rage parts 0/19, 43, 44; SS64 0/39, 38: the lowered coat hanging, or lying over a raised thigh), so a model can now have several shapes of the
+      hips: `shapes` in characters.json, sections marked 49-63, ClothPoint `hits` bits 20-23, and only the cloth of the shape worn now is simulated
+      (`worn` in cloth3d.cpp). The two halves of each loose coat panel are sewn together: their `moved at` places have to be the games' exact ones.
+      Wide trousers: cloth axis `legs`, or the insides of the two legs are taken for each other's lining and the hem gets notches; `leg inside` keeps a bare leg
+      in them out of the cloth. The tone-by-tone recolouring now also takes near-black ramps (threshold 0.0008).
+    - **Rimururu (2026-12-30).** `rimururu.json`; `rimururu_drawn_wr.hnm` (Slash), `_bust.hnm`, `_ss.hnm` (SS64, both styles), built by
+      `work/cel/ri.sh`. The front of the tunic and the ends of the head cloth are pieces the game moves; the crystal stays the game's.
+      New settings in `remaster.py`: `fringe` (strands keep their outline and stay before the forehead), `calm jaw` (folds round the mouth
+      smoothed, but not at the nose: that gave a black spot in the outlines), `no fuller` (shorts under a tunic rounded inwards only),
+      `true pattern` (patterned hems move in and out only), `loose fingers` (hands 22/23 of WR Slash have fingers that aren't sewn on),
+      `fine` (small signs drawn as sharply as eyes), `crisp whole`, `held`. Move scripts: `mv6.py` (rwx, rbx, rsx, rsy).
+    - **Cloth, second version** (HNM6, `cloth.py` option `blend`, `yield`, `limit`, `inner`): nets several times as fine; bone weights spread over the
+      net, so a hinged piece bends instead of folding. At load a model with strict cloth keeps its hip, thigh and shin vertices
+      (`Model::cloth_skin`); `off_skin()` in `cloth3d.cpp` moves net points out of that skin as posed, not out of capsules. `yield`: a front panel
+      gives way to a raised thigh and hangs between the legs, as SNK's; pushed ahead of the thigh it bunched up or tore into spikes.
+      Slash's skirt tore into strips on dashes from lag, not from collision: tight limits at the hip. 0.8 to 1.0 ms a fighter.
+      Work tools in work/cel: `kd.sh` (runs with a dump, env `SAMS_CLOTHDUMP=file`), `clip.py`, `kin.py`, `gvc.py`, `posed.py`.
+    - **Another choice of colours** (`palette_tint`): areas are recoloured by factors, which can't make near-black white (Slash Shiki's skirt and
+      boots, second palette). Where the area's colour is more than about 3 times as bright as its lightest at home, it goes by the game's
+      ramp instead: slope and lift of a line fitted through the ramp's entries (`ModelPose::lift`).
+  - Not done: other fighters, building from the ROM in one step.
+- **Not done.** Open-hand poses, bare feet for Bust (he wears the 2019 sandals), other
+  fighters, a converter in the launcher.
+- **Taizan (2026-12-31).** Warriors Rage only; Slash and Bust share every part, so one model (`taizan.json`, part base 1AFD2E). His weapon is a spear but for
+  certain moves, where the game draws the hand with a brush instead, its bristles in one of 31 bends. The shaft with its ferrule is the "sword", the
+  spearhead the "scabbard" (carried only by the hands that have it), the bristles belong to the hand's look (`tips`, `pieces` in characters.json).
+  New settings: `turned` (a shaft made round without moving what is painted on it), `sleeve` (a wide sleeve over a bare arm: cloth with a hem),
+  `things` (a case at the belt keeps its edges), hakama `knee` and `edge` (the line between thigh and shin goes round a sign painted there).
+  Not seen on screen: his super moves.
+- **Shading steps in other colours (2026-12-31).** The cel shader's steps are now made in the model's own colours, before it is recoloured (`base()` in
+  `hd3d.cpp`): afterwards, a darker skin could fall into one step and lose its muscles (Bust Taizan).
+- **Ukyo's seat (2026-12-31).** Hakama setting `drop`: from the hips the cloth falls straight on to the legs, behind and ahead, in place of a round seat with
+  a dent under it.
+
+## Finer 2D layers and glowing effects (2026-12-30): Enhanced graphics
+
+- **Finer layers.** Effects and backdrops the board magnifies, turns or slides were first drawn at 512x448 and then enlarged, so their steps showed the
+  arcade's pixels. `draw_fine()` in `video.cpp` draws the two 2D layers again at 2, 3 or 4 times (window above 448, 900, 1600 lines; "Smoothed edges":
+  3 at most), sampling the same tiles at the finer places. Only for frames with something scaled, turned or between pixels (about half of
+  them); all others and the 512x448 picture are as before. Every pixel of a sprite then has the same size. 4 to 8 ms on several threads
+  (`SAMS_FINELOG=1` logs it, `SAMS_FINE=0..6` forces the factor). Not smoother: the sizes and places the game itself gives, once a frame.
+- **Glowing effects** (setting `effect_glow`, on by default, Display page). `glow_build()` in `video.cpp` collects what glows at a quarter of the arcade's
+  resolution: sprites of a fight's own palettes (below 0x800; writing, portraits and menus are above) at depths 0x40 to 0x7BF, and polygons that
+  are neither lit (fighters) nor of the stage's palettes (0x400 up): the arcs of swings. By brightness; red without yellow doesn't
+  count (blood, SS64's maple leaves). Spread twice: a tight glow, screened over the picture by the compositor, and a wide light that dies
+  down over a few frames. `tinge()` in `hd3d.cpp` puts the light on the fighters, on the side where most of it is, on top of their own light;
+  hard-edged with cel shading. White cloth takes on its colour. What burns all the time (Rimururu's crystal) tinges at about a third. About 1 ms. `SAMS_GLOW=x` changes the strength, `SAMS_GLOWLOG=N` lists sprites
+  and polygons every N frames. Stages get the glow but no light. WR's fireworks and moon belong to the backdrop and don't glow.

@@ -25,6 +25,10 @@ struct Settings {
     int filter;           // FILTER_*
     int layers2d;         // the 2D layers in Enhanced graphics: 0 as the screen filter, 1 sharp, 2 bilinear, 3 smooth
                           // scaling (sharp pixels, soft edges between them), 4 smoothed edges (Scale2x twice, then 3)
+    int cel;              // Enhanced graphics' cel shading of the fighters
+    int models;           // Enhanced graphics: draw models (models/*.hnm) in place of the fighters: 0 no, 1 the drawn ones first, 2 the others first
+    int cloth;            // ... with clothes and hair that move by themselves (cloth3d.cpp)
+    int glow;             // Enhanced graphics: slashes, fire, lightning glow and light the fighters
     int pacing;           // PACING_*: the arcade's 59.43 Hz, or the display's vsync when it runs at ~60 Hz
     int gpu;              // 0 = automatic (most video memory), else 1-based adapter number; applies after restart
     int show_fps;
@@ -38,6 +42,7 @@ struct Settings {
     int char_themes;      // 1 = Arcade Mode fights play the character themes of versus mode (game.h remap_song), with
                           // a file soundtrack (Original (CD) / Arranged) only
     int fights_60fps;     // 1 = fights at 60 updates a second (game.h fights_60fps; Warriors Rage), offline
+    int mirror_left;      // 1 = a fighter facing left is a mirror image (game.h mirror_left; Warriors Rage), offline
     int versus_reselect;  // 1 = when a challenger joins, both players pick their characters again; in a Versus from
                           // the mode menu the loser rejoins after each match (game.h game_on2_ram; Warriors Rage)
     int viewer_rot_zero;  // 1 = the animation viewer keeps ROT X / Y / Z at 0 when an animation starts (game.h viewer_options)

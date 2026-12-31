@@ -376,6 +376,96 @@ static uint32_t wr_obj(int p) {
     const uint32_t o = hw_read32(0x801C0160u + 4 * p);
     return o >= 0x80000000u && o < 0x80800000u ? o : 0;
 }
+// Mirror image when facing left (setting mirror_left; NOTES.md "Mirrored player 2 side"). A fighter's model faces +X with
+// Y up, and in fights its yaw ([obj+0x30] = model +0x38, 0x10000 a turn) is 0 facing right and 0x8000 facing left: turned
+// round, so the left one shows his back. Every matrix made from a fighter's angles comes from func_80109624 (a0 the
+// 3x4 matrix, rows = the model's axes in the world; a1 the angles), so at its end the row of the axis towards the viewer (Z) is
+// negated for a fighter who faces left: the figure, the bones, the hit spheres on them, the animation's own movement
+// and effects placed relative to him are all mirrored. In a throw the game copies the attacker's angles to the victim, so
+// both are mirrored alike. Nothing is kept: it follows from the game's own state.
+extern "C" void game_mirror_hook(recomp_context* ctx) {
+    if (!g_settings.mirror_left || netplay_active()) return;
+    const uint32_t ang = (uint32_t)ctx->r16, m = (uint32_t)ctx->r17;      // s0 = a1, s1 = a0
+    for (int p = 0; p < 2; p++) {
+        const uint32_t o = wr_obj(p);
+        if (!o || hw_read32(o + 4) + 0x34 != ang) continue;
+        const uint32_t yaw = hw_read32(ang + 4) & 0xFFFF;
+        if (yaw > 0x4000 && yaw < 0xC000)
+            for (int i = 6; i < 9; i++) hw_write32(m + 4 * i, hw_read32(m + 4 * i) ^ 0x80000000u);
+        return;
+    }
+}
+// func_801062E8 (a model's matrix -> 1 when it faces right on the screen; the input code turns left / right into back /
+// forward by it) looks at that same Z row, times the camera (its product, 3x4, at sp+0x20). Seen from a mirrored matrix it
+// says the opposite, so the row is put back: a matrix is a mirror image when its determinant is negative.
+extern "C" void game_facing_hook(recomp_context* ctx) {
+    if (!g_settings.mirror_left || netplay_active()) return;
+    const uint32_t s = (uint32_t)ctx->r29 + 0x20;
+    float m[9];
+    for (int i = 0; i < 9; i++) { const uint32_t w = hw_read32(s + 4 * i); memcpy(&m[i], &w, 4); }
+    const float det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+    if (det < 0)
+        for (int i = 6; i < 9; i++) hw_write32(s + 4 * i, hw_read32(s + 4 * i) ^ 0x80000000u);
+}
+// For a fighter facing left the input code also turns the stick into his own frame: func_8016D970 swaps left / right and
+// into / out of the screen, as a half turn does (func_8016D990: left / right only), and the table at 0x801C1D80 does the
+// same for the counters of the eight directions (up, down, left, right, then up-left, up-right, down-left, down-right).
+// A mirror image has into and out of the screen the right way round already, so that half is undone where the results are
+// used (r2). Without this a mirrored fighter sidesteps the wrong way.
+extern "C" void game_stick_hook(recomp_context* ctx) {
+    if (!g_settings.mirror_left || netplay_active()) return;
+    const uint32_t v = (uint32_t)ctx->r2;
+    ctx->r2 = (v & ~3u) | (v & 1) << 1 | (v >> 1 & 1);
+}
+extern "C" void game_stick_table_hook(recomp_context* ctx) {
+    static const uint8_t k_flip[8] = {1, 0, 2, 3, 6, 7, 4, 5};
+    if (g_settings.mirror_left && !netplay_active() && (uint32_t)ctx->r2 < 8) ctx->r2 = k_flip[ctx->r2];
+}
+// The sidestep (func_8016BE70) picks its direction from the stick by itself (0 forward, 1 into the screen, 2 back, 3 out)
+// and adds half a turn for a fighter facing left (a0 before, v0 after): for a mirror image only forward / back change.
+extern "C" void game_step_hook(recomp_context* ctx) {
+    if (g_settings.mirror_left && !netplay_active() && (ctx->r4 & 1)) ctx->r2 = ctx->r4;
+}
+// Other places that turn that direction (+0xDC) round for a fighter facing left (+0x4C = 0), when a sidestep's 1 / 3 mean the
+// same for both sides here: func_80191270, func_80191380 and func_80197164 take their "facing right" branch (v0), ...
+extern "C" void game_step_side_hook(recomp_context* ctx) {
+    if (g_settings.mirror_left && !netplay_active()) ctx->r2 = 1;
+}
+// ... func_80192A74 (where the computer expects a sidestepping opponent: his angle a0 plus or minus a quarter turn, v0), ...
+extern "C" void game_step_aim_hook(recomp_context* ctx) {
+    if (!g_settings.mirror_left || netplay_active()) return;
+    const uint32_t opp = hw_read32((uint32_t)ctx->r17 + 0x84);
+    if (hw_read32(opp + 0x4C) == 0) ctx->r2 = (int32_t)(2 * (uint32_t)ctx->r4 - (uint32_t)ctx->r2);
+}
+// ... and the roll after a knockdown (func_80176604; direction +0x214 in quarter turns from where he lies).
+extern "C" void game_roll_hook(recomp_context* ctx) {
+    if (!g_settings.mirror_left || netplay_active()) return;
+    const uint32_t o = (uint32_t)ctx->r16, yaw = hw_read32(hw_read32(o + 0x30) + 4) & 0xFFFF;
+    if (yaw > 0x4000 && yaw < 0xC000 && (hw_read16(o + 0x214) & 1)) hw_write16(o + 0x214, hw_read16(o + 0x214) ^ 2);
+}
+// The close-up cameras of throws and special moves are scripted (0x802335CC..) as distance / yaw / pitch from a fighter, and
+// the yaw is added to his (func_801157CC): a mirror image needs it subtracted. `sum` = his yaw + the script's.
+static bool mirror_yaw(uint32_t yaw) {
+    yaw &= 0xFFFF;
+    return g_settings.mirror_left && !netplay_active() && yaw > 0x4000 && yaw < 0xC000;
+}
+static bool mirror_fighter(uint32_t obj) { return obj != 0 && mirror_yaw(hw_read32(hw_read32(obj + 0x30) + 4)); }
+extern "C" void game_shot_hook(recomp_context* ctx) {  // v0 = sum, v1 = his yaw
+    if (mirror_yaw((uint32_t)ctx->r3)) ctx->r2 = (int32_t)(2 * (uint32_t)ctx->r3 - (uint32_t)ctx->r2);
+}
+extern "C" void game_shot2_hook(recomp_context* ctx) {  // the other way round
+    if (mirror_yaw((uint32_t)ctx->r2)) ctx->r3 = (int32_t)(2 * (uint32_t)ctx->r2 - (uint32_t)ctx->r3);
+}
+extern "C" void game_shot_turn_hook(recomp_context* ctx) {  // v0 = the camera's yaw + a step (v1) per frame
+    if (mirror_fighter(hw_read32((uint32_t)ctx->r18 + 0x38))) ctx->r2 = (int32_t)((uint32_t)ctx->r2 - 2 * (uint32_t)ctx->r3);
+}
+extern "C" void game_shot_from_hook(recomp_context* ctx) {  // v0 = the camera's yaw less his (v1): where a move starts from
+    if (mirror_yaw((uint32_t)ctx->r3)) ctx->r2 = (int32_t)(0u - (uint32_t)ctx->r2);
+}
+// Some shots already turn the script's yaw round when the performer (0x802335DC) faces left (v0 = 0x802335E0): not twice.
+extern "C" void game_shot_side_hook(recomp_context* ctx) {
+    if (mirror_fighter(hw_read32(0x802335DC))) ctx->r2 = 0;
+}
 extern "C" void game_attack_hook(recomp_context* ctx) {
     for (int p = 0; p < 2; p++)
         if (const uint32_t o = wr_obj(p))
@@ -743,9 +833,32 @@ static uint32_t wr_start_viewer(void) {
 static const WideScreen k_wide_screens[] = {
     {3, 0xDAFB3EB31F111925ull, 40, true},
     {2, 0x9C1BDA7F8C872325ull, 32, false},   // (this is the hash of an all-zero layer: helper only)
-    {1, 0x24CB65817CB0FD65ull, 64, true},
-    {1, 0xED5F72E228EBC26Dull, 64, true},
 };
+
+// A fighter's model ([object + 4]) has its 3x4 matrix at +0x4C (rows = his front, up and side in the world), made from his
+// angles, whatever the pose. The game does the camera itself: its matrix is at [0x802FB328].
+static bool wr_fighter_axes(int p, const float*, float* rows) {
+    const uint32_t o = wr_obj(p), m = o ? hw_read32(o + 4) : 0, cam = hw_read32(0x802FB328);
+    if (m < 0x80000000u || m >= 0x80800000u || cam < 0x80000000u || cam >= 0x80800000u || ((m | cam) & 3)) return false;
+    float v[9];
+    for (int i = 0; i < 9; i++) { const uint32_t w = hw_read32(cam + 4 * i); memcpy(&v[i], &w, 4); }
+    return axes_to_view(m + 0x4C, v, 3, rows);
+}
+
+// [0x802FB328]: 3 rows of rotation, then what is added after it.
+static bool wr_view_camera(const float*, float* view, float* eye) {
+    const uint32_t cam = hw_read32(0x802FB328);
+    if (cam < 0x80000000u || cam >= 0x80800000u || (cam & 3)) return false;
+    float v[12];
+    for (int i = 0; i < 12; i++) { const uint32_t w = hw_read32(cam + 4 * i); memcpy(&v[i], &w, 4); if (!(v[i] > -1e5f && v[i] < 1e5f)) return false; }
+    for (int i = 0; i < 3; i++) {
+        const float l = v[3 * i] * v[3 * i] + v[3 * i + 1] * v[3 * i + 1] + v[3 * i + 2] * v[3 * i + 2];
+        if (!(l > 0.9f && l < 1.1f)) return false;
+        eye[i] = -(v[9] * v[3 * i] + v[10] * v[3 * i + 1] + v[11] * v[3 * i + 2]);
+    }
+    memcpy(view, v, 9 * sizeof(float));
+    return true;
+}
 
 const GameInfo g_game = {
     "sams64_2", "Samurai Shodown 64: Warriors Rage", "sams64_2",
@@ -816,9 +929,11 @@ const GameInfo g_game = {
     wr_hide_sprite,
     wr_versus_select_ready,
     true,                       // fights_60fps
+    true,                       // mirror_left
     0x8024390Bu,                // game_on2_ram: player 2 in the game
     nullptr, nullptr,           // sprite_picture, movelist_id
     wr_ach_match, "wr", k_ach_chars, (int)(sizeof k_ach_chars / sizeof k_ach_chars[0]), 0x0C, wr_ach_dev_tools,
+    wr_fighter_axes, wr_view_camera,
 };
 
 void game_irq_dispatch(uint8_t* rdram, recomp_context* ctx) { sams_irq_dispatch(rdram, ctx); }

@@ -46,8 +46,9 @@ looks or plays differently from the arcade (see [Reporting a problem](#reporting
 | --- | --- |
 | **Both games** | Samurai Shodown 64 (1997) and Samurai Shodown 64: Warriors Rage (1998). Each is its own program with its own shortcut. |
 | **Native, not emulated** | The arcade code runs as a native 64-bit Windows program at the arcade's speed (60 Hz board, 30 game updates a second). |
-| **Widescreen** | Fights fill a 16:9 screen, up to 21:9, showing more of the stage at the sides. Title and select screens stay 4:3. |
+| **Widescreen** | Fights fill a 16:9 screen, up to 21:9, showing more of the stage at the sides. Title, select, story and versus pictures are carried on into the sides too. |
 | **Enhanced graphics** | The 3D drawn at your screen's resolution with Direct3D 11, smooth sprites and backgrounds, screen filters. F9 switches to the original arcade picture and back. |
+| **Cel shading** | An optional cartoon look for the fighters: flat tones and thin ink outlines. |
 | **Controllers** | Xbox controllers and other pads (PlayStation, Switch, arcade sticks through DirectInput), one per player, plus keyboard. Every control can be remapped. |
 | **Arranged music** | Play your own music files in place of the board's songs, or arranged versions, with optional character themes in Arcade Mode. A jukebox plays every song, effect and voice. |
 | **Modes** | A title-screen menu: Arcade, Versus (two players, straight to character select) and Training. No coins needed. |
@@ -133,10 +134,10 @@ keyboard. The game pauses while the menu is open. Q / E or the shoulder buttons 
 
 | Page | What's there |
 | --- | --- |
-| **Display** | Window, borderless or exclusive full screen, window size, monitor, picture shape (4:3, stretch, whole-number scale, widescreen), widescreen HUD placement, enhanced or original graphics, quality, screen filter, frame pacing, frame-rate counter, graphics card |
+| **Display** | Window, borderless or exclusive full screen, window size, monitor, picture shape (4:3, stretch, whole-number scale, widescreen), widescreen HUD placement, enhanced or original graphics, quality, cel shading, screen filter, frame pacing, frame-rate counter, graphics card |
 | **Audio** | Volume, mute, soundtrack (System Audio, Original (CD), Arranged), music file volume, character themes in Arcade Mode |
 | **Controls** | Control scheme (Standard or Custom), any key or button for each control (up to three per control), what each stick does, stick dead zone, restore defaults |
-| **Game** | Language / region, the arcade's save memory, Versus re-pick, 60 FPS fights (Warriors Rage, experimental), practice options, the debug menu and animation viewer |
+| **Game** | Language / region, the arcade's save memory, Versus re-pick, 60 FPS fights and a mirrored 2P side (Warriors Rage, experimental), practice options, the debug menu and animation viewer |
 | **Rules** | The arcade's operator settings, where the game has them in the menu: difficulty, attack power, timer speed, continue, blood, move commands on screen, demo sound |
 | **Moves** | The move list for either player's character, in English or Japanese |
 | **Online** | Host or join an online game, input delay, this PC's address |
@@ -159,18 +160,29 @@ The screenshot, pause and frame-advance keys can be changed in `controls.ini`.
 ## Graphics and display
 
 - **Picture shape:** Arcade 4:3, stretch to fill, 4:3 at a whole-number scale, or **Widescreen**. In
-  widescreen, fights and the pre-fight intros fill the screen up to 21:9 and show more of the stage. The title,
-  select and other 2D screens stay 4:3 in the middle.
+  widescreen, fights and the pre-fight intros fill the screen up to 21:9 and show more of the stage. Full-screen
+  pictures (title, select, the cards before a match, the intro) were drawn for 4:3; their texture is continued
+  into the sides and sinks into the dark there. Screens without such a picture stay 4:3 in the middle.
 - **Widescreen display:** keep the health bars where the arcade put them, or move them out to the screen
   edges.
 - **Graphics:** *Enhanced* redraws the 3D on your graphics card at high resolution (Quality sets how high;
   Auto keeps 60 fps), with smoother sprites and backgrounds. *Original* draws the arcade's own 512×448 picture, shown at 4:3.
+- **Cel shading** (needs Enhanced): draws the fighters in flat tones with thin ink outlines, each lit by a light of their own that turns with them.
+  Stages, sword swings and sparks are left as they are.
+- **Glowing effects** (needs Enhanced): sword swings, fire, lightning and other powers give off a soft glow and light the fighters near them.
+- **Replacement models** (experimental, needs Enhanced): draws a model of your own in place of a fighter, in the
+  outfit colours you picked. Only Haohmaru, Shiki and Nakoruru so far. No
+  models are included: convert one you exported yourself with `tools/models/import_model.py`. The option appears when
+  a model is in the `models` folder. *Drawn* are the games' own fighters remastered for cel shading, built by
+  `tools/models/remaster.py` from the shapes and textures in your own ROMs; *Imported* is a converted one. *Moving clothes* lets their loose clothes and hair swing and fall by themselves.
 - **Screen filter:** Sharp, Smooth, Scanlines, or Scanlines (boosted), which brightens the picture to make up for
   the darker lines.
 - **Frame pacing:** *Arcade speed* runs at the board's own 59.43 Hz. *Display vsync* is smoother on 60 Hz
   screens but about 1% fast.
 - **60 FPS fights:** Warriors Rage's fights can also run at 60 updates a second instead of 30 (Game page,
   experimental, offline only).
+- **Mirrored 2P side:** in Warriors Rage a fighter facing left can be a true mirror image, as in 2D fighting games
+  (Game page, "Mirror the 2P side", off by default, experimental, not online).
 
 ## The launcher, music and art downloads, achievements
 

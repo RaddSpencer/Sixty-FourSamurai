@@ -63,3 +63,5 @@ recomp/sams64_2.ini
 # (achievements earned here)
 recomp/achievements*.ini
 rl_achievements_test.log
+# (replacement models: the player's own exports)
+recomp/models/

@@ -587,7 +587,7 @@ static void one_frame(const uint32_t* rgb, int w, int h) {
     }
     last_fps = now;
     menu_test_tick();
-    if (g_opt.shot_every && g_use_d3d && hw_frame_number() % g_opt.shot_every == 0) {   // --shot-every (tests)
+    if (g_opt.shot_every && g_use_d3d && hw_frame_number() >= g_opt.shot_from && hw_frame_number() % g_opt.shot_every == 0) {   // --shot-every (tests)
         static char shot[MAX_PATH];
         snprintf(shot, sizeof shot, "%s/shot_%05u.bmp", g_opt.shot_dir ? g_opt.shot_dir : ".", hw_frame_number());
         d3d_request_backbuffer_save(shot);

@@ -186,6 +186,8 @@ struct GameInfo {
     bool (*versus_select_ready)(void);
     // The game can run its fights at 60 updates a second (setting fights_60fps; games/<game>.cpp does it).
     bool fights_60fps;
+    // The game can draw and play a fighter facing left as a mirror image (setting mirror_left; games/<game>.cpp does it).
+    bool mirror_left;
     // Warriors Rage: game_on_ram is player 1's "in the game" byte and this is player 2's (1 while that side plays). The
     // game is on while either is 1, and in a Versus from the mode menu the side whose byte drops after a match is the
     // loser, who rejoins for the next one (setting versus_reselect; input.cpp). 0: game_on_ram covers the whole game.
@@ -205,6 +207,13 @@ struct GameInfo {
     int nach_characters;
     int ach_gandara;
     bool (*ach_dev_tools)(void);
+    // Cel shading: which way fighter p (0, 1) is aligned, whatever the pose: three unit rows, his front, up and side, as
+    // the camera sees them. camera = the 3D hardware's camera rotation (4x4, rows). Reads RAM only. false / nullptr: not
+    // known (video3d.cpp then goes by the hips).
+    bool (*fighter_axes)(int p, const float* camera, float* rows);
+    // The view of the picture being drawn, for moving clothes (cloth3d.cpp): the rotation from the world (Y up) to the camera
+    // (3 rows) and the camera's place in it, in game units. camera: as above. Reads RAM only. false / nullptr: not known.
+    bool (*view_camera)(const float* camera, float* view, float* eye);
 };
 
 // The practice options, set by the pause menu. timer: 1 = the fight clock and the select screen's timer stand
@@ -232,3 +241,7 @@ float game_view_widen(void);
 #ifdef __cplusplus
 }
 #endif
+
+// For GameInfo::fighter_axes: the 3x3 rotation at RAM address m times a view rotation (rows, `stride` floats apart).
+// false when either isn't a rotation. (video3d.cpp)
+bool axes_to_view(uint32_t m, const float* view, int stride, float* rows);

@@ -5,18 +5,23 @@
 // Andrew Gardner, Andrew Zaferakis) and the triangle/clipper parts of src/devices/video/poly.h
 // (BSD-3-Clause, Ville Linde, Aaron Giles). Names follow MAME for side-by-side comparison.
 // MAME renders each display list as soon as it's uploaded (dl_upload_w); so do we.
+#include "models3d.h"
+#include "cloth3d.h"
+#include "frontend/hd_hook.h"
 #include "hw.h"
 #include "game.h"
 #include "video.h"
 #include "hd3d.h"
 #include "savestate.h"
 
+#include <array>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <unordered_map>
 #include <map>
 #include <vector>
 
@@ -36,6 +41,7 @@ struct polyVert {
     float normal[4]{};
     float clipCoords[4]{};
     float light = 0;
+    uint64_t pos_key = 0;     // the corner as stored in the ROM (smooth_normal)
 };
 
 struct polygon {
@@ -52,7 +58,10 @@ struct polygon {
     // The same polygon for the high-resolution renderer: clipped to a view HD_WIDE_CLIP times
     // wider than the screen (the GPU clips to what it shows), so widescreen has the sides.
     int hdn = 0;
+    bool replaced = false;       // a replacement model is drawn instead (models3d.h): not for the high-resolution renderer
     HdVert hd[10]{};
+    bool lit = false;            // for cel shading (HdTri)
+    float light_max = 0; u8 who = 0;
 };
 const float HD_WIDE_CLIP = 4.0f;
 
@@ -74,6 +83,7 @@ float g_view_offx = 0.0f, g_view_offy = 0.0f;
 
 // Triangles recorded for the high-resolution renderer (hd3d.h), cleared with the 3D buffer.
 std::vector<HdTri> g_hd_tris;
+std::vector<ModelPose> g_hd_models;
 
 u8 texture_wrapsize(int i) {   // MAME m_texture_wrapsize_table, bytes at 0x30000010
     u32 w = hw_phys_words(0x30000010 + (i & ~3))[0];
@@ -108,7 +118,8 @@ void normalize(float* x) {
 }
 
 // ---- clipping (MAME poly.h frustum_clip_*) ------------------------------------------------------
-struct ClipVert { float x, y, z, w; float p[5]; };
+constexpr int CLIP_PARAMS = 12;  // s, t, light; for cel shading: normal, softened normal, towards the light
+struct ClipVert { float x, y, z, w; float p[CLIP_PARAMS]; };
 
 int frustum_clip_w(const ClipVert* v, int n, ClipVert* out) {
     if (n <= 0) return 0;
@@ -123,7 +134,7 @@ int frustum_clip_w(const ClipVert* v, int n, ClipVert* out) {
             ClipVert& c = clipv[cv++];
             c.x = v[previ].x + (v[i].x - v[previ].x) * t; c.y = v[previ].y + (v[i].y - v[previ].y) * t;
             c.z = v[previ].z + (v[i].z - v[previ].z) * t; c.w = v[previ].w + (v[i].w - v[previ].w) * t;
-            for (int p = 0; p < 5; p++) c.p[p] = v[previ].p[p] + (v[i].p[p] - v[previ].p[p]) * t;
+            for (int p = 0; p < CLIP_PARAMS; p++) c.p[p] = v[previ].p[p] + (v[i].p[p] - v[previ].p[p]) * t;
             if (cv >= 10) break;
         }
         if (s1 > 0 && cv < 10) clipv[cv++] = v[i];
@@ -147,7 +158,7 @@ int frustum_clip(const ClipVert* v, int n, ClipVert* out, int axis, int sign) {
             ClipVert& c = clipv[cv++];
             c.x = v[previ].x + (v[i].x - v[previ].x) * t; c.y = v[previ].y + (v[i].y - v[previ].y) * t;
             c.z = v[previ].z + (v[i].z - v[previ].z) * t; c.w = v[previ].w + (v[i].w - v[previ].w) * t;
-            for (int p = 0; p < 5; p++) c.p[p] = v[previ].p[p] + (v[i].p[p] - v[previ].p[p]) * t;
+            for (int p = 0; p < CLIP_PARAMS; p++) c.p[p] = v[previ].p[p] + (v[i].p[p] - v[previ].p[p]) * t;
             if (cv >= 10) break;
         }
         if (s1 > 0 && cv < 10) clipv[cv++] = v[i];
@@ -428,7 +439,7 @@ void render_triangle(const RVert& _v1, const RVert& _v2, const RVert& _v3, const
 // Record a polygon (as a fan) for the high-resolution renderer: its wide-clipped copy, with the
 // same order and clip rectangle as the software rasteriser uses.
 void record_hd(const polygon* p) {
-    if (p->hdn < 3 || g_hd_tris.size() > 200000) return;
+    if (p->hdn < 3 || p->replaced || g_hd_tris.size() > 200000) return;
     for (int j = 1; j < p->hdn - 1; j++) {
         HdTri t{};
         t.v[0] = p->hd[0]; t.v[1] = p->hd[j]; t.v[2] = p->hd[j + 1];
@@ -438,7 +449,10 @@ void record_hd(const polygon* p) {
         t.texscrollx = p->texscrollx; t.texscrolly = p->texscrolly;
         t.tex_mask_x = p->tex_mask_x; t.tex_mask_y = p->tex_mask_y;
         t.clip_l = (int16_t)g_view_left; t.clip_t = (int16_t)g_view_top;
+        // Cel shading is for the fighters: what the game lights and gives 256-colour textures. The stages have no
+        // lighting; the HNG64 start-up logo has, but 16-colour textures.
         t.clip_r = (int16_t)g_view_right; t.clip_b = (int16_t)g_view_bottom;
+        t.cel = p->lit && !p->tex4bpp; t.light_max = p->light_max; t.who = p->who;
         g_hd_tris.push_back(t);
     }
 }
@@ -450,6 +464,12 @@ void drawShaded(polygon* p) {
         else { g_stats3d.textured++; g_stats3d.by_page[p->texIndex & 15]++; g_stats3d.tex4 += p->tex4bpp; }
     }
     record_hd(p);
+    static const bool cellog = getenv("SAMS_CELLOG") != nullptr;   // diagnostics: each kind of lit polygon, once
+    if (cellog && p->lit) {
+        static std::map<u32, int> seen;
+        const u32 key = p->palOffset << 8 | p->texIndex << 4 | p->tex4bpp << 1 | p->flatShade;
+        if (!seen[key]++) fprintf(stderr, "[cel] frame %u: lit, pal %03X tex %X %dbpp%s model %06X\n", hw_frame_number(), p->palOffset, p->texIndex, p->tex4bpp ? 4 : 8, p->flatShade ? " flat" : "", g_probe_rom);
+    }
     RenderData rd{p->tex4bpp, p->texIndex, p->texPageSmall, p->palOffset, p->colorIndex, p->blend,
                   p->texscrollx, p->texscrolly, p->tex_mask_x, p->tex_mask_y};
     if (p->flatShade) {
@@ -565,12 +585,14 @@ void setCameraProjectionMatrix(const u16* packet) {
     m[10] = -((far_ + near_) / (far_ - near_)); m[11] = -1.0f;
     m[12] = 0.0f; m[13] = 0.0f; m[14] = -((2.0f * far_ * near_) / (far_ - near_)); m[15] = 0.0f;}
 
+uint64_t pos_key(const u16* v);
 void recoverStandardVerts(polygon& currentPoly, int m, const u16* chunkOffset_verts, int& counter, const u16* packet) {
     currentPoly.vert[m].worldCoords[0] = uToF(chunkOffset_verts[counter++]);
     currentPoly.vert[m].worldCoords[1] = uToF(chunkOffset_verts[counter++]);
     currentPoly.vert[m].worldCoords[2] = uToF(chunkOffset_verts[counter++]);
     currentPoly.vert[m].worldCoords[3] = 1.0f;
     currentPoly.n = 3;
+    currentPoly.vert[m].pos_key = pos_key(&chunkOffset_verts[counter - 3]);
     counter++;  // "maybe_blend", unused
     currentPoly.vert[m].texCoords[0] = uToF(chunkOffset_verts[counter]);
     if (currentPoly.flatShade) currentPoly.colorIndex = chunkOffset_verts[counter] >> 5;
@@ -584,6 +606,238 @@ void recoverStandardVerts(polygon& currentPoly, int m, const u16* chunkOffset_ve
 }
 
 uint64_t g_bad_geometry = 0;
+
+// Cel shading: the model's normals averaged over the polygons that share a corner (many of the games' polygons
+// carry one normal each, which would shade as facets), except across a sharp edge. Per model, made once.
+struct SmoothNormals {
+    struct Acc { float n[3]; };
+    std::unordered_map<uint64_t, std::vector<Acc>> at;    // position -> the normals of the polygons there
+    float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};   // the model's extent
+};
+std::unordered_map<u32, SmoothNormals> g_smooth;
+uint64_t pos_key(const u16* v) { return (uint64_t)v[0] << 32 | (uint64_t)v[1] << 16 | v[2]; }
+void smooth_normal(const SmoothNormals& s, uint64_t key, const float* own, float* out) {
+    float a[3] = {own[0], own[1], own[2]};
+    auto it = s.at.find(key);
+    if (it != s.at.end()) {
+        a[0] = a[1] = a[2] = 0;
+        for (auto& c : it->second)
+            if (c.n[0] * own[0] + c.n[1] * own[1] + c.n[2] * own[2] > 0.4f) for (int i = 0; i < 3; i++) a[i] += c.n[i];
+        if (a[0] * a[0] + a[1] * a[1] + a[2] * a[2] < 1e-6f) memcpy(a, own, sizeof a);
+    }
+    memcpy(out, a, sizeof a);
+}
+
+// The normal cel shading's light falls on: bent towards that of the ellipsoid that fills the model's extent. The models are
+// the fighters' parts (head, chest, upper arm, ...), so each is shaded as the simple rounded shape it stands for, without the
+// small stray shadows its few polygons would give: what Guilty Gear Xrd's artists do by copying normals from a plainer mesh.
+void soften_normal(const SmoothNormals& s, const float* at, float* n) {
+    float e[3], big = 1e-9f, q[3];
+    for (int i = 0; i < 3; i++) { e[i] = (s.hi[i] - s.lo[i]) * 0.5f; big = std::max(big, e[i]); }
+    for (int i = 0; i < 3; i++) { const float r = std::max(e[i], big * 0.2f); q[i] = (at[i] - (s.lo[i] + s.hi[i]) * 0.5f) / (r * r); }
+    const float ln = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]), lq = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+    if (ln < 1e-6f || lq < 1e-6f) return;
+    const float c = (n[0] * q[0] + n[1] * q[1] + n[2] * q[2]) / (ln * lq);
+    const float k = 0.5f * std::clamp(c * 2.0f, 0.0f, 1.0f);       // (not for a surface that faces inwards)
+    for (int i = 0; i < 3; i++) n[i] = n[i] / ln * (1 - k) + q[i] / lq * k;
+}
+
+// ---- cel shading: each fighter's own light -------------------------------------------------------------------------
+// Player 2's polygons have packet flag 0x100 (it picks his palettes). A fighter's light lights only him (and what he holds
+// or brought along) and is fixed to his own alignment, not to his pose: two feet ahead and two to his side, so 45 degrees off
+// his front, at the height of his head, on the side the camera is on. It turns with him on every axis, and the side is only
+// changed when he has stood the other way round for a while: a spin keeps it.
+struct FighterLight {
+    u32 gen = 0;                      // the picture this was made for (g_draw_gen)
+    float hips[3]{};                  // his place
+    float centre[3]{}, to[3]{};       // chest, and from there to the light
+    float front[3]{};                 // (going by the hips, smoothed)
+    float side = 0;
+    int want = 0, turned = 0;
+};
+FighterLight g_flight[2];
+u32 g_draw_gen = 1;
+const float FOOT = 52.0f / 32768.0f;  // a fighter is about 5.8 feet and 300 / 32768 tall
+
+float dot3(const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+bool unit3(float* a) { const float l = std::sqrt(dot3(a, a)); if (!(l > 1e-6f)) return false; for (int i = 0; i < 3; i++) a[i] /= l; return true; }
+
+// mv: the first of his parts in the picture, the hips (their X axis points ahead, Y up).
+const FighterLight& fighter_light(int p, const float* mv) {
+    FighterLight& L = g_flight[p];
+    if (L.gen == g_draw_gen) return L;
+    const bool anew = !L.want || g_draw_gen - L.gen > 4;
+    L.gen = g_draw_gen;
+    float hf[3] = {mv[0], mv[1], mv[2]}, ax[9];
+    if (!unit3(hf)) { hf[0] = hf[1] = 0; hf[2] = 1; }
+    for (int i = 0; i < 3; i++) L.hips[i] = mv[12 + i];
+    // (the select and title screens leave the axes of an earlier scene)
+    const bool stage = g_game.stage_flag_ram && hw_read8(g_game.stage_flag_ram);
+    const bool known = stage && g_game.fighter_axes && g_game.fighter_axes(p, m_cameraMatrix, ax);
+    for (int i = 0; i < 3; i++) L.front[i] = anew ? hf[i] : L.front[i] + (hf[i] - L.front[i]) * 0.15f;
+    if (!known) {
+        float f[3] = {L.front[0], 0, L.front[2]};
+        if (!unit3(f)) { f[0] = 1; f[2] = 0; }
+        const float r[9] = {f[0], 0, f[2], 0, 1, 0, -f[2], 0, f[0]};
+        memcpy(ax, r, sizeof ax);
+    }
+    float cam[3] = {-L.hips[0], -L.hips[1], -L.hips[2]};
+    unit3(cam);
+    const float d = dot3(ax + 6, cam);
+    if (anew) { L.want = d >= 0 ? 1 : -1; L.side = (float)L.want; L.turned = 0; }
+    else if (d * L.want < -0.35f) { if (++L.turned > 5) { L.want = -L.want; L.turned = 0; } }
+    else L.turned = 0;
+    L.side += std::clamp(L.want - L.side, -0.34f, 0.34f);
+    for (int i = 0; i < 3; i++) {
+        const float light = L.hips[i] + FOOT * (2 * ax[i] + 2 * L.side * ax[6 + i] + 3 * ax[3 + i]);
+        L.centre[i] = L.hips[i] + FOOT * ax[3 + i];
+        L.to[i] = light - L.centre[i];
+    }
+    static const char* log = getenv("SAMS_CELLIGHT");   // diagnostics: 1 now and then, 2 every picture
+    if (log && (hw_frame_number() % 30 < 2 || log[0] == '2'))
+        fprintf(stderr, "[cel light] frame %u player %d %s front %.2f %.2f %.2f hips %.2f %.2f %.2f side %.1f to %.4f %.4f %.4f\n", hw_frame_number(), p + 1,
+                known ? "own" : "hips", ax[0], ax[1], ax[2], hf[0], hf[1], hf[2], L.side, L.to[0], L.to[1], L.to[2]);
+    return L;
+}
+
+// Replacement models (models3d.h): the parts of a fighter that has one give its bones their places.
+struct KeepMask { std::vector<float> tris; std::vector<u8> keep; bool ready = false; };
+// The game recolours a fighter (on fire, hit by lightning, flashing) by his palette, which a replacement model doesn't
+// use: what of it follows no colour of the game's gets the difference between the palette's mean colour and the one seen
+// most often in this fight. Its areas that do (models3d.h) follow them all the time: also the colours he was chosen in.
+struct PalWatch { u32 at = ~0u; std::map<u32, std::pair<int, std::array<float, 3>>> seen; };
+PalWatch g_pal_watch[2];
+void palette_tint(ModelPose& p, u32 pal_offset) {
+    const u32* ram = hw_phys_words(0x20200000);
+    float s[3] = {};
+    u32 key = 2166136261u;
+    for (u32 i = 1; i < 256; i++) {
+        const u32 c = ram[(pal_offset + i) & 0x7ff];
+        key = (key ^ c) * 16777619u;
+        s[0] += (c >> 16) & 0xff; s[1] += (c >> 8) & 0xff; s[2] += c & 0xff;
+    }
+    for (float& v : s) v /= 255.0f * 255.0f;
+    PalWatch& w = g_pal_watch[p.who];
+    if (w.at != pal_offset || w.seen.size() > 2000) { w.seen.clear(); w.at = pal_offset; }
+    auto& e = w.seen[key]; e.first++; e.second = {s[0], s[1], s[2]};
+    const std::pair<int, std::array<float, 3>>* most = &e;
+    for (auto& x : w.seen) if (x.second.first > most->first) most = &x.second;
+    for (int c = 0; c < 3; c++) { p.pal[c] = s[c]; p.pal_ref[c] = most->second[c]; }
+    for (int a = 0; a < MODEL_AREAS; a++) for (int c = 0; c < 3; c++) { p.keep[a][c] = 1; p.hue[a][c] = 0; p.lift[a][c] = 0; }
+    if (!p.set || p.set > (int)p.model->colours.size()) return;
+    const ModelColours& C = p.model->colours[p.set - 1];
+    for (int a = 0; a < MODEL_AREAS; a++) {
+        float now[3] = {}, ln = 0, lh = 0, apart = 0;
+        const float* home = C.home[a];
+        for (int i = C.lo[a]; i <= C.hi[a]; i++) {
+            const u32 q = ram[(pal_offset + i) & 0x7ff];
+            now[0] += (q >> 16) & 0xff; now[1] += (q >> 8) & 0xff; now[2] += q & 0xff;
+        }
+        for (int c = 0; c < 3; c++) { now[c] = now[c] / (255.0f * std::max(1, C.hi[a] - C.lo[a] + 1)) + 0.01f; ln += now[c] * now[c]; lh += (home[c] + 0.01f) * (home[c] + 0.01f); }
+        for (int c = 0; c < 3; c++) { const float d = now[c] / sqrtf(ln) - (home[c] + 0.01f) / sqrtf(lh); apart += d * d; }
+        float other = std::clamp((sqrtf(apart) - 0.05f) / 0.25f, 0.0f, 1.0f);     // the same hue, brighter or darker, or another one
+        other *= other * (3 - 2 * other);
+        const float top = std::max({home[0], home[1], home[2]}) + 0.01f;
+        for (int c = 0; c < 3; c++) { p.keep[a][c] = std::min(now[c] / (home[c] + 0.01f), 6.0f) * (1 - other); p.hue[a][c] = std::min(now[c] / top, 6.0f) * other; }
+        // Black clothes that are white in another choice of colours: no factor makes that. By how light a place is in its
+        // own colours, from the ramp's dark end to its light one (they begin with that), as the game has it.
+        const int many = C.hi[a] - C.lo[a] + 1;
+        // Where the file has the ramp itself, tone by tone: a line through what each of its colours has become, by how light
+        // that was. A mean would give white cloth the lavender of its shadows.
+        if (p.model->ramps.size() >= p.set * 768u && many >= 4) {
+            const u8* was = p.model->ramps.data() + (p.set - 1) * 768 + C.lo[a] * 3;
+            float st = 0, stt = 0, sv[3] = {}, stv[3] = {}, moved = 0;
+            for (int i = 0; i < many; i++, was += 3) {
+                const u32 q = ram[(pal_offset + C.lo[a] + i) & 0x7ff]; const float t = std::max({was[0], was[1], was[2]}) / 255.0f;
+                st += t; stt += t * t;
+                for (int c = 0; c < 3; c++) { const float v = (q >> (16 - 8 * c) & 0xff) / 255.0f; sv[c] += v; stv[c] += t * v; moved += std::fabs(v - was[c] / 255.0f); }
+            }
+            moved /= 3.0f * many;
+            const float wide = many * stt - st * st;
+            if (wide > 0.0008f * many * many) {
+                const float f = std::clamp((moved - 0.01f) / 0.03f, 0.0f, 1.0f);      // (its own colours: left as they are)
+                for (int c = 0; c < 3; c++) {
+                    const float b = std::clamp((many * stv[c] - st * sv[c]) / wide, -3.0f, 6.0f), low = (sv[c] - b * st) / many;
+                    p.keep[a][c] = 1 - f; p.hue[a][c] = b * f; p.lift[a][c] = low * f;
+                }
+                continue;
+            }
+        }
+        float much = std::clamp((std::max({now[0], now[1], now[2]}) / top - 2.2f) / 1.3f, 0.0f, 1.0f);
+        much *= much * (3 - 2 * much);
+        if (much <= 0 || many < 4) continue;
+        float st = 0, stt = 0, sv[3] = {}, stv[3] = {};
+        for (int i = 0; i < many; i++) {
+            const float t = 1 - i / (float)(many - 1); const u32 q = ram[(pal_offset + C.lo[a] + i) & 0x7ff];
+            st += t; stt += t * t;
+            for (int c = 0; c < 3; c++) { const float v = (q >> (16 - 8 * c) & 0xff) / 255.0f; sv[c] += v; stv[c] += t * v; }
+        }
+        for (int c = 0; c < 3; c++) {
+            const float b = (many * stv[c] - st * sv[c]) / (many * stt - st * st), low = (sv[c] - b * st) / many;
+            p.keep[a][c] *= 1 - much; p.hue[a][c] += (b / (2 * top) - p.hue[a][c]) * much; p.lift[a][c] = low * much;
+        }
+    }
+}
+std::unordered_map<u32, KeepMask> g_keep;       // of meshes only partly replaced: a hand's sword stays
+
+void model_part(const Model* m, const ModelPart& part, int who, const float* mv, const FighterLight& fl) {
+    const bool hidden = part.kind == 2 || part.kind == 5;
+    if (hidden && part.props.empty()) return;
+    int cur = -1;
+    for (int i = (int)g_hd_models.size() - 1; i >= 0 && cur < 0; i--)
+        if (g_hd_models[i].who == who && g_hd_models[i].model == m) cur = i;
+    if (cur < 0 && hidden) return;
+    // (the hips start a figure: sent again, it is another one, such as an after-image)
+    if (cur < 0 || (!hidden && part.bone == MB_HIPS && g_hd_models[cur].have & 1)) {
+        ModelPose n{};
+        n.model = m; n.who = who; n.offx = g_view_offx; n.offy = g_view_offy;
+        memcpy(n.proj, m_projectionMatrix, sizeof n.proj);
+        n.clip[0] = g_view_left; n.clip[1] = g_view_top; n.clip[2] = g_view_right; n.clip[3] = g_view_bottom;
+        n.light_max = std::clamp(m_lightStrength * 16384.0f / 255.0f, 0.0f, 1.0f);
+        memcpy(n.centre, fl.centre, sizeof n.centre); memcpy(n.to, fl.to, sizeof n.to);
+        n.world = g_game.view_camera && g_game.view_camera(m_cameraMatrix, n.view[0], n.eye);
+        if (!n.world) for (int i = 0; i < 3; i++) for (int c = 0; c < 3; c++) { n.view[i][c] = i == c; n.eye[i] = 0; }
+        cur = (int)g_hd_models.size();
+        g_hd_models.push_back(n);
+    }
+    ModelPose& p = g_hd_models[cur];
+    p.at = g_hd_tris.size();
+    if (part.set > p.set) { p.set = part.set; p.pal_ref[0] = 0; }     // (and its colours are measured anew)    // (a head may say that it is another version of the fighter than the parts they share)
+    const bool cased = std::any_of(part.props.begin(), part.props.end(), [](const ModelProp& q) { return q.bone == MB_SWORD + 1; });
+    for (const ModelProp& q : part.props) {     // what this part carries
+        if (q.bone == MB_SWORD && cased && g_hd_models[cur].have >> MB_SWORD & 1) continue;      // (one sword only: drawn in his other hand, it isn't in the scabbard too, as when Ukyo wins)
+        for (int r = 0; r < 4; r++) for (int c = 0; c < 3; c++) {
+            float v = r == 3 ? mv[12 + c] : 0;
+            for (int k = 0; k < 3; k++) v += q.at[r][k] * mv[k * 4 + c];
+            p.bone[q.bone][r][c] = v;
+        }
+        memcpy(p.src[q.bone], mv + 12, sizeof p.src[0]);
+        p.have |= 1u << q.bone;
+    }
+    if (hidden) return;
+    int b = part.bone;
+    static const char* const face = getenv("SAMS_FACE");             // (diagnostics: always this expression)
+    if ((b == MB_HIPS || b == MB_CHEST) && part.face) p.hips = part.face;      // (the chest: a body in two sizes)
+    if (b == MB_HEAD) p.face = face ? atoi(face) : part.face;
+    if (part.kind == 1 || part.kind == 4) {                       // which hand: the wrist it is at
+        float best = 1e9f;
+        for (int h : {MB_HAND_L, MB_HAND_R}) {
+            const int f = h - 1;
+            if (!(p.have >> f & 1)) continue;
+            float d = 0;
+            for (int c = 0; c < 3; c++) {
+                float w = p.bone[f][3][c];
+                for (int k = 0; k < 3; k++) w += (m->joint[h][k] - m->joint[f][k]) * p.bone[f][k][c];
+                d += (w - mv[12 + c]) * (w - mv[12 + c]);
+            }
+            if (d < best) { best = d; b = h; }
+        }
+    }
+    if (b == MB_HAND_L || b == MB_HAND_R) p.hand[b == MB_HAND_R] = part.face;
+    for (int r = 0; r < 4; r++) for (int c = 0; c < 3; c++) p.bone[b][r][c] = mv[r * 4 + c];
+    memcpy(p.src[b], mv + 12, sizeof p.src[0]);
+    p.have |= 1u << b;
+}
 
 // Diagnostics (env SAMS_OBJDUMP=dir:f1,f2,...): on those frames write every polygon the game sends
 // (culled or not) to dir/scene_NNNNN.obj, transformed by its block's object matrix (and the camera, when
@@ -662,6 +916,44 @@ void recoverPolygonBlock(const u16* packet, int& numPolys) {
     }
     std::string dump_mtl;
 
+    const bool lit = (packet[1] & 0x0008) != 0;
+    // (cel shading) a lit model met for the first time: collect its normals below, average them, then use them from
+    // the next frame it is drawn
+    const bool collect = lit && !g_smooth.count(threeDOffset);
+    SmoothNormals* sn = lit ? &g_smooth[threeDOffset] : nullptr;
+    const int who = (packet[1] & 0x0100) ? 1 : 0;
+    const FighterLight* fl = nullptr;
+    bool replaced = false;       // by a replacement model, but for what `mask` keeps
+    KeepMask* mask = nullptr;
+    int mask_kind = 0;
+    if (lit) {
+        float mv[16];
+        setIdentity(mv);
+        if ((m_dl_upload >> 10) & 1) matmul4(mv, mv, m_cameraMatrix);
+        matmul4(mv, mv, objectMatrix);
+        fl = &fighter_light(who, mv);
+        const ModelPart* part = nullptr;
+        if (const int want = models3d_any() ? fe_setting_models() : 0)
+            if (const Model* m = models3d_find(threeDOffset, &part, want == 1, who)) {
+                model_part(m, *part, who, mv, *fl);
+                replaced = true;
+                if (part->kind == 1 || part->kind == 3) mask = &g_keep[threeDOffset];
+                mask_kind = part->kind;
+            }
+    }
+    else if (const int want = models3d_any() ? fe_setting_models() : 0) {      // (a paw of SS64's wolf)
+        const ModelPart* part = nullptr;
+        if (const Model* m = models3d_find(threeDOffset, &part, want == 1, who); m && part->kind == 5) {
+            float mv[16];
+            setIdentity(mv);
+            if ((m_dl_upload >> 10) & 1) matmul4(mv, mv, m_cameraMatrix);
+            matmul4(mv, mv, objectMatrix);
+            model_part(m, *part, who, mv, fighter_light(who, mv));
+            replaced = true;
+        }
+    }
+    size_t ntri = 0;             // of this mesh, for `mask`
+
     polygon lastPoly;
     for (int k = 0; k < 4; k++) {
         if ((uint64_t)address[k] * 3 >= m_vertsrom.size()) { g_bad_geometry++; continue; }
@@ -737,7 +1029,34 @@ void recoverPolygonBlock(const u16* packet, int& numPolys) {
 
             currentPoly.visible = true;
             currentPoly.hdn = 0;
+            if (replaced && !ntri && !currentPoly.flatShade && !currentPoly.tex4bpp && !g_hd_models.empty() && g_hd_models.back().who == who && !(g_hd_models.back().pal_ref[0] > 0))
+                palette_tint(g_hd_models.back(), currentPoly.palOffset);
+            currentPoly.replaced = replaced && !(mask && mask->ready && ntri < mask->keep.size() && mask->keep[ntri]);
+            if (mask && !mask->ready)
+                for (int m = 0; m < 3; m++) mask->tris.insert(mask->tris.end(), currentPoly.vert[m].worldCoords, currentPoly.vert[m].worldCoords + 3);
+            ntri++;
             lastPoly = currentPoly;
+            // Shadows take their black from one point of a small black square, and some triangles from its very corner:
+            // the least rounding (or smoothing) had them take the light texel next to it. The middle of the texel.
+            if (!currentPoly.flatShade) {
+                const float* c[3] = {currentPoly.vert[0].texCoords, currentPoly.vert[1].texCoords, currentPoly.vert[2].texCoords};
+                if (c[0][0] == c[1][0] && c[0][0] == c[2][0] && c[0][1] == c[1][1] && c[0][1] == c[2][1])
+                    for (int k = 0; k < 2; k++) {
+                        const float at = (std::floor(c[0][k] * 1024.0f) + 0.5f) / 1024.0f;
+                        for (int m = 0; m < 3; m++) currentPoly.vert[m].texCoords[k] = at;
+                    }
+            }
+            if (collect)
+                for (int m = 0; m < 3; m++) {
+                    for (int c = 0; c < 3; c++) {
+                        sn->lo[c] = std::min(sn->lo[c], currentPoly.vert[m].worldCoords[c]);
+                        sn->hi[c] = std::max(sn->hi[c], currentPoly.vert[m].worldCoords[c]);
+                    }
+                    float n[4] = {currentPoly.vert[m].normal[0], currentPoly.vert[m].normal[1], currentPoly.vert[m].normal[2], 0};
+                    if (n[0] * n[0] + n[1] * n[1] + n[2] * n[2] < 1e-8f) continue;
+                    normalize(n);
+                    sn->at[currentPoly.vert[m].pos_key].push_back({{n[0], n[1], n[2]}});
+                }
 
             if (dump) {
                 float mv[16];
@@ -791,13 +1110,29 @@ void recoverPolygonBlock(const u16* packet, int& numPolys) {
 
             if (currentPoly.visible) {
                 ClipVert clipVerts[10];
+                currentPoly.lit = lit;
+                currentPoly.who = (u8)who;
+                if (lit) {
+                    currentPoly.light_max = std::clamp(m_lightStrength * 16384.0f / 255.0f, 0.0f, 1.0f);
+                }
                 for (int m = 0; m < currentPoly.n; m++) {
+                    float sm[4] = {currentPoly.vert[m].normal[0], currentPoly.vert[m].normal[1], currentPoly.vert[m].normal[2], 0}, en[4];
+                    if (lit && !collect) {
+                        float own[4] = {sm[0], sm[1], sm[2], 0};
+                        if (own[0] * own[0] + own[1] * own[1] + own[2] * own[2] > 1e-8f) { normalize(own); smooth_normal(*sn, currentPoly.vert[m].pos_key, own, sm); }
+                    }
+                    vecmatmul4(en, m_modelViewMatrix, sm);
+                    float bn[4] = {sm[0], sm[1], sm[2], 0}, be[4] = {en[0], en[1], en[2], 0}, tl[3] = {};
+                    if (lit && !collect) { soften_normal(*sn, currentPoly.vert[m].worldCoords, bn); vecmatmul4(be, m_modelViewMatrix, bn); }
                     float eyeCoords[4];
                     vecmatmul4(eyeCoords, m_modelViewMatrix, currentPoly.vert[m].worldCoords);
                     vecmatmul4(currentPoly.vert[m].clipCoords, m_projectionMatrix, eyeCoords);
+                    // Towards the light, from the chest rather than all the way from here: so close by, a hand held out past
+                    // it would be lit from behind.
+                    if (fl) for (int c = 0; c < 3; c++) tl[c] = (fl->to[c] + 0.35f * (fl->centre[c] - eyeCoords[c])) * 100.0f;
                     clipVerts[m] = {currentPoly.vert[m].clipCoords[0], currentPoly.vert[m].clipCoords[1],
                                     currentPoly.vert[m].clipCoords[2], currentPoly.vert[m].clipCoords[3],
-                                    {currentPoly.vert[m].texCoords[0], currentPoly.vert[m].texCoords[1], currentPoly.vert[m].light, 0, 0}};
+                                    {currentPoly.vert[m].texCoords[0], currentPoly.vert[m].texCoords[1], currentPoly.vert[m].light, en[0], en[1], en[2], be[0], be[1], be[2], tl[0], tl[1], tl[2]}};
                 }
                 {   // the copy for the high-resolution renderer, clipped to the wider view
                     ClipVert hv[10];
@@ -808,7 +1143,8 @@ void recoverPolygonBlock(const u16* packet, int& numPolys) {
                         const float w = hv[m].w;
                         currentPoly.hd[m] = {(hv[m].x * HD_WIDE_CLIP / w + 1.0f) * (512.0f / 2.0f) + g_view_offx,
                                              512.0f - (hv[m].y / w + 1.0f) * (512.0f / 2.0f) + g_view_offy,
-                                             (hv[m].z / w + 1.0f) * 0.5f, w, hv[m].p[0], hv[m].p[1], hv[m].p[2]};
+                                             (hv[m].z / w + 1.0f) * 0.5f, w, hv[m].p[0], hv[m].p[1], hv[m].p[2], hv[m].p[3], hv[m].p[4], hv[m].p[5],
+                                             hv[m].p[6], hv[m].p[7], hv[m].p[8], hv[m].p[9], hv[m].p[10], hv[m].p[11]};
                     }
                 }
                 const int num_vertices = frustum_clip_all(clipVerts, currentPoly.n);
@@ -835,6 +1171,10 @@ void recoverPolygonBlock(const u16* packet, int& numPolys) {
             chunkOffset += chunkLength;
             numPolys++;
         }
+    }
+    if (mask && !mask->ready) {
+        mask->keep = models3d_keep(mask->tris, mask_kind); mask->tris.clear(); mask->ready = true;
+        if (!dump && std::find(mask->keep.begin(), mask->keep.end(), 1) != mask->keep.end()) recoverPolygonBlock(packet, numPolys);      // now what of it is kept (nothing was drawn above)
     }
 }
 
@@ -880,7 +1220,19 @@ bool command3d(const u16* packet) {
 
 } // namespace
 
+bool axes_to_view(uint32_t m, const float* view, int stride, float* rows) {
+    for (int r = 0; r < 3; r++) {
+        float a[3];
+        for (int c = 0; c < 3; c++) { const uint32_t w = hw_read32(m + 4 * (3 * r + c)); memcpy(&a[c], &w, 4); }
+        for (int c = 0; c < 3; c++) rows[3 * r + c] = a[0] * view[c] + a[1] * view[stride + c] + a[2] * view[2 * stride + c];
+        const float l = dot3(rows + 3 * r, rows + 3 * r);
+        if (!(l > 0.9f && l < 1.1f)) return false;
+    }
+    return true;
+}
+
 extern "C" void video3d_init(const char* rom_dir) {
+    models3d_load(g_game.name);
     std::string d = std::string(rom_dir) + "/" + g_game.rom_folder + "/";
     auto read = [](const std::string& path) {
         FILE* f = fopen(path.c_str(), "rb");
@@ -931,11 +1283,23 @@ extern "C" void video3d_clear(void) {
     g_view_left = 0; g_view_right = 512; g_view_top = 0; g_view_bottom = 512;
     g_view_offx = g_view_offy = 0.0f;
     g_hd_tris.clear();
+    g_hd_models.clear();
+    g_draw_gen++;
 }
 
 void video3d_live_tri_count(size_t* n) { *n = g_hd_tris.size(); }
 static std::vector<HdTri> g_hd_frame;
-void video3d_hd_snapshot(void) { g_hd_frame = g_hd_tris; }
+static std::vector<ModelPose> g_hd_models_frame;
+void video3d_hd_snapshot(void) {
+    g_hd_frame = g_hd_tris;
+    g_hd_models_frame.clear();
+    static std::vector<ModelPose> now;
+    now = g_hd_models;
+    models3d_steady(now, hw_frame_number());
+    for (ModelPose& p : now) if (models3d_complete(p)) g_hd_models_frame.push_back(p);
+    cloth3d_update(g_hd_models_frame, hw_frame_number(), fe_setting_cloth());
+}
+const ModelPose* video3d_hd_models(size_t* count) { *count = g_hd_models_frame.size(); return g_hd_models_frame.data(); }
 const HdTri* video3d_hd_tris(size_t* count) { *count = g_hd_frame.size(); return g_hd_frame.data(); }
 const uint8_t* video3d_texture_rom(size_t* size) { *size = m_texturerom.size(); return m_texturerom.data(); }
 

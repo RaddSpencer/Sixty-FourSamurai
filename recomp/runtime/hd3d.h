@@ -11,6 +11,9 @@ struct HdVert {
     float w;        // clip-space w (> 0 after clipping), for perspective-correct interpolation
     float s, t;     // texture coordinates (0..1 per 1024 texels, before scroll/page math)
     float light;    // lighting value 0..255 (selects one of 16 brightness palettes: light / 16)
+    float nx, ny, nz;   // the vertex's normal seen from the camera (not unit length; for cel shading)
+    float bx, by, bz;   // the same, softened towards a rounded shape: what the cel light falls on
+    float lx, ly, lz;   // from here towards the fighter's own light, as the camera sees it
 };
 
 struct HdTri {
@@ -21,6 +24,9 @@ struct HdTri {
     uint32_t palOffset;
     uint16_t texscrollx, texscrolly, tex_mask_x, tex_mask_y;
     int16_t clip_l, clip_t, clip_r, clip_b;   // inclusive scissor in buffer pixels (MAME cliprect)
+    uint8_t cel;           // 1 = a fighter (or their weapon, animal...): what cel shading applies to
+    uint8_t who;           // which player's (0, 1)
+    float light_max;       // the brightest the arcade's light makes a polygon facing it (0..1 of the 16 brightness palettes)
 };
 
 // Copy the triangles drawn since the 3D buffer was last cleared (= this frame's 3D picture)

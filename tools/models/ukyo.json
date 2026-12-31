@@ -1,0 +1,252 @@
+{
+ "_": "remaster.py's settings for Ukyo: see shiki.json. hakama: hips, thighs and shins made one garment (hakama.py).",
+ "remaster": {
+  "ramps": {
+   "sams64_2": [
+    [
+     "01",
+     "18",
+     "skin"
+    ],
+    [
+     "19",
+     "28",
+     "skin"
+    ],
+    [
+     "29",
+     "4F",
+     "white"
+    ],
+    [
+     "50",
+     "6F",
+     "red"
+    ],
+    [
+     "70",
+     "8F",
+     "hair"
+    ],
+    [
+     "90",
+     "97",
+     "tie"
+    ],
+    [
+     "98",
+     "98",
+     "lacquer"
+    ],
+    [
+     "99",
+     "9F",
+     "bands"
+    ],
+    [
+     "A0",
+     "AF",
+     "steel"
+    ],
+    [
+     "B0",
+     "BF",
+     "sash"
+    ],
+    [
+     "C0",
+     "C7",
+     "cord"
+    ],
+    [
+     "C8",
+     "CF",
+     "sole"
+    ],
+    [
+     "D0",
+     "DF",
+     "stripes"
+    ],
+    [
+     "E0",
+     "FF",
+     "hakama"
+    ]
+   ],
+   "sams64": [
+    [
+     "01",
+     "18",
+     "skin"
+    ],
+    [
+     "19",
+     "28",
+     "skin"
+    ],
+    [
+     "29",
+     "4F",
+     "white"
+    ],
+    [
+     "50",
+     "6F",
+     "red"
+    ],
+    [
+     "70",
+     "8F",
+     "hair"
+    ],
+    [
+     "90",
+     "97",
+     "tie"
+    ],
+    [
+     "98",
+     "98",
+     "lacquer"
+    ],
+    [
+     "99",
+     "9F",
+     "bands"
+    ],
+    [
+     "A0",
+     "AF",
+     "steel"
+    ],
+    [
+     "B0",
+     "CF",
+     "sash"
+    ],
+    [
+     "D0",
+     "D7",
+     "cord"
+    ],
+    [
+     "D8",
+     "DF",
+     "sole"
+    ],
+    [
+     "E0",
+     "FF",
+     "hakama"
+    ]
+   ]
+  },
+  "bodies": [],
+  "cloth": [
+   {
+    "name": "hakama",
+    "lining": 6,
+    "limit": [
+     [
+      -190,
+      8
+     ],
+     [
+      -150,
+      4.5
+     ],
+     [
+      -110,
+      1.5
+     ],
+     [
+      -70,
+      0
+     ]
+    ],
+    "gap": 11,
+    "inner": 1.5,
+    "stiff": 200,
+    "drag": 3,
+    "axis": "legs",
+    "each": 1
+   }
+  ],
+  "hakama": {
+   "of": [
+    "hakama",
+    "stripes",
+    "white"
+   ],
+   "top": 9,
+   "drop": {
+    "sams64_2": [
+     -12,
+     -50,
+     1
+    ],
+    "sams64": [
+     -12,
+     -54,
+     1
+    ]
+   },
+   "inside": [
+    248,
+    255
+   ]
+  },
+  "points": 200,
+  "keep": {
+   "hips": 1.05,
+   "hair": 0.95
+  },
+  "eyes": 0.5,
+  "tuck": 0.5,
+  "clear face": 0.2,
+  "face form": [
+   8,
+   0.9
+  ],
+  "soft": 0.5,
+  "strict": {},
+  "straight": {
+   "hips": 0.6
+  },
+  "leg inside": 1,
+  "head hair": [
+   0,
+   1
+  ],
+  "ears": [
+   14,
+   50,
+   24,
+   8.5,
+   0.15
+  ],
+  "chin above": 8.6,
+  "hair over": {
+   "sams64": [
+    18,
+    24,
+    44,
+    7.4
+   ]
+  },
+  "fine": [
+   "bands"
+  ],
+  "sheathed": {
+   "sword": [
+    0.85,
+    0.5
+   ],
+   "scabbard": [
+    1.12,
+    1.3
+   ]
+  }
+ }
+}

@@ -317,6 +317,10 @@ int fe_setting_quality() { return g_settings.quality; }
 int fe_setting_quality_scale() { return settings_quality_scale(g_settings.quality); }
 int fe_setting_filter() { return g_settings.filter; }
 int fe_setting_layers2d() { return g_settings.layers2d; }
+bool fe_setting_cel() { return g_settings.cel && !fe_game_buriki(); }     // (tried on SS64 and Warriors Rage only)
+int fe_setting_models() { return g_settings.enhanced ? g_settings.models : 0; }
+bool fe_setting_glow() { return g_settings.enhanced && g_settings.glow && !fe_game_buriki(); }
+bool fe_setting_cloth() { return g_settings.cloth != 0; }
 int fe_setting_aspect() { return g_settings.aspect; }
 // (The side parts it moves out are found from Buriki One's fight display layout: other games keep theirs.)
 bool fe_setting_hud_edges() { return g_settings.hud_edges != 0 && fe_game_buriki(); }

@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "game": "sixty-foursamurai--wr",
+  "source": "events",
+  "console": "n64",
+  "achievements": [
+    {"id": 1, "title": "Cleared as Haohmaru", "description": "Beat the final boss, Yuga, as Haohmaru in Arcade Mode (one player). Slash and Bust both count.", "points": 10, "type": "win", "event": "wr_clear_haohmaru", "icon": "sword:red"},
+    {"id": 2, "title": "Cleared as Nakoruru", "description": "Beat the final boss, Yuga, as Nakoruru in Arcade Mode (one player). Slash and Bust both count.", "points": 10, "type": "win", "event": "wr_clear_nakoruru", "icon": "sword:green"},
+    {"id": 3, "title": "Cleared as Kibagami Genjuro", "description": "Beat the final boss, Yuga, as Kibagami Genjuro in Arcade Mode (one player). Slash and Bust both count.", "points": 10, "type": "win", "event": "wr_clear_genjuro", "icon": "sword:purple"},
+    {"id": 4, "title": "Cleared as Tachibana Ukyo", "description": "Beat the final boss, Yuga, as Tachibana Ukyo in Arcade Mode (one player). Slash and Bust both count.", "points": 10, "type": "win", "event": "wr_clear_ukyo", "icon": "sword:blue"},
+    {"id": 5, "title": "Cleared as Galford", "description": "Beat the final boss, Yuga, as Galford in Arcade Mode (one player). Slash and Bust both count.", "points": 10, "type": "win", "event": "wr_clear_galford", "icon": "sword:cyan"},
+    {"id": 6, "title": "Cleared as Hattori Hanzo", "description": "Beat the final boss, Yuga, as Hattori Hanzo in Arcade Mode (one player). Slash and Bust both count.", "points": 10, "type": "win", "event": "wr_clear_hanzo", "icon": "sword:orange"},
+    {"id": 7, "title": "Cleared as Kazama Kazuki", "description": "Beat the final boss, Yuga, as Kazama Kazuki in Arcade Mode (one player). Slash and Bust both count.", "points": 10, "type": "win", "event": "wr_clear_kazuki", "icon": "sword:red"},
+    {"id": 8, "title": "Cleared as Kazama Sogetsu", "description": "Beat the final boss, Yuga, as Kazama Sogetsu in Arcade Mode (one player). Slash and Bust both count.", "points": 10, "type": "win", "event": "wr_clear_sogetsu", "icon": "sword:blue"},
+    {"id": 9, "title": "Cleared as Yagyu Hanma", "description": "Beat the final boss, Yuga, as Yagyu Hanma in Arcade Mode (one player). Slash and Bust both count.", "points": 10, "type": "win", "event": "wr_clear_hanma", "icon": "sword:gray"},
+    {"id": 10, "title": "Cleared as Shiki", "description": "Beat the final boss, Yuga, as Shiki in Arcade Mode (one player). Slash and Bust both count.", "points": 10, "type": "win", "event": "wr_clear_shiki", "icon": "sword:pink"},
+    {"id": 11, "title": "Cleared as Rimururu", "description": "Beat the final boss, Yuga, as Rimururu in Arcade Mode (one player). Slash and Bust both count.", "points": 10, "type": "win", "event": "wr_clear_rimururu", "icon": "sword:cyan"},
+    {"id": 12, "title": "Cleared as Asura", "description": "Beat the final boss, Yuga, as Asura in Arcade Mode (one player). Slash and Bust both count.", "points": 10, "type": "win", "event": "wr_clear_asura", "icon": "sword:purple"},
+    {"id": 13, "title": "Cleared as Morozumi Taizan", "description": "Beat the final boss, Yuga, as Morozumi Taizan in Arcade Mode (one player). Slash and Bust both count.", "points": 10, "type": "win", "event": "wr_clear_taizan", "icon": "sword:green"},
+    {"id": 14, "title": "Gandara defeated", "description": "Win a match against the hidden challenger Gandara in Arcade Mode (one player).", "points": 25, "event": "wr_gandara", "icon": "skull:purple"},
+    {"id": 15, "title": "Double Perfect", "description": "Beat a computer opponent without losing a round or taking any damage in the match.", "points": 25, "event": "wr_double_perfect", "icon": "shield:gold"},
+    {"id": 16, "title": "Final boss beaten without losing a round", "description": "Beat the final boss, Yuga, without losing a round. Rounds lost before a continue count.", "points": 50, "event": "wr_final_no_loss", "icon": "crown:gold"}
+  ]
+}

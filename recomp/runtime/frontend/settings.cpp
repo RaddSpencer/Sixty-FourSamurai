@@ -13,6 +13,10 @@ void settings_defaults(Settings* s) {
     memset(s, 0, sizeof *s);
     s->window_size = 2;            // 1195x896: two screen lines per arcade line
     s->enhanced = 1;
+    s->cel = 0;                    // off: as the arcade
+    s->models = 1;                 // only does anything when there are files in models/
+    s->cloth = 1;
+    s->glow = 1;
     s->volume = 100;
     s->soundtrack = SOUNDTRACK_ORIGINAL;   // only does anything when there are files in music/
     s->arranged_volume = 60;
@@ -21,6 +25,7 @@ void settings_defaults(Settings* s) {
     s->char_themes = 0;            // off: as the arcade
     s->viewer_rot_zero = 0;
     s->fights_60fps = 0;
+    s->mirror_left = 0;
     s->versus_reselect = 1;        // on: both pick again after each versus match (user, 2026-11-29)
     s->viewer_no_shadow = 0;
     s->unlock_silber = 1;         // like ReLayer's "unlock all characters": on unless the player wants to earn him
@@ -52,6 +57,10 @@ static const struct { const char* key; size_t ofs; int lo, hi; } k_fields[] = {
     {"quality", offsetof(Settings, quality), 0, 5},
     {"screen_filter", offsetof(Settings, filter), 0, 3},
     {"layers_2d", offsetof(Settings, layers2d), 0, 4},
+    {"cel_shading", offsetof(Settings, cel), 0, 1},
+    {"replacement_models", offsetof(Settings, models), 0, 2},
+    {"moving_clothes", offsetof(Settings, cloth), 0, 1},
+    {"effect_glow", offsetof(Settings, glow), 0, 1},
     {"frame_pacing", offsetof(Settings, pacing), 0, 1},
     {"graphics_card", offsetof(Settings, gpu), 0, 16},
     {"show_fps", offsetof(Settings, show_fps), 0, 1},
@@ -63,6 +72,7 @@ static const struct { const char* key; size_t ofs; int lo, hi; } k_fields[] = {
     {"skip_startup", offsetof(Settings, skip_boot), 0, 1},
     {"viewer_rot_zero", offsetof(Settings, viewer_rot_zero), 0, 1},
     {"fights_60fps", offsetof(Settings, fights_60fps), 0, 1},
+    {"mirror_left", offsetof(Settings, mirror_left), 0, 1},
     {"versus_reselect", offsetof(Settings, versus_reselect), 0, 1},
     {"viewer_no_shadow", offsetof(Settings, viewer_no_shadow), 0, 1},
     {"debug_background", offsetof(Settings, debug_background), 0, 0xFFFFFF},

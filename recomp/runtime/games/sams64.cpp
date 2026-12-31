@@ -533,6 +533,24 @@ static const WideScreen k_wide_screens[] = {
     {2, 0, 8, false, 1},
 };
 
+// [character + 0xAC] points at a fighter's position in his model object; 0x3C before it is the model's 3x4 matrix (rows =
+// his front, up and side in the world), made from his angles, whatever the pose. The hardware's camera has the view's rotation.
+static bool ss_fighter_axes(int p, const float* camera, float* rows) {
+    const uint32_t pos = hw_read32(k_ss_char[p] + 0xAC);
+    if (pos < 0x8000003Cu || pos >= 0x80800000u || (pos & 3)) return false;
+    return axes_to_view(pos - 0x3C, camera, 4, rows);
+}
+
+// The hardware's camera only turns; its place, which the game takes off every position itself, is at 0x8001CE00.
+static bool ss_view_camera(const float* camera, float* view, float* eye) {
+    for (int i = 0; i < 3; i++) {
+        for (int c = 0; c < 3; c++) view[3 * i + c] = camera[4 * i + c];
+        const uint32_t w = hw_read32(0x8001CE00u + 4 * i); memcpy(&eye[i], &w, 4);
+        if (!(eye[i] > -1e5f && eye[i] < 1e5f)) return false;
+    }
+    return true;
+}
+
 const GameInfo g_game = {
     "sams64", "Samurai Shodown 64", "sams64",
     {{"002-pro1a.81", 0x0000002}, {"002-pro2a.82", 0x0000000}, {"002-pro3a.83", 0x0800002}, {"002-pro4a.84", 0x0800000}},
@@ -591,10 +609,12 @@ const GameInfo g_game = {
     ss_hide_sprite,
     ss_versus_select_ready,
     false,                      // fights_60fps
+    false,                      // mirror_left
     0,                          // game_on2_ram
     ss_sprite_picture,
     ss_movelist_id,
     ss_ach_match, "ss64", k_ach_chars, (int)(sizeof k_ach_chars / sizeof k_ach_chars[0]), 0x0C, ss_ach_dev_tools,
+    ss_fighter_axes, ss_view_camera,
 };
 
 // The engine's shared pieces are in sams_common.h; these map SS64's addresses onto them.

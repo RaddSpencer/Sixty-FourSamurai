@@ -3,6 +3,7 @@
 // Adapted from ReLayer (port/ui/menu.c), Copyright (c) 2026 The ReLayer project, MIT License
 // (see LICENSE-ReLayer.txt in this folder). Changes for Buriki One: its own pages (region, key + pad
 // remapping per player, frame pacing), no PS1 texture option, plain panel when there is no menu art.
+#include "../models3d.h"
 #include "ui.h"
 #include "settings.h"
 #include <cctype>
@@ -89,6 +90,13 @@ ACCESS(quality, quality)
 ACCESS(filter, filter)
 ACCESS(layers2d, layers2d)
 static const char* const k_layers2d[] = {"As the screen filter", "Sharp pixels", "Bilinear", "Smooth scaling", "Smoothed edges"};
+ACCESS(cel, cel)
+ACCESS(models, models)
+ACCESS(cloth, cloth)
+ACCESS(glow, glow)
+static int have_models(void) { return models3d_any(); }
+static const char* const k_models[] = {"Off", "Drawn", "Imported"};
+static int not_buriki(void) { return !fe_game_buriki(); }
 ACCESS(pacing, pacing)
 ACCESS(gpu, gpu)
 ACCESS(fps, show_fps)
@@ -102,6 +110,7 @@ ACCESS(char_themes, char_themes)
 ACCESS(skip_boot, skip_boot)
 ACCESS(viewer_rot_zero, viewer_rot_zero)
 ACCESS(fights_60fps, fights_60fps)
+ACCESS(mirror_left, mirror_left)
 ACCESS(versus_reselect, versus_reselect)
 ACCESS(viewer_no_shadow, viewer_no_shadow)
 static int char_themes_vis(void) { return g_game.remap_song != nullptr; }
@@ -138,6 +147,7 @@ static int debug_open_vis(void) { return fe_debug_menu_is_open(); }
 static int get_graphics(void) { return g_settings.enhanced ? 0 : 1; }
 static void set_graphics(int v) { g_settings.enhanced = v == 0; H->settings_changed(); }
 static int enhanced_on(void) { return g_settings.enhanced; }
+static int models_on(void) { return g_settings.enhanced && g_settings.models; }
 static int windowed(void) { return g_settings.display_mode == DISPLAY_WINDOW; }
 static int get_deadzone(void) { return H->get_deadzone(); }
 static void set_deadzone(int v) { H->set_deadzone(v); }
@@ -288,6 +298,16 @@ static const Item k_display[] = {
     CHOICEV("Sprites and backgrounds", "How Enhanced graphics scale the 2D pictures (sprites, text, the flat backgrounds). "
             "Bilinear blurs them; Smooth scaling keeps the pixels sharp with soft edges between them; Smoothed edges also "
             "rounds off stair-steps (Scale2x twice) before scaling.", get_layers2d, set_layers2d, k_layers2d, enhanced_on),
+    {IT_TOGGLE, "Cel shading", "Draws the fighters like a cartoon: flat areas of colour, clear-cut light and shadow, and thin ink "
+     "outlines. The stages stay as they are. Needs Enhanced graphics. Off: as the arcade.",
+     get_cel, set_cel, nullptr, 0, 0, 1, 1, nullptr, 0, enhanced_on, nullptr, nullptr, nullptr, nullptr, nullptr, not_buriki},
+    {IT_TOGGLE, "Glowing effects", "Sword swings, fire, lightning and other powers give off a soft glow and light the fighters near them. Needs Enhanced graphics.",
+     get_glow, set_glow, nullptr, 0, 0, 1, 1, nullptr, 0, enhanced_on, nullptr, nullptr, nullptr, nullptr, nullptr, not_buriki},
+    {IT_CHOICE, "Replacement models", "Draws the models in the models folder in place of the game's own fighters. Drawn: those made for cel shading, after the games' artwork. "
+     "Imported: those converted from other games. A fighter with only one kind has that one. Only the picture changes. Needs Enhanced graphics.",
+     get_models, set_models, k_models, NCH(k_models), 0, 0, 0, nullptr, 0, enhanced_on, nullptr, nullptr, nullptr, nullptr, nullptr, have_models},
+    {IT_TOGGLE, "Moving clothes", "The loose clothes and hair of replacement models swing and fall by themselves. Off: they only follow the body.",
+     get_cloth, set_cloth, nullptr, 0, 0, 1, 1, nullptr, 0, models_on, nullptr, nullptr, nullptr, nullptr, nullptr, have_models},
     CHOICE("Frame pacing", "Arcade speed is the board's own rate. Vsync is smoother on 60 Hz screens but 1% fast.", get_pacing, set_pacing, k_pacing, nullptr),
     DCHOICE("Graphics card", "For PCs with more than one. Takes effect after Restart game (System).", get_gpu, set_gpu, count_gpus, name_gpu, nullptr),
     TOGGLE("Frame rate counter", "Shows frames per second in the corner of the screen.", get_fps, set_fps),
@@ -512,6 +532,11 @@ static std::vector<Section> build_std_sections() {
                                     "their speed; the clock and rage are corrected to their usual length. Other timers "
                                     "inside fights may run fast. Menus and screens between fights stay at 30. Not online.",
                                     get_fights_60fps, set_fights_60fps));
+    if (g_game.mirror_left)
+        game_items.push_back(TOGGLE("Mirror the 2P side (experimental)", "A fighter facing left is a mirror image of the "
+                                    "one facing right, as in 2D fighting games, instead of the same figure turned round: "
+                                    "both show their front. Off: as the arcade. Not online.",
+                                    get_mirror_left, set_mirror_left));
     if (fe_practice_available()) {
         static const char* const k_meter[] = {"Normal", "Infinite", "Recover"};
         static int (*const gt)(void) = [] { return fe_practice_get(0); };

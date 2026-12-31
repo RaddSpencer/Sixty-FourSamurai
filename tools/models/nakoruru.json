@@ -1,0 +1,173 @@
+{
+ "_": "remaster.py's settings for Nakoruru: see shiki.json. with: the whole pieces of a part that wear that colour somewhere.",
+ "remaster": {
+  "charm": "thing",
+  "ramps": {
+   "sams64_2": [
+    [
+     "01",
+     "06",
+     "lacquer"
+    ],
+    [
+     "07",
+     "0F",
+     "pattern"
+    ],
+    [
+     "10",
+     "17",
+     "mark"
+    ],
+    [
+     "18",
+     "1F",
+     "gold"
+    ],
+    [
+     "20",
+     "2F",
+     "belt"
+    ],
+    [
+     "30",
+     "37",
+     "eyes"
+    ],
+    [
+     "38",
+     "3F",
+     "metal"
+    ],
+    [
+     "40",
+     "4F",
+     "cuffs"
+    ],
+    [
+     "50",
+     "6F",
+     "hair"
+    ],
+    [
+     "70",
+     "8F",
+     "trim"
+    ],
+    [
+     "90",
+     "A7",
+     "skin"
+    ],
+    [
+     "A8",
+     "AF",
+     "lips"
+    ],
+    [
+     "B0",
+     "CF",
+     "white"
+    ]
+   ],
+   "sams64": "sams64_2"
+  },
+  "bodies": [],
+  "cloth": [],
+  "points": 200,
+  "keep": {},
+  "eyes": 0.7,
+  "tuck": 0.5,
+  "strict": {
+   "sams64_2": [
+    {
+     "strict": 1,
+     "gap": 4,
+     "clear": 2,
+     "inner": 1000000000.0,
+     "stiff": 420,
+     "drag": 4,
+     "lining": 5,
+     "name": "skirt",
+     "with": "trim",
+     "body": 1,
+     "axis": "body",
+     "limit": [
+      [
+       -30,
+       22
+      ],
+      [
+       -14,
+       8
+      ],
+      [
+       -3,
+       1.5
+      ],
+      [
+       6,
+       0
+      ]
+     ],
+     "hits": 5,
+     "layer": 1,
+     "yield": 0,
+     "follow": [
+      0.6,
+      0.08,
+      0,
+      -28
+     ]
+    }
+   ],
+   "sams64": [
+    {
+     "strict": 1,
+     "gap": 4,
+     "clear": 2,
+     "inner": 1000000000.0,
+     "stiff": 420,
+     "drag": 4,
+     "lining": 5,
+     "name": "skirt",
+     "with": "trim",
+     "body": 1,
+     "axis": "body",
+     "limit": [
+      [
+       -30,
+       22
+      ],
+      [
+       -14,
+       8
+      ],
+      [
+       -3,
+       1.5
+      ],
+      [
+       6,
+       0
+      ]
+     ],
+     "hits": 5,
+     "layer": 1,
+     "yield": 0,
+     "follow": [
+      0.6,
+      0.08,
+      0,
+      -28
+     ]
+    }
+   ]
+  },
+  "throat": 0,
+  "crisp": {
+   "trim": 330
+  },
+  "clear face": 1
+ }
+}

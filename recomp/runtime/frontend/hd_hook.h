@@ -29,6 +29,10 @@ int  fe_setting_quality();              // 0 Auto, 1 Performance, 2 Balanced, 3 
 int  fe_setting_quality_scale();        // render scale for that preset: 0 (Auto), 2, 3, 4, 6, 8
 int  fe_setting_filter();               // 0 Sharp, 1 Smooth, 2 Scanlines, 3 Scanlines (boosted) (scanlines are drawn on top for you)
 int  fe_setting_layers2d();             // the 2D layers: 0 as the filter, 1 sharp, 2 bilinear, 3 smooth scaling, 4 smoothed edges
+bool fe_setting_cel();                  // cel shading of the fighters
+int fe_setting_models();                // replacement models for the fighters (models3d.h): 0 none, 1 the drawn ones first, 2 the others
+bool fe_setting_glow();                 // slashes, fire and lightning glow and light the fighters
+bool fe_setting_cloth();                // ... whose clothes and hair move by themselves (cloth3d.h)
 bool fe_setting_hud_edges();           // widescreen: health bars and boxes at the screen edges
 int  fe_setting_aspect();               // 0 Arcade 4:3, 1 Stretch, 2 4:3 whole-number scale (already in x/y/w/h),
                                         // 3 Widescreen: x/y/w/h is the window's shape, from 4:3 up to 21:9; the

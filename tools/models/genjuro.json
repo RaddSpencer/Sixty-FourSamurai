@@ -1,0 +1,479 @@
+{
+ "_": "remaster.py's settings for Genjuro: see shiki.json.",
+ "remaster": {
+  "ramps": {
+   "sams64_2": [
+    [
+     "01",
+     "17",
+     "skin"
+    ],
+    [
+     "18",
+     "1F",
+     "skin"
+    ],
+    [
+     "20",
+     "2F",
+     "scar"
+    ],
+    [
+     "30",
+     "3F",
+     "tie"
+    ],
+    [
+     "40",
+     "5F",
+     "hair"
+    ],
+    [
+     "60",
+     "6F",
+     "wrap"
+    ],
+    [
+     "70",
+     "8F",
+     "trousers"
+    ],
+    [
+     "90",
+     "AF",
+     "coat"
+    ],
+    [
+     "B0",
+     "C7",
+     "metal"
+    ],
+    [
+     "C8",
+     "D3",
+     "cord"
+    ],
+    [
+     "D4",
+     "DF",
+     "socks"
+    ],
+    [
+     "E0",
+     "EF",
+     "wood"
+    ],
+    [
+     "F0",
+     "FF",
+     "steel"
+    ]
+   ],
+   "sams64": "sams64_2"
+  },
+  "bodies": [],
+  "cloth": [
+   {
+    "name": "coat",
+    "lining": 6,
+    "limit": [
+     [
+      -120,
+      7
+     ],
+     [
+      -75,
+      2
+     ],
+     [
+      -50,
+      0
+     ]
+    ],
+    "gap": 10,
+    "inner": 1,
+    "stiff": 220,
+    "drag": 3,
+    "axis": "legs"
+   },
+   {
+    "name": "hakama",
+    "lining": 6,
+    "limit": [
+     [
+      -205,
+      7
+     ],
+     [
+      -140,
+      2
+     ],
+     [
+      -115,
+      0
+     ]
+    ],
+    "gap": 11,
+    "inner": 1.5,
+    "stiff": 220,
+    "drag": 3,
+    "axis": "legs",
+    "each": 1
+   }
+  ],
+  "points": 200,
+  "keep": {
+   "hips": 1.05
+  },
+  "eyes": 0.6,
+  "tuck": 0.5,
+  "clear face": 0.2,
+  "face form": [
+   8,
+   0.9
+  ],
+  "soft": 0.5,
+  "strict": {
+   "sams64_2": [
+    {
+     "strict": 1,
+     "gap": 6,
+     "clear": 2,
+     "inner": 1000000000.0,
+     "stiff": 500,
+     "drag": 4,
+     "lining": 5,
+     "name": "skirt",
+     "of": [
+      "coat"
+     ],
+     "body": 1,
+     "axis": "body",
+     "limit": [
+      [
+       -64,
+       20
+      ],
+      [
+       -35,
+       8
+      ],
+      [
+       -12,
+       1.5
+      ],
+      [
+       0,
+       0
+      ]
+     ],
+     "hits": 5,
+     "layer": 2,
+     "yield": 0,
+     "at most": 8
+    },
+    {
+     "strict": 1,
+     "gap": 5,
+     "inner": 1000000000.0,
+     "stiff": 420,
+     "drag": 4,
+     "lining": 3,
+     "name": "panel right",
+     "parts": [
+      20,
+      21
+     ],
+     "axis": [
+      -1,
+      0,
+      0
+     ],
+     "limit": [
+      [
+       -140,
+       45
+      ],
+      [
+       -95,
+       28
+      ],
+      [
+       -60,
+       10
+      ],
+      [
+       -40,
+       2
+      ],
+      [
+       -32,
+       0
+      ]
+     ],
+     "hits": 3,
+     "layer": 1,
+     "blend": 25
+    },
+    {
+     "strict": 1,
+     "gap": 5,
+     "inner": 1000000000.0,
+     "stiff": 420,
+     "drag": 4,
+     "lining": 3,
+     "name": "panel left",
+     "parts": [
+      22,
+      23
+     ],
+     "axis": [
+      -1,
+      0,
+      0
+     ],
+     "limit": [
+      [
+       -140,
+       45
+      ],
+      [
+       -95,
+       28
+      ],
+      [
+       -60,
+       10
+      ],
+      [
+       -40,
+       2
+      ],
+      [
+       -32,
+       0
+      ]
+     ],
+     "hits": 3,
+     "layer": 1,
+     "blend": 25
+    },
+    {
+     "strict": 1,
+     "gap": 4,
+     "inner": 1000000000.0,
+     "stiff": 300,
+     "drag": 4,
+     "lining": 2,
+     "name": "tie",
+     "of": [
+      "tie"
+     ],
+     "axis": [
+      1,
+      0,
+      0
+     ],
+     "limit": [
+      [
+       -66,
+       16
+      ],
+      [
+       -45,
+       8
+      ],
+      [
+       -25,
+       0
+      ]
+     ],
+     "hits": 3,
+     "layer": 3
+    }
+   ],
+   "sams64": [
+    {
+     "strict": 1,
+     "gap": 6,
+     "clear": 2,
+     "inner": 1000000000.0,
+     "stiff": 500,
+     "drag": 4,
+     "lining": 5,
+     "name": "skirt",
+     "of": [
+      "coat"
+     ],
+     "body": 1,
+     "axis": "body",
+     "limit": [
+      [
+       -64,
+       20
+      ],
+      [
+       -35,
+       8
+      ],
+      [
+       -12,
+       1.5
+      ],
+      [
+       0,
+       0
+      ]
+     ],
+     "hits": 5,
+     "layer": 2,
+     "yield": 0,
+     "at most": 8
+    },
+    {
+     "strict": 1,
+     "gap": 5,
+     "inner": 1000000000.0,
+     "stiff": 420,
+     "drag": 4,
+     "lining": 3,
+     "name": "panel right",
+     "parts": [
+      42,
+      43
+     ],
+     "axis": [
+      -1,
+      0,
+      0
+     ],
+     "limit": [
+      [
+       -140,
+       45
+      ],
+      [
+       -95,
+       28
+      ],
+      [
+       -60,
+       10
+      ],
+      [
+       -40,
+       2
+      ],
+      [
+       -32,
+       0
+      ]
+     ],
+     "hits": 3,
+     "layer": 1,
+     "blend": 25
+    },
+    {
+     "strict": 1,
+     "gap": 5,
+     "inner": 1000000000.0,
+     "stiff": 420,
+     "drag": 4,
+     "lining": 3,
+     "name": "panel left",
+     "parts": [
+      40,
+      41
+     ],
+     "axis": [
+      -1,
+      0,
+      0
+     ],
+     "limit": [
+      [
+       -140,
+       45
+      ],
+      [
+       -95,
+       28
+      ],
+      [
+       -60,
+       10
+      ],
+      [
+       -40,
+       2
+      ],
+      [
+       -32,
+       0
+      ]
+     ],
+     "hits": 3,
+     "layer": 1,
+     "blend": 25
+    },
+    {
+     "strict": 1,
+     "gap": 4,
+     "inner": 1000000000.0,
+     "stiff": 300,
+     "drag": 4,
+     "lining": 2,
+     "name": "tie",
+     "of": [
+      "tie"
+     ],
+     "axis": [
+      1,
+      0,
+      0
+     ],
+     "limit": [
+      [
+       -66,
+       16
+      ],
+      [
+       -45,
+       8
+      ],
+      [
+       -25,
+       0
+      ]
+     ],
+     "hits": 3,
+     "layer": 3
+    }
+   ]
+  },
+  "fine": [
+   "steel",
+   "tie"
+  ],
+  "crisp": {
+   "coat": 330
+  },
+  "crisp whole": 1,
+  "leg inside": 1,
+  "hakama": {
+   "of": [
+    "trousers"
+   ],
+   "seat": 0,
+   "top": 9,
+   "ax": 0,
+   "az": 21,
+   "around": 360,
+   "ways": 120,
+   "inside": [
+    136,
+    143
+   ]
+  }
+ }
+}

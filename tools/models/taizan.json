@@ -1,0 +1,217 @@
+{
+ "_": "remaster.py's settings for Taizan: see shiki.json and kazuki.json.",
+ "remaster": {
+  "ramps": {
+   "sams64_2": [
+    [
+     "01",
+     "0F",
+     "lacquer"
+    ],
+    [
+     "10",
+     "29",
+     "trousers"
+    ],
+    [
+     "2A",
+     "2F",
+     "print"
+    ],
+    [
+     "30",
+     "31",
+     "cord"
+    ],
+    [
+     "32",
+     "3F",
+     "belt"
+    ],
+    [
+     "40",
+     "4F",
+     "pouch"
+    ],
+    [
+     "50",
+     "69",
+     "coat"
+    ],
+    [
+     "6A",
+     "6F",
+     "emblem"
+    ],
+    [
+     "70",
+     "7F",
+     "scarf"
+    ],
+    [
+     "80",
+     "8F",
+     "glove"
+    ],
+    [
+     "90",
+     "9F",
+     "steel"
+    ],
+    [
+     "A0",
+     "AF",
+     "gold"
+    ],
+    [
+     "B0",
+     "BF",
+     "purple"
+    ],
+    [
+     "C0",
+     "C5",
+     "eyes"
+    ],
+    [
+     "C6",
+     "CF",
+     "white"
+    ],
+    [
+     "D0",
+     "FF",
+     "skin"
+    ]
+   ]
+  },
+  "bodies": [],
+  "cloth": [
+   {
+    "name": "hakama",
+    "lining": 6,
+    "limit": [
+     [
+      -190,
+      6
+     ],
+     [
+      -150,
+      3
+     ],
+     [
+      -115,
+      0
+     ]
+    ],
+    "gap": 10,
+    "inner": 1.5,
+    "stiff": 220,
+    "drag": 3,
+    "axis": "legs",
+    "each": 1
+   }
+  ],
+  "hakama": {
+   "of": [
+    "trousers",
+    "print"
+   ],
+   "seat": 1,
+   "top": 9,
+   "ax": 0,
+   "az": 20,
+   "knee": [
+    6,
+    -3
+   ],
+   "edge": 1,
+   "not": [
+    "glove",
+    "white",
+    "skin"
+   ]
+  },
+  "points": 200,
+  "keep": {
+   "hips": 1.05,
+   "sword": 1.0
+  },
+  "eyes": 0.45,
+  "tuck": 0.5,
+  "clear face": 0.2,
+  "face form": [
+   8,
+   0.9
+  ],
+  "soft": 0.5,
+  "strict": {
+   "sams64_2": [
+    {
+     "strict": 1,
+     "gap": 6,
+     "clear": 2,
+     "inner": 1000000000.0,
+     "stiff": 500,
+     "drag": 4,
+     "lining": 5,
+     "name": "skirt",
+     "of": [
+      "coat"
+     ],
+     "body": 1,
+     "axis": "body",
+     "limit": [
+      [
+       -34,
+       14
+      ],
+      [
+       -18,
+       6
+      ],
+      [
+       -5,
+       1.5
+      ],
+      [
+       4,
+       0
+      ]
+     ],
+     "hits": 5,
+     "layer": 2,
+     "yield": 0,
+     "at most": 8
+    }
+   ]
+  },
+  "straight": {
+   "hips": 0.6
+  },
+  "leg inside": [
+   "glove",
+   "white",
+   "skin"
+  ],
+  "head hair": [
+   0
+  ],
+  "turned": [
+   "sword"
+  ],
+  "things": {
+   "hips": [
+    "lacquer"
+   ]
+  },
+  "hem": 0.9,
+  "sleeve": [
+   "coat",
+   "emblem"
+  ],
+  "fine": [
+   "print"
+  ]
+ }
+}

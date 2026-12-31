@@ -72,3 +72,151 @@ text = "    game_keyframe_hold(ctx);"
 func = "func_8017E204"
 before_vram = 0x8017E204
 text = "    game_attack_hook(ctx);"
+
+# Mirror image when facing left: func_80109624 (angles a1 -> matrix a0) makes every matrix from a fighter's angles; at its
+# end game_mirror_hook turns the one of a fighter facing left into a mirror image (games/sams64_2.cpp).
+[[patches.hook]]
+func = "func_80109624"
+before_vram = 0x8010974C
+text = "    game_mirror_hook(ctx);"
+
+# ... and func_801062E8, which tells from a model's matrix which way it faces, must not be fooled by it.
+[[patches.hook]]
+func = "func_801062E8"
+before_vram = 0x80106300
+text = "    game_facing_hook(ctx);"
+
+# ... nor the sidestep's direction,
+[[patches.hook]]
+func = "func_8016BE70"
+before_vram = 0x8016BF0C
+text = "    game_step_hook(ctx);"
+
+# ... nor the other uses of that direction,
+[[patches.hook]]
+func = "func_80191270"
+before_vram = 0x801912C4
+text = "    game_step_side_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80191380"
+before_vram = 0x8019139C
+text = "    game_step_side_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80197164"
+before_vram = 0x801971B8
+text = "    game_step_side_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80197164"
+before_vram = 0x801971E4
+text = "    game_step_side_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80192A74"
+before_vram = 0x80192ADC
+text = "    game_step_aim_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80176604"
+before_vram = 0x80176980
+text = "    game_roll_hook(ctx);"
+
+# ... nor the scripted close-up cameras,
+[[patches.hook]]
+func = "func_801157CC"
+before_vram = 0x80115854
+text = "    game_shot_hook(ctx);"
+
+[[patches.hook]]
+func = "func_801157CC"
+before_vram = 0x801158AC
+text = "    game_shot2_hook(ctx);"
+
+[[patches.hook]]
+func = "func_801157CC"
+before_vram = 0x80115960
+text = "    game_shot_hook(ctx);"
+
+[[patches.hook]]
+func = "func_801157CC"
+before_vram = 0x801159BC
+text = "    game_shot_turn_hook(ctx);"
+
+[[patches.hook]]
+func = "func_801157CC"
+before_vram = 0x80115A14
+text = "    game_shot_hook(ctx);"
+
+[[patches.hook]]
+func = "func_801157CC"
+before_vram = 0x80115A40
+text = "    game_shot_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80115F48"
+before_vram = 0x801160B0
+text = "    game_shot_from_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80116230"
+before_vram = 0x801163C8
+text = "    game_shot_from_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80115CA4"
+before_vram = 0x80115D18
+text = "    game_shot_side_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80115DF8"
+before_vram = 0x80115E6C
+text = "    game_shot_side_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80115F48"
+before_vram = 0x80115FB4
+text = "    game_shot_side_hook(ctx);"
+
+[[patches.hook]]
+func = "func_80116230"
+before_vram = 0x8011629C
+text = "    game_shot_side_hook(ctx);"
+
+# ... nor the stick's directions, turned half round for a fighter facing left (into / out of the screen too): the results
+# of func_8016D970 where they are used, and of the table at 0x801C1D80.
+[[patches.hook]]
+func = "func_8016DA4C"
+before_vram = 0x8016DC5C
+text = "    game_stick_hook(ctx);"
+
+[[patches.hook]]
+func = "func_8016DDA8"
+before_vram = 0x8016DE14
+text = "    game_stick_hook(ctx);"
+
+[[patches.hook]]
+func = "func_8016DE54"
+before_vram = 0x8016DEB8
+text = "    game_stick_hook(ctx);"
+
+[[patches.hook]]
+func = "func_8016DEF8"
+before_vram = 0x8016DF78
+text = "    game_stick_hook(ctx);"
+
+[[patches.hook]]
+func = "func_8016DA4C"
+before_vram = 0x8016DCF4
+text = "    game_stick_table_hook(ctx);"
+
+[[patches.hook]]
+func = "func_8016DF9C"
+before_vram = 0x8016DFCC
+text = "    game_stick_table_hook(ctx);"
+
+[[patches.hook]]
+func = "func_8016DFDC"
+before_vram = 0x8016E00C
+text = "    game_stick_table_hook(ctx);"

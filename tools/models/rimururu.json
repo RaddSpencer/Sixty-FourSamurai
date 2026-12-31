@@ -1,0 +1,528 @@
+{
+ "_": "remaster.py's settings for Rimururu: see shiki.json.",
+ "remaster": {
+  "charm": "thing",
+  "ramps": {
+   "sams64_2": [
+    [
+     "01",
+     "17",
+     "skin"
+    ],
+    [
+     "18",
+     "1F",
+     "skin"
+    ],
+    [
+     "20",
+     "38",
+     "hair"
+    ],
+    [
+     "39",
+     "3F",
+     "eyes"
+    ],
+    [
+     "40",
+     "58",
+     "tunic"
+    ],
+    [
+     "59",
+     "6F",
+     "boots"
+    ],
+    [
+     "70",
+     "7F",
+     "cuffs"
+    ],
+    [
+     "80",
+     "8F",
+     "mint"
+    ],
+    [
+     "90",
+     "9F",
+     "pink"
+    ],
+    [
+     "A0",
+     "AF",
+     "pattern"
+    ],
+    [
+     "B0",
+     "BF",
+     "white"
+    ],
+    [
+     "C0",
+     "CF",
+     "metal"
+    ],
+    [
+     "D0",
+     "DF",
+     "lacquer"
+    ],
+    [
+     "E0",
+     "E7",
+     "gold"
+    ],
+    [
+     "E8",
+     "EF",
+     "gold"
+    ],
+    [
+     "F0",
+     "F4",
+     "beads"
+    ],
+    [
+     "F5",
+     "F5",
+     "beads"
+    ],
+    [
+     "F6",
+     "F6",
+     "beads"
+    ],
+    [
+     "F7",
+     "FB",
+     "beads"
+    ],
+    [
+     "FC",
+     "FF",
+     "red"
+    ]
+   ],
+   "sams64_2:bust": [
+    [
+     "01",
+     "1F",
+     "skin"
+    ],
+    [
+     "20",
+     "38",
+     "hair"
+    ],
+    [
+     "39",
+     "3F",
+     "eyes"
+    ],
+    [
+     "40",
+     "56",
+     "tunic"
+    ],
+    [
+     "57",
+     "67",
+     "white"
+    ],
+    [
+     "68",
+     "7F",
+     "boots"
+    ],
+    [
+     "80",
+     "87",
+     "pink"
+    ],
+    [
+     "88",
+     "8F",
+     "pink"
+    ],
+    [
+     "90",
+     "9F",
+     "cuffs"
+    ],
+    [
+     "A0",
+     "AF",
+     "green"
+    ],
+    [
+     "B0",
+     "BF",
+     "red"
+    ],
+    [
+     "C0",
+     "CF",
+     "metal"
+    ],
+    [
+     "D0",
+     "D7",
+     "lacquer"
+    ],
+    [
+     "D8",
+     "DF",
+     "lacquer"
+    ],
+    [
+     "E0",
+     "E7",
+     "gold"
+    ],
+    [
+     "E8",
+     "EF",
+     "sign"
+    ],
+    [
+     "F0",
+     "FB",
+     "jewel"
+    ],
+    [
+     "FC",
+     "FF",
+     "beads"
+    ]
+   ],
+   "sams64": [
+    [
+     "01",
+     "1F",
+     "skin"
+    ],
+    [
+     "20",
+     "37",
+     "hair"
+    ],
+    [
+     "38",
+     "38",
+     "hair"
+    ],
+    [
+     "39",
+     "4F",
+     "tunic"
+    ],
+    [
+     "50",
+     "67",
+     "white"
+    ],
+    [
+     "68",
+     "7F",
+     "boots"
+    ],
+    [
+     "80",
+     "87",
+     "pink"
+    ],
+    [
+     "88",
+     "8F",
+     "pink"
+    ],
+    [
+     "90",
+     "9F",
+     "cuffs"
+    ],
+    [
+     "A0",
+     "AF",
+     "green"
+    ],
+    [
+     "B0",
+     "BF",
+     "red"
+    ],
+    [
+     "C0",
+     "CF",
+     "metal"
+    ],
+    [
+     "D0",
+     "D7",
+     "lacquer"
+    ],
+    [
+     "D8",
+     "DF",
+     "lacquer"
+    ],
+    [
+     "E0",
+     "E7",
+     "gold"
+    ],
+    [
+     "E8",
+     "EF",
+     "sign"
+    ],
+    [
+     "F0",
+     "FB",
+     "jewel"
+    ],
+    [
+     "FC",
+     "FF",
+     "beads"
+    ]
+   ]
+  },
+  "bodies": [],
+  "cloth": [],
+  "points": 200,
+  "keep": {},
+  "eyes": 0.7,
+  "tuck": 0.5,
+  "strict": {
+   "sams64_2": [
+    {
+     "strict": 1,
+     "gap": 4,
+     "clear": 2,
+     "inner": 1000000000.0,
+     "stiff": 700,
+     "drag": 4,
+     "lining": 5,
+     "name": "skirt",
+     "with": "tunic",
+     "body": 1,
+     "axis": "body",
+     "limit": [
+      [
+       -40,
+       24
+      ],
+      [
+       -20,
+       9
+      ],
+      [
+       -3,
+       1.5
+      ],
+      [
+       6,
+       0
+      ]
+     ],
+     "hits": 5,
+     "layer": 1,
+     "yield": 0,
+     "follow": [
+      0.6,
+      0.08,
+      0,
+      -34
+     ],
+     "at most": 6
+    }
+   ],
+   "sams64_2:bust": [
+    {
+     "strict": 1,
+     "gap": 4,
+     "clear": 2,
+     "inner": 1000000000.0,
+     "stiff": 700,
+     "drag": 4,
+     "lining": 5,
+     "name": "skirt",
+     "with": "tunic",
+     "body": 1,
+     "axis": "body",
+     "limit": [
+      [
+       -40,
+       24
+      ],
+      [
+       -20,
+       9
+      ],
+      [
+       -3,
+       1.5
+      ],
+      [
+       6,
+       0
+      ]
+     ],
+     "hits": 5,
+     "layer": 1,
+     "yield": 0,
+     "follow": [
+      0.6,
+      0.08,
+      0,
+      -34
+     ],
+     "at most": 6
+    },
+    {
+     "strict": 1,
+     "gap": 3,
+     "inner": 1000000000.0,
+     "stiff": 900,
+     "drag": 8,
+     "lining": 0.2,
+     "name": "front",
+     "parts": [
+      16
+     ],
+     "axis": [
+      1,
+      0,
+      0
+     ],
+     "limit": [
+      [
+       -40,
+       40
+      ],
+      [
+       -14,
+       10
+      ],
+      [
+       -4,
+       0
+      ]
+     ],
+     "hits": 3,
+     "yield": 1
+    }
+   ],
+   "sams64": [
+    {
+     "strict": 1,
+     "gap": 4,
+     "clear": 2,
+     "inner": 1000000000.0,
+     "stiff": 700,
+     "drag": 4,
+     "lining": 5,
+     "name": "skirt",
+     "with": "tunic",
+     "body": 1,
+     "axis": "body",
+     "limit": [
+      [
+       -40,
+       24
+      ],
+      [
+       -20,
+       9
+      ],
+      [
+       -3,
+       1.5
+      ],
+      [
+       6,
+       0
+      ]
+     ],
+     "hits": 5,
+     "layer": 1,
+     "yield": 0,
+     "follow": [
+      0.6,
+      0.08,
+      0,
+      -34
+     ],
+     "at most": 6
+    },
+    {
+     "strict": 1,
+     "gap": 3,
+     "inner": 1000000000.0,
+     "stiff": 900,
+     "drag": 8,
+     "lining": 0.2,
+     "name": "front",
+     "parts": [
+      16
+     ],
+     "axis": [
+      1,
+      0,
+      0
+     ],
+     "limit": [
+      [
+       -40,
+       40
+      ],
+      [
+       -14,
+       10
+      ],
+      [
+       -4,
+       0
+      ]
+     ],
+     "hits": 3,
+     "yield": 1
+    }
+   ]
+  },
+  "throat": 0,
+  "clear face": 1,
+  "held": 30,
+  "calm jaw": 90,
+  "fine": [
+   "jewel",
+   "beads"
+  ],
+  "crisp whole": 1,
+  "crisp": {
+   "tunic": 330
+  },
+  "fringe": 0.9,
+  "no fuller": {
+   "hips": [
+    "white"
+   ],
+   "thigh": [
+    "white"
+   ]
+  },
+  "true pattern": [
+   "hair",
+   "hips"
+  ],
+  "loose fingers": {
+   "sams64_2": [
+    22,
+    23
+   ]
+  }
+ }
+}

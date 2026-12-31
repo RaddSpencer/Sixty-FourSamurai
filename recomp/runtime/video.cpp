@@ -15,14 +15,20 @@
 #include "frontend/frontend.h"
 #include "frontend/hd_hook.h"
 #include "video_layers.h"
+#include "extend2d.h"
+#include "models3d.h"
 #include "hd3d.h"
 
 #include <algorithm>
+#include <map>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <functional>
+#include <list>
 #include <mutex>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -185,6 +191,41 @@ void update_all_palettes() {
     for (int i = 0; i < 0x1000; i++) update_palette_entry(i);
 }
 
+// A margin pixel of a full-screen picture (extend2d.h): the palette entry's own colour, relit, then through the same
+// palette modifiers and fade register as the picture (which: 0 pal_main, 1 pal_fade0, 2 pal_fade1).
+struct PalMods { int n; struct { bool add; int c[3]; } m[8]; };
+PalMods g_pal_mods[16];
+void update_pal_mods() {
+    for (auto& g : g_pal_mods) g.n = 0;
+    for (int i = 0; i < 8; i++) {
+        const u32 t = m_tcram[0x28 / 4 + i], mode = (m_tcram[0x24 / 4] >> (i << 1)) & 3;
+        if (mode < 2) continue;
+        PalMods& g = g_pal_mods[(t >> 24) & 15];
+        auto& m = g.m[g.n++];
+        m.add = mode == 2; m.c[0] = t & 0xff; m.c[1] = (t >> 8) & 0xff; m.c[2] = (t >> 16) & 0xff;
+    }
+}
+// scale: 256 = as is. lift: what a flash has added to the whole palette (red, green, blue): added again after relighting.
+u32 relit_colour(u32 entry, const u16* gain, int scale, int which, const int* lift) {
+    entry &= 0xfff;
+    const u32 raw = m_paletteram[entry];
+    const PalMods& g = g_pal_mods[entry >> 8];
+    const u32 tm = m_tcram[0x14 / 4], fade = which ? m_tcram[(which == 1 ? 0x18 : 0x1c) / 4] : 0;
+    int out[3];
+    for (int c = 0; c < 3; c++) {
+        const int own = std::max((int)((raw >> (16 - 8 * c)) & 0xff) - lift[c], 0);
+        int v = (int)((u32)own * ((u32)gain[c] * (u32)scale >> 8) + 512) >> 10;
+        v = std::min(v + lift[c], 255);
+        for (int i = 0; i < g.n; i++) v = g.m[i].add ? std::min(v + g.m[i].c[c], 255) : std::max(v - g.m[i].c[c], 0);
+        if (which) {
+            const int mode = (tm >> ((which == 1 ? 10 : 4) - 2 * c)) & 3, f = (fade >> (16 - 8 * c)) & 0xff;
+            if (mode == 1) v = std::min(v + f, 255); else if (mode == 3) v = std::max(v - f, 0);
+        }
+        out[c] = v;
+    }
+    return rgb(out[0], out[1], out[2]);
+}
+
 inline u32 add_blend_r32(u32 d, u32 s) {
     u32 r = ((d >> 16) & 0xff) + ((s >> 16) & 0xff), g = ((d >> 8) & 0xff) + ((s >> 8) & 0xff), b = (d & 0xff) + (s & 0xff);
     return rgb(r > 255 ? 255 : r, g > 255 ? 255 : g, b > 255 ? 255 : b);
@@ -217,6 +258,18 @@ bool g_wide_wanted = false;    // set by the high-resolution renderer (video_set
 bool g_layers_wide = false;    // this frame's layers are the wide ones
 u8 g_extend_mask = 0;          // tilemap layers whose margins mirror their edge columns (GameInfo::wide_screens)
 int g_extend_strip[4] = {};
+// Full-screen pictures carried on into the margins (extend2d.h; find_layer_pictures, below), per tilemap layer.
+struct LayerPicture {
+    const PicExtension* ext = nullptr;   // nullptr: none
+    int px = 0, py = 0;                  // the picture's place in the layer's map
+    int left = 0, right = PIC_W;         // where it ends, from px
+    const u16* pens = nullptr;           // its palette entries, PIC_W per row (0 = transparent)
+    int scale = 256;                     // fades in when it was made while the picture was already up
+    int lift[3] = {};                    // a flash (relit_colour)
+};
+LayerPicture g_layer_pic[4];
+u8 g_margin_hide[4] = {};            // no margin for this layer on such a screen: bit 0 left, bit 1 right
+bool g_pic_wide = false;             // such a picture is up: the screen is shown wide
 bool g_arena = false;          // this frame has a perspective ("floor" mode) tilemap
 // Geometry of the buffer g_draw points at: row length, the column of screen x = 0, and how many
 // columns beyond the visible area are drawn on each side.
@@ -325,11 +378,9 @@ const u32* tilemap_clut(int tm) {
     return pal_main;
 }
 
-void tilemap_draw_roz_core_line(const Rect& cliprect, int tm, const TilemapKind& k, int wraparound,
-                                u8 drawformat, u8 alpha, u8 mosaic, int splitside) {
-    int source_line_to_use = cliprect.min_y;
-    source_line_to_use = (source_line_to_use / (mosaic + 1)) * (mosaic + 1);
-
+// How a layer lies on one screen line: the place in its map (16.16) of screen column 0, and the step per column.
+struct RozLine { u32 startx, starty; int incxx, incxy, incyx, incyy; bool per_line; };
+RozLine roz_line(int tm, int source_line_to_use, int splitside) {
     int xinc, xinc2, yinc, yinc2;
     s32 xtopleft, ytopleft;
     const u16 scrollbase = get_scrollbase(tm);
@@ -399,8 +450,15 @@ void tilemap_draw_roz_core_line(const Rect& cliprect, int tm, const TilemapKind&
         }
     }
 
-    u32 startx = xtopleft, starty = ytopleft;
-    const int incxx = xinc << 1, incxy = yinc2 << 1, incyx = xinc2 << 1, incyy = yinc << 1;
+    return {(u32)xtopleft, (u32)ytopleft, xinc << 1, yinc2 << 1, xinc2 << 1, yinc << 1, !not_line_mode};
+}
+
+void tilemap_draw_roz_core_line(const Rect& cliprect, int tm, const TilemapKind& k, int wraparound,
+                                u8 drawformat, u8 alpha, u8 mosaic, int splitside) {
+    const int source_line_to_use = (cliprect.min_y / (mosaic + 1)) * (mosaic + 1);
+    const RozLine rl = roz_line(tm, source_line_to_use, splitside);
+    u32 startx = rl.startx, starty = rl.starty;
+    const int incxx = rl.incxx, incxy = rl.incxy, incyx = rl.incyx, incyy = rl.incyy;
 
     // DEVIATION FROM MAME (fade register choice). For layers with the fade bit (7) set, MAME
     // always sends group L1 (bit 5) through fade 0 (tcram 0x18) and group L0 through fade 1
@@ -425,6 +483,8 @@ void tilemap_draw_roz_core_line(const Rect& cliprect, int tm, const TilemapKind&
     const bool extend = g_ext > 0 && ((g_extend_mask >> tm) & 1);
     const u32 ex0 = startx + (u32)source_line_to_use * (u32)incyx, ey0 = starty + (u32)source_line_to_use * (u32)incyy;
     const int estrip = std::max(1, g_extend_strip[tm]);
+    const LayerPicture* pic = g_ext > 0 && g_layer_pic[tm].ext ? &g_layer_pic[tm] : nullptr;
+    const int picture_fade = clut == pal_fade0 ? 1 : clut == pal_fade1 ? 2 : 0;
     auto mirror = [&](int x) -> int {
         if (x >= 0 && x < VIDEO_W) return x;
         const int d = x < 0 ? -x - 1 : x - VIDEO_W, k = d % (2 * estrip);
@@ -448,6 +508,27 @@ void tilemap_draw_roz_core_line(const Rect& cliprect, int tm, const TilemapKind&
         if (x == 0 && cliprect.min_x < 0) mosaic_counter = 0;   // on screen: exactly as without the margin
         if (extend) { const u32 xm = (u32)mirror(x); cx = ex0 + xm * (u32)incxx; cy = ey0 + xm * (u32)incxy; }
         u32 sx, sy;
+        if (pic) {                                   // past the picture's edge: its continuation
+            int mx = ((int)cx >> 16) - pic->px, my = ((int)cy >> 16) - pic->py;
+            if (wraparound) { const int m0 = PIC_M - pic->left; mx = ((mx + m0) & (int)xmask) - m0; my &= (int)ymask; }
+            const int side = mx < pic->left ? 0 : 1, past = mx < pic->left ? pic->left - 1 - mx : mx - pic->right;
+            if (past >= 0 && past < PIC_M && my >= 0 && my < pic->ext->h && ((pic->ext->sides >> side) & 1)) {
+                bool own = false;                    // on the 4:3 screen the layer's own pixels win
+                if (x >= 0 && x < VIDEO_W) {
+                    TileCache t2; u16 d2;
+                    if (wraparound) own = tilemap_pixel(tm, k, (cx >> 16) & xmask, (cy >> 16) & ymask, d2, t2);
+                    else own = cx < widthshifted && cy < heightshifted && tilemap_pixel(tm, k, cx >> 16, cy >> 16, d2, t2);
+                }
+                if (!own) {
+                    const size_t at = (size_t)my * PIC_M + past;
+                    const u32 s = pic->ext->src[side][at];
+                    const u16 pen = pic->pens[(size_t)(s >> 16) * PIC_W + (s & 0xFFFF)];
+                    if (pen && drawformat >= 1 && drawformat <= 3)
+                        plot(dest, relit_colour(pen, &pic->ext->gain[side][at * 3], pic->scale, picture_fade, pic->lift), drawformat);
+                    continue;
+                }
+            }
+        }
         if (wraparound) { sx = (cx >> 16) & xmask; sy = (cy >> 16) & ymask; }
         else {
             if (!(cx < widthshifted && cy < heightshifted)) continue;
@@ -481,6 +562,10 @@ void draw_tilemap(int tm, int line) {
     Rect clip = g_visarea;
     clip.min_y = clip.max_y = line;
     clip.min_x -= g_ext; clip.max_x += g_ext;      // widescreen margins (0 normally)
+    if (g_ext > 0 && g_pic_wide) {                 // beside a full-screen picture: only what belongs there
+        if (g_margin_hide[tm] & 1) clip.min_x = g_visarea.min_x;
+        if (g_margin_hide[tm] & 2) clip.max_x = g_visarea.max_x;
+    }
     if (m_videoregs[0x00] & 1) {   // "split" mode: two halves with different scroll offsets
         Rect r = clip; r.min_x = 256; r.max_x = std::min(511, g_visarea.max_x) + g_ext;
         tilemap_draw_roz_core_line(r, tm, k, wrap, get_blend_mode(tm), 0x80, mosaic, 1);
@@ -587,9 +672,14 @@ struct SpriteJob {
     const SpritePicture* art;   // a picture drawn in its place (game.h sprite_picture), or nullptr
     u32 art_base;               // the sprite's palette bank (for a picture in its colours)
     int art_lo[3], art_hi[3];   // its black and white in this frame, R G B (sprite_art_shades)
+    const PicExtension* ext = nullptr;   // not a sprite: the margins beside a row of a full-screen picture made of
+    const u16* ext_pens = nullptr;       // sprites (sprite_pictures_extend), whose first line is the picture's
+    int ext_row = 0, ext_scale = 256;    // line ext_row
+    int ext_lift[3] = {};
 };
 std::vector<SpriteJob> g_sprite_jobs;
 bool g_sprite_zsort = false;
+bool g_sprite_pic_wide = false;     // a full-screen picture made of sprites is up, its margins made (extend2d.h)
 
 // A picture in a sprite's place follows the fades and flashes the game does with that sprite's palette (SS64's select
 // screens mix it towards white): the palette's darkest and brightest value of each channel are black and white.
@@ -631,12 +721,35 @@ void draw_sprite_art_line(const SpriteJob& j, int y) {
     }
 }
 
+// The margins beside a full-screen picture made of sprites (extend2d.h).
+void draw_sprite_margin_line(const SpriteJob& j, int y) {
+    const int row = j.ext_row + y - j.ystart;
+    if (row < 0 || row >= j.ext->h) return;
+    const size_t line = (size_t)y * WIDE_W + WIDE_M;
+    for (int side = 0; side < 2; side++) {
+        if (!((j.ext->sides >> side) & 1)) continue;
+        for (int k = 0; k < g_spr_ext && k < PIC_M; k++) {
+            const int x = side ? VIDEO_W + k : -1 - k;
+            const u16 z = m_sprite_zbuffer[line + x];
+            if (g_sprite_zsort ? j.zval < z : j.zval >= z) continue;
+            const size_t at = (size_t)row * PIC_M + k;
+            const u32 s = j.ext->src[side][at];
+            const u16 pen = j.ext_pens[(size_t)(s >> 16) * PIC_W + (s & 0xFFFF)];
+            if (!pen) continue;
+            m_sprite_zbuffer[line + x] = j.zval;
+            m_sprite_bitmap[line + x] = (u16)((j.blend ? 0x8000 : 0) | j.group | 1);
+            m_sprite_art[line + x] = 0xFF000000u | relit_colour(pen, &j.ext->gain[side][at * 3], j.ext_scale, 0, j.ext_lift);
+        }
+    }
+}
+
 // One screen line of every queued sprite, in sprite-list order (MAME's per-sprite row loop).
 void draw_sprites_line(int y) {
     for (const SpriteJob& j : g_sprite_jobs) {
         const int curyy = y - j.ystart;
         if (j.art) { draw_sprite_art_line(j, y); continue; }
         if (curyy < 0 || curyy >= j.height) continue;
+        if (j.ext) { draw_sprite_margin_line(j, y); continue; }
         // MAME's mosaic row counter: realline repeats each (mosaic + 1) rows.
         const int realline = j.mosaic ? curyy - curyy % (j.mosaic + 1) : curyy;
         const u32 full_srcpix_y2 = realline * j.dy;
@@ -664,6 +777,354 @@ int hud_shift_for(int x, int y, int w, int h, int shift) {
     if (y >= 360) return cx < 256 ? -shift : shift;
     if (y >= 200 && y + h <= 350) return x + w <= 208 ? -shift : x >= 304 ? shift : 0;
     return 0;
+}
+
+// ---- full-screen pictures in widescreen (extend2d.h) ----------------------------------------------------------
+// A picture's palette entries as they were last seen, and its extension once made.
+struct Picture {
+    uint64_t key = 0;                    // its tiles
+    int h = 0, sides = 0;                // rows; the sides that can be carried on
+    int rows = 0;                        // rows drawn (a tilemap's): 400 or more fill the screen
+    int left = 0, right = PIC_W;         // where it ends, from its page's first column (it can be wider than a page)
+    bool plain = false;                  // all one colour
+    std::vector<u16> beside;             // some of the entries beside it in the map (none: nothing there)
+    int joined = 0;                      // sides on which the map itself carries the picture on (a panorama)
+    std::vector<u16> pens;               // PIC_W per row, 0 = transparent
+    std::vector<u16> used;               // the entries near its edges
+    uint64_t pal_key = 0, ext_pal = 0;   // colours last seen / those the extension was made for
+    std::vector<u32> ext_colours;        // (these, one per entry of `used`)
+    u32 pal_since = 0, seen = 0, shown = 0;
+    std::shared_ptr<const PicExtension> ext;
+};
+std::list<Picture> g_pictures;           // most recently used first
+
+Picture* picture_find(uint64_t key) {
+    for (auto it = g_pictures.begin(); it != g_pictures.end(); ++it)
+        if (it->key == key) { g_pictures.splice(g_pictures.begin(), g_pictures, it); return &g_pictures.front(); }
+    return nullptr;
+}
+Picture* picture_new(uint64_t key) {
+    if (g_pictures.size() >= 32) g_pictures.pop_back();
+    g_pictures.emplace_front();
+    g_pictures.front().key = key;
+    return &g_pictures.front();
+}
+
+// Which entries its edge columns use, and which sides are wholly drawn.
+void picture_edges(Picture& p) {
+    constexpr int N = 110;
+    std::vector<u8> seen(0x1000, 0);
+    p.sides = 0;
+    for (int side = 0; side < 2; side++) {
+        size_t clear = 0;
+        for (int y = 0; y < p.h; y++)
+            for (int x = 0; x < N; x++) {
+                const u16 v = p.pens[(size_t)y * PIC_W + (side ? PIC_W - 1 - x : x)];
+                if (v) seen[v & 0xfff] = 1; else clear++;
+            }
+        if (clear * 200 < (size_t)p.h * N) p.sides |= 1 << side;
+    }
+    p.used.clear();
+    for (int i = 0; i < 0x1000; i++) if (seen[i]) p.used.push_back((u16)i);
+}
+
+// The picture's extension, asked for once its colours have settled (pictures are often loaded before their palette,
+// or fade in through it) and again if they change. nullptr: not (yet), or its edges are black: nothing to carry on.
+const PicExtension* picture_extension(Picture& p, int* scale, int* lift) {
+    const u32 f = hw_frame_number();
+    if (!p.sides) return nullptr;
+    if (p.plain) {                                            // one colour: simply more of it
+        if (!p.ext) {
+            auto e = std::make_shared<PicExtension>();
+            e->h = p.h; e->sides = p.sides;
+            for (int s = 0; s < 2; s++) { e->src[s].assign((size_t)p.h * PIC_M, (uint32_t)(p.h / 2) << 16 | 256u); e->gain[s].assign((size_t)p.h * PIC_M * 3, 1024); }
+            p.ext = e;
+        }
+        *scale = 256;
+        return p.ext.get();
+    }
+    // A flash through the palette lifts all of it, its darkest colours too.
+    for (int c = 0; c < 3; c++) {
+        int now = 255, then = 255;
+        for (u16 e : p.used) now = std::min(now, (int)(m_paletteram[e] >> (16 - 8 * c) & 255));
+        for (u32 e : p.ext_colours) then = std::min(then, (int)(e >> (16 - 8 * c) & 255));
+        lift[c] = p.ext_colours.empty() ? 0 : std::max(now - then, 0);
+    }
+    auto own = [&](u16 e) {                                    // an entry without it
+        const u32 v = m_paletteram[e];
+        return rgb(std::max((int)(v >> 16 & 255) - lift[0], 0), std::max((int)(v >> 8 & 255) - lift[1], 0), std::max((int)(v & 255) - lift[2], 0));
+    };
+    uint64_t h = 0xcbf29ce484222325ull; u32 bright = 0;
+    for (u16 e : p.used) {
+        const u32 c = own(e);
+        h = (h ^ c) * 0x100000001b3ull;
+        bright = std::max(bright, std::max(c >> 16, std::max(c >> 8 & 255, c & 255)));
+    }
+    if (h != p.pal_key) { p.pal_key = h; p.pal_since = f; }
+    if (f - p.seen > 2) p.shown = f;                          // it has just come up
+    p.seen = f;
+    // The first time as soon as it is bright enough to tell its colours; again only if they become others, not when
+    // they just get lighter or darker (a fade through the palette).
+    bool make = false;
+    if (!p.ext) make = bright >= 48 || (bright > 12 && f - p.pal_since >= 6);
+    else if (p.ext_pal != h && bright > 12 && lift[0] + lift[1] + lift[2] < 24 && f - p.pal_since >= 2) {
+        u32 old = 1; double off = 0;
+        for (u32 c : p.ext_colours) old = std::max(old, std::max(c >> 16, std::max(c >> 8 & 255, c & 255)));
+        for (size_t i = 0; i < p.used.size(); i++)
+            for (int s = 0; s < 24; s += 8)
+                off += std::abs((double)(own(p.used[i]) >> s & 255) / bright - (double)(p.ext_colours[i] >> s & 255) / old);
+        make = off > 0.05 * 3 * p.used.size() || old * 5 < bright * 2;
+    }
+    if (make) {
+        std::vector<u32> px((size_t)PIC_W * p.h);
+        for (size_t i = 0; i < px.size(); i++) px[i] = p.pens[i] ? m_paletteram[p.pens[i] & 0xfff] & 0xffffff : 0;
+        if (auto e = pic_extension(p.key ^ h * 31, px.data(), p.h, p.sides, f)) {
+            p.ext = e; p.ext_pal = h;
+            p.ext_colours.clear();
+            for (u16 u : p.used) p.ext_colours.push_back(m_paletteram[u] & 0xffffff);
+        }
+    }
+    if (!p.ext) return nullptr;
+    // made in time: there from the start; late: it fades in over a fifth of a second
+    const u32 since = f - p.ext->ready_frame;
+    *scale = p.ext->ready_frame > p.shown + 1 && since < 12 ? (int)(since + 1) * 256 / 13 : 256;
+    return p.ext.get();
+}
+
+// The picture a tilemap layer shows: the 512-column page of its map that fills most of the screen.
+Picture* layer_picture(int tm, uint64_t map_hash, const TilemapKind& k, LayerPicture* out) {
+    const u16 regs = get_tileregs(tm);
+    const int base = 0x40000 / 4 + (get_scrollbase(tm) << 4) / 4;
+    auto vr = [&](int i) { return (int64_t)(s32)m_videoram[base + i]; };
+    // the map position of a screen position (as tilemap_draw_roz_core_line)
+    int64_t x0 = vr(0), y0 = vr(2), xx, yx = 0, xy = 0, yy;
+    if (m_videoregs[0] & 0x04000000) { xx = vr(4) - x0; xy = vr(1) - x0; yy = vr(3) - y0; yx = vr(6) - y0; }
+    else { xx = vr(1) - x0; yy = vr(3) - y0; }
+    if (!((regs >> 11) & 1) && (m_videoregs[0] & 0x04000000)) return nullptr;    // (line mode with rotation: a floor)
+    const int w = k.cols * k.tile_w, hh = k.rows * k.tile_h;
+    int votes[8][8] = {}, best = 0, bx = 0, by = 0;
+    for (int j = 0; j < 9; j++)
+        for (int i = 0; i < 9; i++) {
+            const int sx = 16 + i * 60, sy = 8 + j * 54;
+            const int64_t mx = (x0 + (xx * sx + xy * sy) / 256) >> 16, my = (y0 + (yx * sx + yy * sy) / 256) >> 16;
+            if (!((regs >> 8) & 1) && (mx < 0 || my < 0 || mx >= w || my >= hh)) continue;
+            const int c = (int)(mx & (w - 1)), r = (int)(my & (hh - 1));
+            TileCache t; u16 pen;
+            if (!tilemap_pixel(tm, k, c, r, pen, t)) continue;
+            int& v = votes[(r >> 9) & 7][(c >> 9) & 7];
+            if (++v > best) { best = v; bx = c >> 9; by = r >> 9; }
+        }
+    if (best < 9) return nullptr;
+    const int px = bx * PIC_W, py = by * 512;
+    // Rows: the page's, unless the screen shows past them (a picture lying across two pages of the map).
+    const int top = (int)((y0 + (yx * 256) / 256) >> 16), bottom = (int)((y0 + (yx * 256 + yy * 447) / 256) >> 16);
+    int oy = 0;
+    if (bottom > top && bottom - top <= 480) {
+        const int t = ((top - py) & (hh - 1)) >= hh / 2 ? ((top - py) & (hh - 1)) - hh : (top - py) & (hh - 1);
+        if (t < 0 || t + bottom - top >= 512) oy = (int)std::floor((t - (512 - (bottom - top)) / 2) / 64.0 + 0.5) * 64;
+    }
+    const uint64_t key = (map_hash ^ (uint64_t)(bx + by * 8 + tm * 64 + ((regs >> 9) & 3) * 256 + (oy + 1024) * 1024 + 1)) * 0x100000001b3ull;
+    out->px = px; out->py = py + oy;
+    if (Picture* p = picture_find(key)) return p;
+    // settle first: some screens are written over several frames
+    static uint64_t pending[4]; static u32 pending_since[4];
+    if (pending[tm] != key) {
+        const bool quiet = hw_frame_number() - pending_since[tm] > 8;     // (the first change is taken at once)
+        pending[tm] = key; pending_since[tm] = hw_frame_number();
+        if (!quiet) return nullptr;
+    } else if (hw_frame_number() == pending_since[tm]) return nullptr;
+    Picture* p = picture_new(key);
+    // The map around the page, PIC_M more columns each side.
+    constexpr int AW = PIC_W + 2 * PIC_M;
+    const bool wraps = (regs >> 8) & 1;
+    std::vector<u16> area((size_t)AW * 512, 0);
+    TileCache t;
+    int first = 512, last = 0;
+    for (int y = 0; y < 512; y++) {
+        int n = 0;
+        const int my = py + oy + y;
+        if (!wraps && (my < 0 || my >= hh)) continue;
+        for (int x = 0; x < AW; x++) {
+            const int mx = px - PIC_M + x;
+            if (!wraps && (mx < 0 || mx >= w)) continue;
+            u16 pen;
+            if (!tilemap_pixel(tm, k, (u32)mx & (w - 1), (u32)my & (hh - 1), pen, t)) continue;
+            area[(size_t)y * AW + x] = pen;
+            n += x >= PIC_M && x < PIC_M + PIC_W;
+        }
+        if (n > 40) { first = std::min(first, y); last = y + 1; }
+    }
+    p->h = last;
+    p->rows = last - first;
+    if (p->rows < 160) return p;                              // (sides 0: no picture)
+    bool one = area[(size_t)first * AW + PIC_M] != 0;         // a plain sheet of one colour
+    for (int y = first; y < last && one; y++) for (int x = 0; x < PIC_W; x++) one = one && area[(size_t)y * AW + PIC_M + x] == area[(size_t)first * AW + PIC_M];
+    p->plain = one;
+    // Where the picture ends on each side: at the page's edge, or where the map stops carrying it on (its columns are
+    // no longer drawn, or there is a break). One that goes on past what a margin shows is a panorama: it is its own margin.
+    auto diff = [&](int p1, int p2) { const u32 u = m_paletteram[p1 & 0xfff], v = m_paletteram[p2 & 0xfff];
+        return std::abs((int)(u >> 16 & 255) - (int)(v >> 16 & 255)) + std::abs((int)(u >> 8 & 255) - (int)(v >> 8 & 255)) + std::abs((int)(u & 255) - (int)(v & 255)); };
+    int end[2] = {0, 0};
+    for (int side = 0; side < 2 && !one; side++) {
+        auto at = [&](int k2, int y) { return (int)area[(size_t)y * AW + (side ? PIC_M + PIC_W + k2 : PIC_M - 1 - k2)]; };   // k2 columns past the page
+        while (end[side] < PIC_M) {
+            int64_t step = 0, own = 0; int n = 0, there = 0;
+            for (int y = first; y < last; y += 2) {
+                const int a = at(end[side] - 2, y), b = at(end[side] - 1, y), c = at(end[side], y);
+                if (!b) continue;
+                n++;
+                if (!c || !a) continue;
+                there++;
+                step += diff(b, c); own += diff(a, b);
+            }
+            // (a tile's edge is where a break can be)
+            const bool goes_on = n && there * 20 > n * 19 && ((end[side] & 7) || step <= own * 2 + there * 6);
+            if (!goes_on) break;
+            end[side]++;
+        }
+        if (end[side] >= PIC_M) { p->joined |= 1 << side; end[side] = 0; }
+    }
+    p->left = -end[0]; p->right = PIC_W + end[1];
+    for (int y = first; y < last; y += 8)
+        for (int d = 2; d < 64; d += 12)
+            for (int side = 0; side < 2; side++) {
+                const int x = side ? PIC_M + p->right + d : PIC_M + p->left - 1 - d;
+                const u16 v = x >= 0 && x < AW ? area[(size_t)y * AW + x] : 0;
+                if (v && std::find(p->beside.begin(), p->beside.end(), v) == p->beside.end()) p->beside.push_back(v);
+            }
+    p->pens.assign((size_t)PIC_W * last, 0);                  // each half as it lies at its own edge
+    for (int y = 0; y < last; y++)
+        for (int x = 0; x < PIC_W; x++)
+            p->pens[(size_t)y * PIC_W + x] = area[(size_t)y * AW + PIC_M + x + (x < PIC_W / 2 ? -end[0] : end[1])];
+    picture_edges(*p);
+    p->sides &= ~p->joined;
+    static const bool log = getenv("SAMS_PICLOG") != nullptr;
+    if (log) fprintf(stderr, "[pic] frame %u: layer %d page %d,%d+%d rows %d-%d columns %d..%d sides %d joined %d%s key %016llX\n", hw_frame_number(),
+                     tm, bx, by, oy, first, last, p->left, p->right, p->sides, p->joined, one ? " plain" : "", (unsigned long long)key);
+    return p;
+}
+
+// Before the layers are drawn wide: which of them show a full-screen picture whose margins are to be made.
+void find_layer_pictures(const uint64_t hash[4], const bool on[4]) {
+    g_pic_wide = false;
+    for (int tm = 0; tm < 4; tm++) { g_layer_pic[tm] = {}; g_margin_hide[tm] = 0; }
+    if (m_videoregs[0] & 0x00010001) return;                  // (split screens)
+    const Picture* pic[4] = {};
+    for (int tm = 0; tm < 4; tm++) {
+        if (!on[tm] || ((g_extend_mask >> tm) & 1)) continue;      // (a listed screen's layer has its own way)
+        const int dims = (m_videoregs[0x00] & 0x03000000) >> 24;
+        const bool big = (get_tileregs(tm) >> 9) & 1;
+        const TilemapKind& k = dims == 0 ? (big ? TM_16x16 : TM_8x8) : (big ? TM_16x16_ALT : TM_8x8);
+        LayerPicture at;
+        if (g_arena && !((get_tileregs(tm) >> 11) & 1)) continue;             // (a stage's floor)
+        Picture* p = layer_picture(tm, hash[tm], k, &at);
+        // with a stage up: only a plain cover over it, or a picture behind it (SS64's title: the cherry trees)
+        if (!p || (p->rows < 400 && (!g_arena || p->plain))) continue;
+        if (g_arena && !p->plain) {
+            bool alone = p->sides == 3;
+            for (u16 v : p->beside) alone = alone && !(m_paletteram[v & 0xfff] & 0xf0f0f0);      // (nothing or black beside it)
+            if (!alone) continue;
+        }
+        pic[tm] = p;
+        if (const PicExtension* e = picture_extension(*p, &at.scale, at.lift)) {
+            at.ext = e; at.left = p->left; at.right = p->right; at.pens = p->pens.data();
+            g_layer_pic[tm] = at;
+            if (!p->plain && !g_arena) g_pic_wide = true;
+        } else if (p->sides && !g_arena) {                   // not made yet, or its edges are black: black
+            static const std::vector<PicExtension> black = [] {      // (one for each combination of sides)
+                std::vector<PicExtension> v(4);
+                for (int i = 0; i < 4; i++) {
+                    v[i].h = 512; v[i].sides = i;
+                    for (int s = 0; s < 2; s++) if (i >> s & 1) { v[i].src[s].assign((size_t)512 * PIC_M, 0); v[i].gain[s].assign((size_t)512 * PIC_M * 3, 0); }
+                }
+                return v;
+            }();
+            static const u16 pen0 = 1;
+            at.ext = &black[p->sides & 3]; at.left = p->left; at.right = p->right;
+            at.pens = &pen0; at.scale = 0;
+            g_layer_pic[tm] = at;
+        } else if (p->joined == 3 && !p->plain) g_pic_wide = true;            // a panorama that fills the screen
+    }
+    if (!g_pic_wide || g_extend_mask || g_arena) return;
+    for (int tm = 0; tm < 4; tm++)
+        if (on[tm]) g_margin_hide[tm] = (u8)(3 & ~((g_layer_pic[tm].ext ? g_layer_pic[tm].ext->sides : 0) | (pic[tm] ? pic[tm]->joined : 0)));
+}
+
+// Full-screen pictures made of sprites (unmagnified, side by side across the 512 columns; Warriors Rage's card before
+// a match, two halves that part): queue their margins right after each row of them.
+void sprite_pictures_extend() {
+    struct Row { size_t first, last; int y, h; };
+    std::vector<Row> rows;
+    for (size_t i = 0; i < g_sprite_jobs.size(); i++) {
+        const SpriteJob& a = g_sprite_jobs[i];
+        auto plain = [](const SpriteJob& j) { return !j.art && !j.fill && !j.checkerboard && !j.mosaic && j.dx == 0x10000 && j.dy == 0x10000; };
+        if (a.xpos != 0 || !plain(a) || a.height < 64) continue;
+        int x = (a.chainx + 1) * 16; size_t last = i;
+        while (x < PIC_W && last + 1 < g_sprite_jobs.size()) {
+            const SpriteJob& b = g_sprite_jobs[last + 1];
+            if (!plain(b) || b.xpos != x || b.ystart != a.ystart || b.height != a.height || b.zval != a.zval || b.group != a.group) break;
+            x += (b.chainx + 1) * 16; last++;
+        }
+        if (x < PIC_W) continue;
+        rows.push_back({i, last, a.ystart, a.height});
+        i = last;
+    }
+    if (rows.empty()) return;
+    std::vector<SpriteJob> margins;                 // (inserted from the back, so the indexes stay right)
+    std::vector<size_t> after;
+    for (size_t r0 = 0; r0 < rows.size();) {
+        size_t r1 = r0; int h = rows[r0].h;         // rows of one picture: one after another in the list, same depth
+        while (r1 + 1 < rows.size() && rows[r1 + 1].first == rows[r1].last + 1 && h + rows[r1 + 1].h <= 512 &&
+               g_sprite_jobs[rows[r1 + 1].first].zval == g_sprite_jobs[rows[r0].first].zval) h += rows[++r1].h;
+        if (h >= 400) {
+            uint64_t key = 0x100000001b3ull;
+            auto each_tile = [&](auto&& fn) {
+                int top = 0;
+                for (size_t r = r0; r <= r1; top += rows[r].h, r++)
+                    for (size_t n = rows[r].first; n <= rows[r].last; n++) {
+                        const SpriteJob& j = g_sprite_jobs[n];
+                        for (int ty = 0; ty <= j.chainy; ty++)
+                            for (int tx = 0; tx <= j.chainx; tx++) {
+                                u32 tile; u16 pal; u8 region;
+                                get_tile_details(j.chaini, (u16)j.currentsprite, (u8)tx, (u8)ty, (u8)j.chainx, (u8)j.chainy, j.xflip, j.yflip, tile, pal, region);
+                                fn(j, j.xpos + tx * 16, top + ty * 16, tile, pal, region);
+                            }
+                    }
+            };
+            each_tile([&](const SpriteJob&, int x, int y, u32 tile, u16 pal, u8 region) {
+                key = (key ^ (tile | (uint64_t)pal << 20 | (uint64_t)region << 28 | (uint64_t)(x + y * 512) << 32)) * 0x100000001b3ull; });
+            Picture* p = picture_find(key);
+            if (!p) {
+                p = picture_new(key);
+                p->h = h; p->pens.assign((size_t)PIC_W * h, 0);
+                each_tile([&](const SpriteJob& j, int x, int y, u32 tile, u16 pal, u8 region) {
+                    const Gfx& g = g_gfx[region];
+                    const u32 code = tile % g.elements, base = g.granularity * (pal % g.colors);
+                    for (int b = 0; b < 16; b++)
+                        for (int a = 0; a < 16; a++) {
+                            const u8 c = gfx_pixel(g, code, j.xflip ? 15 - a : a, j.yflip ? 15 - b : b);
+                            if (c && x + a < PIC_W && y + b < h) p->pens[(size_t)(y + b) * PIC_W + x + a] = (u16)((base + c) & 0xfff);
+                        }
+                });
+                picture_edges(*p);
+            }
+            int scale, lift[3] = {};
+            if (const PicExtension* e = picture_extension(*p, &scale, lift)) {
+                int top = 0;
+                for (size_t r = r0; r <= r1; top += rows[r].h, r++) {
+                    SpriteJob j = g_sprite_jobs[rows[r].first];
+                    j.ext = e; j.ext_pens = p->pens.data(); j.ext_row = top; j.ext_scale = scale; std::copy(lift, lift + 3, j.ext_lift);
+                    margins.push_back(j); after.push_back(rows[r].last + 1);
+                }
+                g_sprite_pic_wide = true;
+            }
+        }
+        r0 = r1 + 1;
+    }
+    if (margins.empty()) return;
+    for (size_t n = margins.size(); n-- > 0;) g_sprite_jobs.insert(g_sprite_jobs.begin() + (ptrdiff_t)after[n], margins[n]);
+    if (!g_sprite_art_on) memset(m_sprite_art, 0, sizeof m_sprite_art);
+    g_sprite_art_on = true;
 }
 
 void draw_sprites_buffer(int hud_shift = 0) {
@@ -724,6 +1185,13 @@ void draw_sprites_buffer(int hud_shift = 0) {
             const int width = (int)(((int64_t)(chainx + 1) * 0x100000 + dx - 1) / dx);
             fill = xpos <= g_visarea.min_x && xpos + width > g_visarea.max_x;
         }
+        // Widescreen: positions have 10 bits, so a sprite moving off to the right comes back at -512 the moment it is
+        // past column 511, though the right margin should still show it (WR's flags by the torii jumped away there).
+        // One too far to the left to reach the left margin belongs on the right.
+        if (g_spr_ext > 0 && !fill && xpos + 1024 <= g_visarea.max_x + g_spr_ext) {
+            const int width = (int)(((int64_t)(chainx + 1) * 0x100000 + dx - 1) / dx);
+            if (xpos + width <= g_visarea.min_x - g_spr_ext) xpos += 1024;
+        }
         if (g_game.hide_sprite) {                         // the game's own filter (game.h hide_sprite)
             u32 first; u16 pal; u8 region;
             get_tile_details(chaini, (u16)currentsprite, 0, 0, (u8)chainx, (u8)chainy, false, false, first, pal, region);
@@ -747,6 +1215,8 @@ void draw_sprites_buffer(int hud_shift = 0) {
         }
         currentsprite = nextsprite;
     }
+    g_sprite_pic_wide = false;
+    if (g_spr_ext > 0 && g_game.stage_flag_ram) sprite_pictures_extend();
     run_lines(g_visarea.min_y, g_visarea.max_y, draw_sprites_line);
 }
 
@@ -968,6 +1438,256 @@ private:
 LinePool g_lines;
 void run_lines(int y0, int y1, const std::function<void(int)>& fn) { g_lines.run(y0, y1, fn); }
 
+
+// ---- the 2D picture several times as fine (the high-resolution renderer) ---------------------------------------------
+// The hardware shows one texel per screen pixel, so what it magnifies, turns or moves by less than a pixel steps from one
+// arcade pixel to the next. Its registers are finer than that (layers 16.16, sprite steps 8.16): the same layers and
+// sprites, looked up at g_fine_k places per pixel each way. Only for frames with something that isn't one texel to one
+// pixel; the arcade picture (g_bitmap) never uses this. Things drawn 1:1 come out exactly as they are otherwise.
+int g_fine_wanted = 0, g_fine_ext_wanted = 0;      // how fine and how many columns each side (hd3d.cpp); 0 = not
+bool g_fine_epx = false;                           // smoothed edges (Scale2x) in the lookup
+int g_fine_k = 0, g_fine_ext = 0, g_fine_w = 0;    // this frame's; 0 = none
+std::vector<u32> g_below_f, g_over_f, g_sprart_f;
+std::vector<u16> g_spr_f, g_sprz_f;
+u8 g_spr_has[VIDEO_H * 8];                         // the sprite priorities there are on a line: a bit each
+
+// Scale2x: what the quarter of a texel (right, low) shows, from the texel and its four neighbours.
+struct Epx {                                        // (keeps the pixel and its four neighbours: a line goes through each once)
+    int x = -99999, y = -99999; u16 p = 0, a = 0, b = 0, c = 0, d = 0;
+    template <class At> inline u16 operator()(At& at, int nx, int ny, bool right, bool low) {
+        if (nx != x || ny != y) {
+            if (ny == y && nx == x + 1) { c = p; p = b; b = at(nx + 1, ny); }
+            else if (ny == y && nx == x - 1) { b = p; p = c; c = at(nx - 1, ny); }
+            else { p = at(nx, ny); b = at(nx + 1, ny); c = at(nx - 1, ny); }
+            a = at(nx, ny - 1); d = at(nx, ny + 1);
+            x = nx; y = ny;
+        }
+        if (!right && !low) return c == a && c != d && a != b ? a : p;
+        if (right && !low) return a == b && a != c && b != d ? b : p;
+        if (!right) return d == c && d != b && c != a ? c : p;
+        return b == d && b != a && d != c ? d : p;
+    }
+};
+
+void fine_tilemap_part(int tm, const TilemapKind& k, int Y, int x0, int x1, bool wrap, int format, int mosaic, int splitside, u32* row) {
+    const int K = g_fine_k, y = Y / K, sub = Y % K, line = y - y % (mosaic + 1);
+    RozLine a = roz_line(tm, line, splitside);
+    // the map's place at column x + s/K: base + x * step + s * step / K
+    int64_t bx = (s32)(a.startx + (u32)line * (u32)a.incyx), by = (s32)(a.starty + (u32)line * (u32)a.incyy);
+    int64_t ix = a.incxx, iy = a.incxy;
+    if (!mosaic && sub) {
+        if (!a.per_line) { bx += (int64_t)a.incyx * sub / K; by += (int64_t)a.incyy * sub / K; }
+        else if (y < g_visarea.max_y) {            // a floor: between this line's and the next's, where they go on from each other
+            const RozLine n = roz_line(tm, line + 1, splitside);
+            const int64_t nx = (s32)(n.startx + (u32)(line + 1) * (u32)n.incyx), ny = (s32)(n.starty + (u32)(line + 1) * (u32)n.incyy);
+            const int64_t reach = 48ll << 16;
+            if (std::llabs(nx - bx) < reach && std::llabs(ny - by) < reach && std::llabs(nx + 511ll * n.incxx - bx - 511 * ix) < reach && std::llabs(ny + 511ll * n.incxy - by - 511 * iy) < reach) {
+                bx += (nx - bx) * sub / K; by += (ny - by) * sub / K; ix += (n.incxx - ix) * sub / K; iy += (n.incxy - iy) * sub / K;
+            }
+        }
+    }
+    const u32* clut = tilemap_clut(tm);
+    const u32 width = k.cols * k.tile_w, height = k.rows * k.tile_h, xmask = width - 1, ymask = height - 1;
+    const bool extend = (g_extend_mask >> tm) & 1;
+    const int strip = std::max(1, g_extend_strip[tm]);
+    const LayerPicture* pic = g_layer_pic[tm].ext ? &g_layer_pic[tm] : nullptr;
+    const int fade = clut == pal_fade0 ? 1 : clut == pal_fade1 ? 2 : 0;
+    TileCache tc, tn; Epx epx;
+    u32 last_x = ~0u, last_y = ~0u; u16 last_pen = 0;
+    auto pen_at = [&](int px, int py) -> u16 {     // 0: nothing there
+        if (wrap) { px &= (int)xmask; py &= (int)ymask; }
+        else if (px < 0 || py < 0 || px >= (int)width || py >= (int)height) return 0;
+        u16 pen; return tilemap_pixel(tm, k, (u32)px, (u32)py, pen, px >> 3 == (int)last_x >> 3 && py >> 3 == (int)last_y >> 3 ? tc : tn) ? pen : (u16)0;
+    };
+    int64_t px_in[8], py_in[8]; for (int q = 0; q < K; q++) { px_in[q] = ix * q / K; py_in[q] = iy * q / K; }
+    u32* dest = row + (size_t)(x0 + g_fine_ext) * K;
+    for (int x = x0; x <= x1; x++) for (int s = 0; s < K; s++, dest++) {
+        int xs = x, ss = mosaic ? 0 : s;
+        if (mosaic) xs = x >= 0 ? x - x % (mosaic + 1) : x;
+        if (extend && (x < 0 || x >= VIDEO_W)) {
+            const int d = x < 0 ? -x - 1 : x - VIDEO_W, q = d % (2 * strip); const bool back = q < strip; const int in = back ? q : 2 * strip - 1 - q;
+            xs = x < 0 ? in : VIDEO_W - 1 - in; ss = back ? K - 1 - s : s;
+        }
+        const u32 cx = (u32)(bx + ix * xs + px_in[ss]), cy = (u32)(by + iy * xs + py_in[ss]);
+        if (pic) {                                 // (as tilemap_draw_roz_core_line)
+            int mx = ((int)cx >> 16) - pic->px, my = ((int)cy >> 16) - pic->py;
+            if (wrap) { const int m0 = PIC_M - pic->left; mx = ((mx + m0) & (int)xmask) - m0; my &= (int)ymask; }
+            const int side = mx < pic->left ? 0 : 1, past = mx < pic->left ? pic->left - 1 - mx : mx - pic->right;
+            if (past >= 0 && past < PIC_M && my >= 0 && my < pic->ext->h && ((pic->ext->sides >> side) & 1)) {
+                bool own = false;
+                if (x >= 0 && x < VIDEO_W) own = pen_at((int)(cx >> 16), (int)(cy >> 16)) != 0;
+                if (!own) {
+                    const size_t at = (size_t)my * PIC_M + past; const u32 src = pic->ext->src[side][at]; const u16 pen = pic->pens[(size_t)(src >> 16) * PIC_W + (src & 0xFFFF)];
+                    if (pen) plot(dest, relit_colour(pen, &pic->ext->gain[side][at * 3], pic->scale, fade, pic->lift), format);
+                    continue;
+                }
+            }
+        }
+        const u32 px = cx >> 16, py = cy >> 16;
+        u16 pen;
+        if (g_fine_epx) pen = epx(pen_at, (int)px, (int)py, cx >> 15 & 1, cy >> 15 & 1);
+        else {
+            if (px != last_x || py != last_y) { last_pen = pen_at((int)px, (int)py); last_x = px; last_y = py; }
+            pen = last_pen;
+        }
+        if (pen) plot(dest, clut[pen], format);
+    }
+}
+
+void fine_tilemap(int tm, int Y, u32* row) {
+    const int dims = (m_videoregs[0x00] & 0x03000000) >> 24, mosaic = get_tileregs(tm) >> 12;
+    const u16 regs = get_tileregs(tm);
+    static const int hide = getenv("BURIKI_HIDE_TM") ? atoi(getenv("BURIKI_HIDE_TM")) : 0;
+    if (!(regs >> 6 & 1) || ((hide | g_extra_hide) >> tm & 1) || (g_debug_view && tm != 0)) return;
+    const bool big = regs >> 9 & 1, wrap = regs >> 8 & 1;
+    const TilemapKind& k = dims == 0 ? (big ? TM_16x16 : TM_8x8) : (big ? TM_16x16_ALT : TM_8x8);
+    int x0 = -g_fine_ext, x1 = VIDEO_W - 1 + g_fine_ext;
+    if (g_fine_ext > 0 && g_pic_wide) { if (g_margin_hide[tm] & 1) x0 = 0; if (g_margin_hide[tm] & 2) x1 = VIDEO_W - 1; }
+    if (m_videoregs[0x00] & 1) {
+        fine_tilemap_part(tm, k, Y, 256, x1, wrap, get_blend_mode(tm), mosaic, 1, row);
+        fine_tilemap_part(tm, k, Y, x0, 255, wrap, get_blend_mode(tm), mosaic, 2, row);
+    } else fine_tilemap_part(tm, k, Y, x0, x1, wrap, get_blend_mode(tm), mosaic, 0, row);
+}
+
+void fine_sprites_line(int Y) {
+    const int K = g_fine_k, y = Y / K, W = g_fine_w, left = -g_fine_ext * K, right = (VIDEO_W + g_fine_ext) * K;
+    u16* bm = &g_spr_f[(size_t)Y * W + g_fine_ext * K]; u16* zb = &g_sprz_f[(size_t)Y * W + g_fine_ext * K]; u32* art = g_sprite_art_on ? &g_sprart_f[(size_t)Y * W + g_fine_ext * K] : nullptr;
+    memset(bm + left, 0, W * sizeof(u16)); if (art) memset(art + left, 0, W * sizeof(u32));
+    std::fill(zb + left, zb + right, (u16)(g_sprite_zsort ? 0x0000 : 0x07ff));
+    g_spr_has[Y] = 0;
+    for (const SpriteJob& j : g_sprite_jobs) {
+        const int fy = Y - j.ystart * K;
+        if (fy < 0 || (!j.art && fy >= j.height * K)) continue;
+        const u16 flags = (u16)((j.blend ? 0x8000 : 0) | j.group);
+        g_spr_has[Y] |= (u8)(1 << (j.group >> 12 & 7));
+        auto front = [&](int X) { return g_sprite_zsort ? j.zval >= zb[X] : j.zval < zb[X]; };
+        if (j.ext) {
+            const int r = j.ext_row + fy / K;
+            if (r < 0 || r >= j.ext->h) continue;
+            for (int side = 0; side < 2; side++) for (int c = 0; c < g_fine_ext && c < PIC_M && (j.ext->sides >> side & 1); c++) {
+                const size_t at = (size_t)r * PIC_M + c; const u32 s = j.ext->src[side][at]; const u16 pen = j.ext_pens[(size_t)(s >> 16) * PIC_W + (s & 0xFFFF)];
+                if (!pen) continue;
+                const u32 colour = 0xFF000000u | relit_colour(pen, &j.ext->gain[side][at * 3], j.ext_scale, 0, j.ext_lift);
+                for (int q = 0, X = (side ? VIDEO_W + c : -1 - c) * K; q < K; q++, X++) if (front(X)) { zb[X] = j.zval; bm[X] = (u16)(flags | 1); art[X] = colour; }
+            }
+            continue;
+        }
+        const int pw = j.art ? j.art->w : (j.chainx + 1) * 16, ph = j.art ? j.art->h : (j.chainy + 1) * 16;
+        const int width = (int)(((int64_t)pw * 0x10000 + j.dx - 1) / j.dx);
+        // (the last pixel's rest shows the last texel: pieces of one picture are placed whole pixels apart)
+        int sy2 = j.mosaic ? (int)((int64_t)(fy / K - fy / K % (j.mosaic + 1)) * j.dy >> 15) : (int)((int64_t)fy * j.dy / K >> 15);
+        if (j.art && sy2 >> 1 >= ph) continue;
+        sy2 = std::min(sy2, ph * 2 - 1);
+        const int sy = sy2 >> 1;
+        const int a = j.fill ? left : std::max(j.xpos * K, left), b = j.fill ? right : std::min((j.xpos + width) * K, right);
+        if (a >= b) continue;
+        int tile_at = -1; const Gfx* g = nullptr; u32 code = 0, base = 0;
+        auto pen_at = [&](int sx, int r) -> u16 {
+            if (sx < 0 || r < 0 || sx >= pw || r >= ph) return 0;
+            const int t = (r >> 4) * 16 + (sx >> 4);
+            if (t != tile_at) {
+                tile_at = t; u32 no; u16 pal; u8 region;
+                get_tile_details(j.chaini, (u16)j.currentsprite, (u8)(sx >> 4), (u8)(r >> 4), (u8)j.chainx, (u8)j.chainy, j.xflip, j.yflip, no, pal, region);
+                g = &g_gfx[region]; code = no % g->elements; base = g->granularity * (pal % g->colors);
+            }
+            const u8 p = gfx_pixel(*g, code, j.xflip ? 15 - (sx & 15) : sx & 15, j.yflip ? 15 - (r & 15) : r & 15);
+            return p ? (u16)(base + p) : (u16)0;
+        };
+        const u32* line = j.art ? &j.art->px[(size_t)(j.yflip ? ph - 1 - sy : sy) * pw] : nullptr;
+        int last = -1; u16 pen = 0; Epx epx;
+        int64_t in[8]; for (int q = 0; q < K; q++) in[q] = (int64_t)q * j.dx / K;
+        int fx = a - j.xpos * K - 1, n = fx >= 0 ? fx / K : -((K - 1 - fx) / K), q = fx - n * K;
+        for (int X = a; X < b; X++) {
+            fx++; if (++q == K) { q = 0; n++; }
+            if (!front(X)) continue;
+            int sx2;
+            if (j.mosaic) { sx2 = (int)((int64_t)(n - n % (j.mosaic + 1)) * j.dx >> 15); }
+            else sx2 = (int)(((int64_t)n * j.dx + in[q]) >> 15);
+            sx2 = std::clamp(sx2, 0, pw * 2 - 1);
+            const int sx = sx2 >> 1;
+            if (j.checkerboard && ((n ^ y) & 1)) continue;
+            if (line) {
+                const u32 c = line[j.xflip ? pw - 1 - sx : sx];
+                if (c < 0x80000000u) continue;
+                auto shade = [&](int q, int v) { return (u32)(j.art_lo[q] + v * (j.art_hi[q] - j.art_lo[q]) / 255); };
+                zb[X] = j.zval;
+                if (j.art->indexed) { bm[X] = (u16)(flags | (j.art_base + (c & 255))); art[X] = 0; }
+                else { bm[X] = (u16)(flags | 1); art[X] = 0xFF000000u | shade(0, c >> 16 & 255) << 16 | shade(1, c >> 8 & 255) << 8 | shade(2, c & 255); }
+                continue;
+            }
+            if (g_fine_epx) pen = epx(pen_at, sx, sy, sx2 & 1, sy2 & 1);
+            else if (sx != last) { pen = pen_at(sx, sy); last = sx; }
+            if (!(pen & 0x0fff) || (!pen)) continue;
+            zb[X] = j.zval; bm[X] = (u16)(flags | pen); if (art) art[X] = 0;
+        }
+    }
+}
+
+void fine_mix_sprites(u16 priority, int Y, u32* row) {
+    if (!(g_spr_has[Y] >> (priority >> 12 & 7) & 1)) return;
+    const int blended = (m_tcram[0x4c / 4] >> 16) & 1 ? 3 : 2;
+    const u16* src = &g_spr_f[(size_t)Y * g_fine_w]; const u32* art = g_sprite_art_on ? &g_sprart_f[(size_t)Y * g_fine_w] : nullptr;
+    for (int x = 0; x < g_fine_w; x++) {
+        const u16 p = src[x];
+        if (!(p & 0x0fff) || (p & 0x7000) != priority) continue;
+        plot(row + x, art && art[x] ? art[x] & 0xFFFFFF : pal_main[p & 0x0fff], p & 0x8000 ? blended : 1);
+    }
+}
+
+// Whether anything on screen isn't one texel to one pixel.
+bool fine_needed() {
+    for (const SpriteJob& j : g_sprite_jobs)
+        if (!j.fill && !j.ext && (j.dx != 0x10000 || j.dy != 0x10000) && j.xpos < VIDEO_W + g_fine_ext_wanted && j.ystart <= g_visarea.max_y) return true;
+    if (m_videoregs[0x00] & 0x00010000) return false;
+    for (int tm = 0; tm < 4; tm++) {
+        if (!(get_tileregs(tm) >> 6 & 1)) continue;
+        for (int y : {g_visarea.min_y, (g_visarea.min_y + g_visarea.max_y) / 2}) {
+            const RozLine r = roz_line(tm, y, m_videoregs[0x00] & 1 ? 1 : 0);
+            // (a hair from 1:1, by the registers' rounding, is 1:1)
+            auto off = [](int v, int to) { return std::abs(v - to) > 4; };
+            if (r.per_line || off(r.incxx, 0x10000) || off(r.incyy, 0x10000) || off(r.incxy, 0) || off(r.incyx, 0) || (r.startx & 0xF000) || (r.starty & 0xF000)) return true;
+        }
+    }
+    return false;
+}
+
+// The two layers for the high-resolution renderer, this much finer. (g_sprite_jobs: those of the picture's front layer.)
+void draw_fine(u32 backdrop) {
+    struct Clock {                                 // diagnostics (SAMS_FINELOG=1): the time taken, or 0 for a frame that needs none
+        std::chrono::steady_clock::time_point t = std::chrono::steady_clock::now();
+        ~Clock() { static const bool log = getenv("SAMS_FINELOG") != nullptr; if (log && g_fine_wanted) fprintf(stderr, "[fine] %u x%d margin %d us %lld\n", hw_frame_number(), g_fine_k, g_fine_ext, g_fine_k ? (long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t).count() : 0ll); }
+    } clock;
+    g_fine_k = 0;
+    if (!g_fine_wanted || g_visarea.min_x != 0 || g_visarea.max_x != VIDEO_W - 1 || !fine_needed()) return;
+    g_fine_k = g_fine_wanted; g_fine_ext = g_spr_ext ? std::min(g_fine_ext_wanted, WIDE_M) : 0; g_fine_w = (VIDEO_W + 2 * g_fine_ext) * g_fine_k;
+    const size_t n = (size_t)g_fine_w * VIDEO_H * g_fine_k;
+    if (g_spr_f.size() < n) { g_spr_f.resize(n); g_sprz_f.resize(n); g_below_f.resize(n); g_over_f.resize(n); }
+    if (g_sprite_art_on && g_sprart_f.size() < n) g_sprart_f.resize(n);
+    auto layers = [](int Y, int from, int to, u32* row) {
+        for (int i = from; i >= to; i--) {
+            for (int j = 0; j < 4; j++) if ((get_tileregs(j) & 0x1f) == i) fine_tilemap(j, Y, row);
+            if ((i & 3) == 0) fine_mix_sprites((u16)((i / 4) << 12), Y, row);
+        }
+    };
+    auto each = [&](const std::function<void(int)>& fn) {
+        // (a few lines a turn: the lines are many and short)
+        g_lines.run(0, VIDEO_H - 1, [&](int y) { for (int q = 0; q < g_fine_k; q++) fn(y * g_fine_k + q); });
+    };
+    each([&](int Y) {
+        u32* row = &g_below_f[(size_t)Y * g_fine_w];
+        std::fill(row, row + g_fine_w, backdrop);
+        fine_sprites_line(Y);
+        if (Y / g_fine_k >= g_visarea.min_y && Y / g_fine_k <= g_visarea.max_y) layers(Y, 0x1f, 0x10, row);
+    });
+    g_over_mode = true;
+    each([&](int Y) {
+        u32* row = &g_over_f[(size_t)Y * g_fine_w];
+        memset(row, 0, g_fine_w * sizeof(u32));
+        if (Y / g_fine_k >= g_visarea.min_y && Y / g_fine_k <= g_visarea.max_y) layers(Y, 0x0f, 0x00, row);
+    });
+    g_over_mode = false;
+}
+
 void draw_back_line(int y) {
     for (int i = 0x1f; i >= 0x10; i--) {
         for (int j = 0; j < 4; j++) if ((get_tileregs(j) & 0x1f) == i) draw_tilemap(j, y);
@@ -991,7 +1711,7 @@ void draw_to_picture() { g_draw = g_bitmap; g_stride = VIDEO_W; g_xoff = 0; g_ex
 void screen_update(bool split) {
     if (g_hide_next) { g_extra_hide = g_hide_next; g_hide_next = 0; }
     struct Unhide { ~Unhide() { g_extra_hide = 0; } } unhide;
-    g_layers_ok = false;
+    g_layers_ok = false; g_fine_k = 0;
     g_debug_view = g_game.debug_view ? g_game.debug_view() : 0;
     update_visarea();
     update_all_palettes();
@@ -1045,9 +1765,12 @@ void screen_update(bool split) {
 
     // Flat screens shown wide (GameInfo::wide_screens): which enabled layers are one of the listed pictures.
     g_extend_mask = 0;
+    g_pic_wide = false;
+    for (auto& p : g_layer_pic) p = {};
     if (g_wide_wanted && g_game.n_wide_screens > 0) {
         uint64_t hash[4] = {};
         bool on[4] = {};
+        update_pal_mods();
         for (int tm = 0; tm < 4; tm++) {
             if (!((get_tileregs(tm) >> 6) & 1)) continue;
             on[tm] = true;
@@ -1091,6 +1814,7 @@ void screen_update(bool split) {
             if (kept) { mask = kept; primary = true; }
         }
         if (primary) g_extend_mask = mask;      // helper entries alone never make a screen wide
+        if (wide) find_layer_pictures(hash, on);
     }
 
     draw_sprites_buffer();
@@ -1113,6 +1837,7 @@ void screen_update(bool split) {
         draw_to_wide(g_over_w); g_over_mode = true;
         draw_front_layers();
         draw_to_picture();
+        draw_fine(fill);
         g_layers_ok = true;
         return;
     }
@@ -1128,6 +1853,7 @@ void screen_update(bool split) {
         g_draw = g_over; g_over_mode = true;
         draw_front_layers();
         g_draw = g_bitmap; g_over_mode = false;
+        draw_fine(fill);
         g_layers_ok = true;
     }
 }
@@ -1355,15 +2081,205 @@ void video_hide_layers_next(int hide_mask) { g_hide_next = hide_mask; }
 
 void video_set_wide_layers(bool on, int hud_shift) { g_wide_wanted = on; g_hud_shift_wanted = on ? hud_shift : 0; }
 
+// Diagnostics (env SAMS_GLOWLOG=N): every Nth frame, the kinds of sprites and of 3D polygons that aren't fighters there are.
+void glow_log() {
+    static const int every = getenv("SAMS_GLOWLOG") ? atoi(getenv("SAMS_GLOWLOG")) : 0;
+    if (!every || hw_frame_number() % every) return;
+    for (const SpriteJob& j : g_sprite_jobs) {
+        if (j.art || j.ext) continue;
+        double s[3] = {}; int n = 0;
+        for (int ty = 0; ty <= j.chainy; ty++) for (int tx = 0; tx <= j.chainx; tx++) {
+            u32 no; u16 pal; u8 region; get_tile_details(j.chaini, (u16)j.currentsprite, (u8)tx, (u8)ty, (u8)j.chainx, (u8)j.chainy, j.xflip, j.yflip, no, pal, region);
+            const Gfx& g = g_gfx[region];
+            for (int y = 1; y < 16; y += 3) for (int x = 1; x < 16; x += 3) { const u8 q = gfx_pixel(g, no % g.elements, x, y); if (!q) continue; const u32 v = pal_main[(g.granularity * (pal % g.colors) + q) & 0xfff]; s[0] += v >> 16 & 255; s[1] += v >> 8 & 255; s[2] += v & 255; n++; }
+        }
+        u32 no; u16 pal; u8 region; get_tile_details(j.chaini, (u16)j.currentsprite, 0, 0, (u8)j.chainx, (u8)j.chainy, j.xflip, j.yflip, no, pal, region);
+        fprintf(stderr, "[glow] %u spr tile %X pal %X at %d,%d size %dx%d step %X blend %d group %X z %X chain %d colour %.0f %.0f %.0f n %d\n", hw_frame_number(), no, pal, j.xpos, j.ystart, (j.chainx + 1) * 16, (j.chainy + 1) * 16, j.dx, j.blend, j.group >> 12, j.zval, j.chaini, s[0] / std::max(n, 1), s[1] / std::max(n, 1), s[2] / std::max(n, 1), n);
+    }
+    size_t nt; const HdTri* t = video3d_hd_tris(&nt);
+    struct G { int n = 0; float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f, w = 0, s0 = 1e9f, s1 = -1e9f, t0 = 1e9f, t1 = -1e9f, deep = 0; }; std::map<std::array<u32, 6>, G> k;
+    for (size_t i = 0; i < nt; i++) {
+        G& g = k[{t[i].cel, (u32)t[i].tex4bpp | (u32)t[i].flat << 1 | (u32)t[i].blend << 2, t[i].texIndex, t[i].texPageSmall, t[i].palOffset, t[i].colorIndex}]; g.n++;
+        g.deep = std::max(g.deep, std::max({t[i].v[0].w, t[i].v[1].w, t[i].v[2].w}) / std::max(std::min({t[i].v[0].w, t[i].v[1].w, t[i].v[2].w}), 1e-9f) - 1);
+        for (auto& v : t[i].v) { const float s_ = v.s * 1024 + (float)((t[i].texscrolly & 0x3fff) >> 5), t_ = v.t * 1024 + (float)((t[i].texscrollx & 0x3fff) >> 5); g.s0 = std::min(g.s0, s_); g.s1 = std::max(g.s1, s_); g.t0 = std::min(g.t0, t_); g.t1 = std::max(g.t1, t_); g.x0 = std::min(g.x0, v.x); g.x1 = std::max(g.x1, v.x); g.y0 = std::min(g.y0, v.y); g.y1 = std::max(g.y1, v.y); g.w = v.w; }
+    }
+    for (auto& [q, g] : k) if (!q[0]) fprintf(stderr, "[glow] %u tri 4bpp %u flat %u blend %u tex %X page %X pal %X colour %X n %d box %.0f,%.0f..%.0f,%.0f w %.3f deep %.4f st %.0f..%.0f,%.0f..%.0f\n", hw_frame_number(), q[1] & 1, q[1] >> 1 & 1, q[1] >> 2, q[2], q[3], q[4], q[5], g.n, g.x0, g.y0, g.x1, g.y1, g.w, g.deep, g.s0, g.s1, g.t0, g.t1);
+}
+
+// ---- the light of slashes and powers ----
+// The sprites and polygons of a fight that are neither the stage, the fighters nor the fight display, as far as they
+// are bright: spread out, it is the glow round them, and, further out, the light they throw on the fighters.
+struct GlowAt { float r, g, b, a; };
+GlowAt g_glow[2 * HD_GLOW_W * HD_GLOW_H];
+float g_fire[HD_GLOW_W * HD_GLOW_H];                                 // how much of each place is fire
+void glow_add(GlowAt* to, float x, float y, u32 c, float area, bool fire = false) {     // x: from the first column there can be
+    const int cx = (int)floorf(x / HD_GLOW_CELL), cy = (int)floorf(y / HD_GLOW_CELL);
+    if (cx < 0 || cy < 0 || cx >= HD_GLOW_W || cy >= HD_GLOW_H) return;
+    const float r = (c >> 16 & 255) / 255.0f, g = (c >> 8 & 255) / 255.0f, b = (c & 255) / 255.0f, top = std::max({r, g, b});
+    // Blood and maple leaves are bright red, but nothing like a light: fire has yellow in it.
+    float k = std::clamp((top - 0.5f) / 0.4f, 0.0f, 1.0f) * std::clamp((std::max(g, b) / std::max(top, 0.01f) - (fire ? 0.0f : 0.25f)) / 0.25f, 0.0f, 1.0f);
+    k *= area / (HD_GLOW_CELL * HD_GLOW_CELL);
+    GlowAt& t = to[cy * HD_GLOW_W + cx];
+    t.r += r * k; t.g += g * k; t.b += b * k; t.a += k;
+    if (fire) g_fire[cy * HD_GLOW_W + cx] += k;
+}
+void glow_spread(GlowAt* p, GlowAt* tmp, int r) {                     // three running means of 2r + 1: as good as a bell curve
+    const float by = 1.0f / (2 * r + 1);
+    auto line = [&](const GlowAt* s, GlowAt* d, int n, int step) {
+        GlowAt a{};
+        auto put = [&](int i, float k) { if (i >= 0 && i < n) { const GlowAt& q = s[i * step]; a.r += q.r * k; a.g += q.g * k; a.b += q.b * k; } };
+        for (int i = 0; i < r; i++) put(i, by);
+        for (int i = 0; i < n; i++) { put(i + r, by); d[i * step] = {std::max(a.r, 0.0f), std::max(a.g, 0.0f), std::max(a.b, 0.0f), 0}; put(i - r, -by); }
+    };
+    for (int pass = 0; pass < 3; pass++) {
+        for (int y = 0; y < HD_GLOW_H; y++) line(p + y * HD_GLOW_W, tmp + y * HD_GLOW_W, HD_GLOW_W, 1);
+        for (int x = 0; x < HD_GLOW_W; x++) line(tmp + x, p + x, HD_GLOW_H, HD_GLOW_W);
+    }
+}
+// What each player's own effects are made of. The games give a player palettes for them (sprites 1 or 3, polygons from
+// 100 or 300; the sparks of a hit have others): Sogetsu's are water and Genjuro's opaque ones flower cards, which don't shine.
+enum { OWN_SHINES, OWN_WATER, OWN_CARDS };
+int own_effects(int player) {
+    const int id = g_game.movelist_id ? g_game.movelist_id(player) : g_game.char_id_ram[player] ? hw_read8(g_game.char_id_ram[player]) : -1;
+    if (id < 0) return OWN_SHINES;
+    const int who = g_game.movelist_id ? (id < 0x16 ? id >> 1 : -1) : id < 0x1B ? id & 15 : -1;      // (either style)
+    return who == 7 ? OWN_WATER : who == 2 ? OWN_CARDS : OWN_SHINES;
+}
+const float* glow_build() {
+    static GlowAt src[HD_GLOW_W * HD_GLOW_H], tmp[HD_GLOW_W * HD_GLOW_H], wide[HD_GLOW_W * HD_GLOW_H], light[HD_GLOW_W * HD_GLOW_H], far_[HD_GLOW_W * HD_GLOW_H];
+    static u32 made = ~0u; static bool any = false;
+    if (!fe_setting_glow()) return nullptr;
+    const u32 now = hw_frame_number();
+    if (now == made) return any ? &g_glow[0].r : nullptr;             // (paused, or drawn again)
+    struct Clock {                                 // diagnostics (SAMS_FINELOG=1): the time taken
+        std::chrono::steady_clock::time_point t = std::chrono::steady_clock::now();
+        ~Clock() { static const bool log = getenv("SAMS_FINELOG") != nullptr; if (log && any) fprintf(stderr, "[glowtime] %u us %lld\n", hw_frame_number(), (long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t).count()); }
+    } clock;
+    const bool next = now == made + 1;
+    made = now;
+    size_t nt; const HdTri* tri = video3d_hd_tris(&nt);
+    size_t nm; video3d_hd_models(&nm);
+    if (!nm && !std::any_of(tri, tri + nt, [](const HdTri& t) { return t.cel != 0; })) { any = false; memset(light, 0, sizeof light); return nullptr; }
+    memset(src, 0, sizeof src); memset(g_fire, 0, sizeof g_fire);
+    const int n_cell = HD_GLOW_W * HD_GLOW_H;
+    const int own[2] = {own_effects(0), own_effects(1)};
+    // Sprites: the backdrop's lie deeper than the fight's effects, the fight display and the menus' in front of them.
+    for (const SpriteJob& j : g_sprite_jobs) {
+        if (j.art || j.ext || j.fill || j.zval < 0x40 || j.zval >= 0x7c0 || j.dx <= 0 || j.dy <= 0) continue;
+        const float px = 65536.0f / j.dx, py = 65536.0f / j.dy;        // how big a pixel of it comes out
+        if (px > 16 || py > 16 || px < 0.05f || py < 0.05f) continue;
+        const int sx = px > 1.5f ? 1 : px > 0.75f ? 2 : 4, sy = py > 1.5f ? 1 : py > 0.75f ? 2 : 4;
+        const float x0 = (float)(s16)j.xpos + HD_WIDE_MARGIN, y0 = (float)(s16)j.ystart, w = (j.chainx + 1) * 16 * px, h = (j.chainy + 1) * 16 * py;
+        if (x0 + w < 0 || y0 + h < 0 || x0 >= HD_LAYER_MAX_W || y0 >= 448) continue;
+        const float area = px * sx * py * sy * (j.blend ? 0.7f : 1.0f);
+        for (int ty = 0; ty <= j.chainy; ty++) for (int tx = 0; tx <= j.chainx; tx++) {
+            u32 no; u16 pal; u8 region;
+            get_tile_details(j.chaini, (u16)j.currentsprite, (u8)tx, (u8)ty, (u8)j.chainx, (u8)j.chainy, j.xflip, j.yflip, no, pal, region);
+            const Gfx& g = g_gfx[region];
+            const u32 bank = g.granularity * (pal % g.colors);
+            if (bank >= 0x800) continue;                               // (writing, pictures, the menus' colours)
+            if ((pal == 1 || pal == 3) && (!g_game.movelist_id || no < 0x1C000)) {      // (SS64 has the flash of a hit there too)
+                const int o = own[pal >> 1]; if (o == OWN_WATER || (o == OWN_CARDS && !j.blend)) continue;
+            }
+            for (int y = sy / 2; y < 16; y += sy) for (int x = sx / 2; x < 16; x += sx) {
+                const u8 q = gfx_pixel(g, no % g.elements, j.xflip ? 15 - x : x, j.yflip ? 15 - y : y);
+                if (q) glow_add(src, x0 + (tx * 16 + x + 0.5f) * px, y0 + (ty * 16 + y + 0.5f) * py, pal_main[(bank + q) & 0xfff], area);
+            }
+        }
+    }
+    // Polygons: with the fighters' palettes, but not lit as they are: the arcs of their swings, and Kazuki's fireballs (in Warriors
+    // Rage of 256 colours).
+    size_t rn; const u8* rom = video3d_texture_rom(&rn);
+    const u32 palbase = ((m_tcram[0x4c / 4] >> 16) & 1) ? 0x800 : 0x000;
+    int xscroll = (int)(m_fbscroll0() >> 21); if (xscroll & 0x400) xscroll -= 0x800;
+    xscroll += 256;
+    for (size_t i = 0; i < nt; i++) {
+        const HdTri& t = tri[i];
+        if (t.cel || t.flat || t.palOffset >= 0x400) continue;
+        const HdVert* v = t.v;
+        if ((t.palOffset & 0x180) == 0x100 && own[t.palOffset >> 9] == OWN_WATER) continue;
+        if (!t.tex4bpp && t.palOffset == 0x100) {                      // Ukyo's apple: red and yellow, but no fire. Known by its place in the textures.
+            const bool second = !strcmp(g_game.name, "sams64_2"); const float from = second ? 909.0f : 781.0f;
+            const auto s_ = std::minmax({v[0].s, v[1].s, v[2].s}), t_ = std::minmax({v[0].t, v[1].t, v[2].t}); const float ds = (float)((t.texscrolly & 0x3fff) >> 5), dt = (float)((t.texscrollx & 0x3fff) >> 5);
+            if ((t.texIndex & 15) == (second ? 0xE : 6) && s_.first * 1024 + ds >= from - 1.5f && s_.second * 1024 + ds <= from + 93.5f && t_.first * 1024 + dt >= -1.5f && t_.second * 1024 + dt <= 113.5f) continue;
+        }
+        const float ox = HD_WIDE_MARGIN - (float)xscroll, all = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y);
+        if (fabsf(all) < 0.01f) continue;
+        const float xa = std::max(std::min({v[0].x, v[1].x, v[2].x}) + ox, 0.0f), xb = std::min(std::max({v[0].x, v[1].x, v[2].x}) + ox, (float)HD_LAYER_MAX_W);
+        const float ya = std::max(std::min({v[0].y, v[1].y, v[2].y}), 0.0f), yb = std::min(std::max({v[0].y, v[1].y, v[2].y}), 512.0f);
+        const u32 bits = ((u32)std::clamp(v[0].light / 16.0f, 0.0f, 15.0f) & 15) << 12;
+        const float hoff = (float)(t.texPageSmall >> 7 & 0x7f), voff = (float)(t.texPageSmall & 0x7f);
+        const bool sub = (t.texPageSmall & 0x8000) != 0;
+        const float iw[3] = {1 / std::max(v[0].w, 1e-6f), 1 / std::max(v[1].w, 1e-6f), 1 / std::max(v[2].w, 1e-6f)};
+        static std::vector<std::array<float, 2>> at_; static std::vector<u32> col; at_.clear(); col.clear(); double red = 0, green = 0, blue = 0;
+        for (float y = floorf(ya / 2) * 2 + 1; y < yb; y += 2) for (float x = floorf(xa / 2) * 2 + 1; x < xb; x += 2) {
+            const float X = x - ox, b1 = ((X - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (y - v[0].y)) / all;
+            const float b2 = ((v[1].x - v[0].x) * (y - v[0].y) - (X - v[0].x) * (v[1].y - v[0].y)) / all, b0 = 1 - b1 - b2;
+            if (b0 < 0 || b1 < 0 || b2 < 0) continue;
+            const float w0 = b0 * iw[0], w1 = b1 * iw[1], w2 = b2 * iw[2], ws = w0 + w1 + w2;
+            float S = (w0 * v[0].s + w1 * v[1].s + w2 * v[2].s) / ws * 1024 + (float)((t.texscrolly & 0x3fff) >> 5);
+            float T = (w0 * v[0].t + w1 * v[1].t + w2 * v[2].t) / ws * 1024 + (float)((t.texscrollx & 0x3fff) >> 5);
+            if (sub) { T = fmodf(T, (float)std::max<int>(t.tex_mask_x, 1)) + 8 * hoff; S = fmodf(S, (float)std::max<int>(t.tex_mask_y, 1)) + 8 * voff; }
+            const u32 ti = (u32)(int)T & 1023, si = (u32)(int)S & 1023, at = ((u32)t.texIndex & 15) << 20 | (t.tex4bpp ? si * 512 + (ti >> 1) : si * 1024 + ti);
+            if (at >= rn) continue;
+            const u32 e = !t.tex4bpp ? rom[at] : ti & 1 ? rom[at] >> 4 : rom[at] & 15;
+            if (!e) continue;
+            const u32 c = pal_3d[(((t.palOffset + e) & 0x7ff) | bits | palbase) & 0xffff];
+            at_.push_back({x, y * 448 / 512}); col.push_back(c); red += c >> 16 & 255; green += c >> 8 & 255; blue += c & 255;
+        }
+        const bool fire = xb - xa < 200 && yb - ya < 200 && ((!t.tex4bpp && blue < red) || (blue < 0.45 * red && green > 0.2 * red && green < red));      // (not Shiki's great seal)
+        for (size_t k = 0; k < col.size(); k++) glow_add(src, at_[k][0], at_[k][1], col[k], 3.5f * (t.blend ? 0.5f : 1.0f), fire);
+    }
+    float most = 0;
+    for (int i = 0; i < n_cell; i++) {                                 // (one over another: no brighter than one)
+        GlowAt& s = src[i];
+        if (s.a > 1) { s.r /= s.a; s.g /= s.a; s.b /= s.a; }
+        const float hot = 1 + 1.5f * std::min(g_fire[i], 1.0f); s.r *= hot; s.g *= hot; s.b *= hot;      // (a fire is brighter than it can be drawn)
+        most = std::max({most, s.r, s.g, s.b});
+    }
+    static float usual = 0;                                            // (what burns all the time, as Rimururu's crystal does, tinges her but little: a flash, fully, and a fire nearly so)
+    float all_light = 0, burns = 0; for (int i = 0; i < n_cell; i++) { all_light += src[i].r + src[i].g + src[i].b; burns += (src[i].r + src[i].g + src[i].b) * std::min(g_fire[i], 1.0f); }
+    if (!next) usual = 0;
+    const float fresh = all_light > 1e-4f ? 1 - (0.7f - 0.55f * burns / all_light) * std::min(usual / all_light, 1.0f) : 1;
+    usual += (all_light - usual) / 90;
+    float left = 0;
+    if (!next) memset(light, 0, sizeof light);
+    if (most > 0) {
+        memcpy(g_glow, src, sizeof src); glow_spread(g_glow, tmp, 1);
+        memcpy(wide, src, sizeof src); glow_spread(wide, tmp, 4);
+        memcpy(src, wide, sizeof src); glow_spread(src, tmp, 7);
+        memcpy(far_, src, sizeof src); glow_spread(far_, tmp, 15);
+        for (int i = 0; i < n_cell; i++) { src[i].r = fresh * (src[i].r + 3.0f * far_[i].r); src[i].g = fresh * (src[i].g + 3.0f * far_[i].g); src[i].b = fresh * (src[i].b + 3.0f * far_[i].b); }
+        for (int i = 0; i < n_cell; i++) { GlowAt& a = g_glow[i]; const GlowAt& b = wide[i]; a = {0.45f * a.r + 0.75f * b.r, 0.45f * a.g + 0.75f * b.g, 0.45f * a.b + 0.75f * b.b, 1}; }
+    } else { memset(g_glow, 0, sizeof src); memset(src, 0, sizeof src); }
+    for (int i = 0; i < n_cell; i++) {                                 // the light dies down over a few frames
+        GlowAt& l = light[i]; const GlowAt& s = src[i];
+        l = {std::max(s.r, l.r * 0.72f), std::max(s.g, l.g * 0.72f), std::max(s.b, l.b * 0.72f), 1};
+        left = std::max({left, l.r, l.g, l.b});
+    }
+    memcpy(g_glow + n_cell, light, sizeof light);
+    any = left > 0.004f;
+    return any ? &g_glow[0].r : nullptr;
+}
+
+void video_set_fine_layers(int times, int margin, bool smoothed) { g_fine_wanted = times; g_fine_ext_wanted = std::clamp(margin, 0, WIDE_M); g_fine_epx = smoothed; }
+
 bool video_hd_layers(HdLayers* out) {
     if (!g_layers_ok || jukebox_active()) return false;   // (jukebox mode shows no game picture)
     out->width = g_layers_wide ? WIDE_W : VIDEO_W;
     out->margin = g_layers_wide ? WIDE_M : 0;
     out->arena = g_arena;
-    out->wide2d = g_extend_mask != 0;
+    out->wide2d = g_extend_mask != 0 || g_pic_wide || g_sprite_pic_wide;
     out->below = g_layers_wide ? g_below_w : g_below;
     out->over = g_layers_wide ? g_over_w : g_over;
+    glow_log();
+    out->glow = glow_build();
+    out->fine = g_fine_k; out->fine_w = g_fine_w; out->fine_margin = g_fine_ext; out->below_f = g_below_f.data(); out->over_f = g_over_f.data();
     out->pal_3d = pal_3d;
+    for (int i = 0; i < 3; i++) {      // (as set_palette_entry_with_faderegs)
+        const u32 mode = m_tcram[0x14 / 4] >> (10 - 2 * i) & 3, by = m_tcram[0x18 / 4] >> (16 - 8 * i) & 0xff;
+        out->add3d[i] = mode == 1 ? by / 255.0f : mode == 3 ? by / -255.0f : 0.0f;
+    }
     out->palbase = ((m_tcram[0x4c / 4] >> 16) & 1) ? 0x800 : 0x000;
     int xscroll = (m_fbscroll0() >> 21);
     if (xscroll & 0x400) xscroll -= 0x800;

@@ -1,0 +1,409 @@
+{
+ "_": "remaster.py's settings for Sogetsu: see shiki.json and kazuki.json.",
+ "remaster": {
+  "ramps": {
+   "sams64_2": [
+    [
+     "01",
+     "2F",
+     "skin"
+    ],
+    [
+     "30",
+     "5F",
+     "skin"
+    ],
+    [
+     "60",
+     "7C",
+     "red"
+    ],
+    [
+     "7D",
+     "8F",
+     "green"
+    ],
+    [
+     "90",
+     "9F",
+     "eyes"
+    ],
+    [
+     "A0",
+     "A6",
+     "gold"
+    ],
+    [
+     "A7",
+     "AF",
+     "gold"
+    ],
+    [
+     "B0",
+     "B7",
+     "hilt"
+    ],
+    [
+     "B8",
+     "BF",
+     "white"
+    ],
+    [
+     "C0",
+     "DF",
+     "blue"
+    ],
+    [
+     "E0",
+     "FF",
+     "hair"
+    ]
+   ],
+   "sams64_2:bust": [
+    [
+     "01",
+     "2F",
+     "skin"
+    ],
+    [
+     "30",
+     "5F",
+     "paint"
+    ],
+    [
+     "60",
+     "7C",
+     "dark"
+    ],
+    [
+     "7D",
+     "8F",
+     "white"
+    ],
+    [
+     "90",
+     "98",
+     "eyes"
+    ],
+    [
+     "99",
+     "9F",
+     "eyes"
+    ],
+    [
+     "A0",
+     "AF",
+     "armour"
+    ],
+    [
+     "B0",
+     "BF",
+     "glove"
+    ],
+    [
+     "C0",
+     "DF",
+     "trousers"
+    ],
+    [
+     "E0",
+     "FF",
+     "hair"
+    ]
+   ],
+   "sams64": [
+    [
+     "01",
+     "05",
+     "eyes"
+    ],
+    [
+     "06",
+     "2F",
+     "skin"
+    ],
+    [
+     "30",
+     "36",
+     "gold"
+    ],
+    [
+     "37",
+     "3F",
+     "gold"
+    ],
+    [
+     "40",
+     "47",
+     "hilt"
+    ],
+    [
+     "48",
+     "4F",
+     "white"
+    ],
+    [
+     "50",
+     "5F",
+     "eyes"
+    ],
+    [
+     "60",
+     "7F",
+     "red"
+    ],
+    [
+     "80",
+     "97",
+     "green"
+    ],
+    [
+     "98",
+     "98",
+     "band"
+    ],
+    [
+     "A0",
+     "CF",
+     "blue"
+    ],
+    [
+     "D0",
+     "FF",
+     "hair"
+    ]
+   ]
+  },
+  "bodies": [],
+  "cloth": [
+   {
+    "name": "hakama",
+    "lining": 6,
+    "limit": [
+     [
+      -185,
+      6
+     ],
+     [
+      -140,
+      2
+     ],
+     [
+      -112,
+      0
+     ]
+    ],
+    "gap": 10,
+    "inner": 1.5,
+    "stiff": 220,
+    "drag": 3,
+    "axis": "legs",
+    "each": 1,
+    "pin": 26
+   }
+  ],
+  "hakama": {
+   "of": [
+    "blue",
+    "trousers"
+   ],
+   "seat": 0,
+   "top": 9,
+   "ax": 2,
+   "az": 21,
+   "not": [
+    "skin",
+    "green",
+    "band",
+    "dark",
+    "armour",
+    "glove"
+   ]
+  },
+  "points": 200,
+  "keep": {
+   "hips": 1.05,
+   "hair": 0.95
+  },
+  "hem": 0.85,
+  "eyes": 0.45,
+  "tuck": 0.5,
+  "clear face": 0.2,
+  "face form": [
+   8,
+   0.9
+  ],
+  "soft": 0.5,
+  "strict": {
+   "sams64_2": [
+    {
+     "strict": 1,
+     "gap": 6,
+     "clear": 2,
+     "inner": 1000000000.0,
+     "stiff": 500,
+     "drag": 4,
+     "lining": 5,
+     "name": "hem",
+     "biggest": 1,
+     "body": 1,
+     "axis": "body",
+     "limit": [
+      [
+       -45,
+       12
+      ],
+      [
+       -28,
+       5
+      ],
+      [
+       -10,
+       1
+      ],
+      [
+       2,
+       0
+      ]
+     ],
+     "hits": 5,
+     "layer": 2,
+     "yield": 0,
+     "at most": 8
+    }
+   ],
+   "sams64": [
+    {
+     "strict": 1,
+     "gap": 4,
+     "clear": 2,
+     "inner": 1000000000.0,
+     "stiff": 700,
+     "drag": 4,
+     "lining": 5,
+     "name": "hem",
+     "biggest": 1,
+     "body": 1,
+     "axis": "body",
+     "limit": [
+      [
+       -45,
+       12
+      ],
+      [
+       -28,
+       5
+      ],
+      [
+       -10,
+       1
+      ],
+      [
+       2,
+       0
+      ]
+     ],
+     "hits": 5,
+     "layer": 2,
+     "yield": 0,
+     "at most": 5,
+     "bend": 1e-06
+    }
+   ],
+   "sams64_2:bust": [
+    {
+     "strict": 1,
+     "gap": 6,
+     "clear": 2,
+     "inner": 1000000000.0,
+     "stiff": 500,
+     "drag": 4,
+     "lining": 5,
+     "name": "hem",
+     "biggest": 1,
+     "body": 1,
+     "axis": "body",
+     "limit": [
+      [
+       -45,
+       12
+      ],
+      [
+       -28,
+       5
+      ],
+      [
+       -10,
+       1
+      ],
+      [
+       2,
+       0
+      ]
+     ],
+     "hits": 5,
+     "layer": 2,
+     "yield": 0,
+     "at most": 8
+    },
+    {
+     "strict": 1,
+     "gap": 4,
+     "inner": 1000000000.0,
+     "stiff": 300,
+     "drag": 4,
+     "lining": 2,
+     "name": "sash ends",
+     "of": [
+      "glove"
+     ],
+     "axis": [
+      1,
+      0,
+      0
+     ],
+     "limit": [
+      [
+       -32,
+       10
+      ],
+      [
+       -12,
+       4
+      ],
+      [
+       8,
+       0
+      ]
+     ],
+     "hits": 3,
+     "layer": 3
+    }
+   ]
+  },
+  "hand plate": {
+   "sams64_2:bust": [
+    "armour",
+    "dark"
+   ]
+  },
+  "held": 120,
+  "head hair": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "straight": {
+   "hips": 0.6
+  },
+  "leg inside": [
+   "skin",
+   "green",
+   "band",
+   "dark",
+   "armour",
+   "glove"
+  ]
+ }
+}

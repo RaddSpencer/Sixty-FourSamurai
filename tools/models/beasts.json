@@ -1,0 +1,391 @@
+{
+ "_": "The animals of remaster_beast.py. parts: numbers from base, 7 apart; joints: in the parent part; slots: places in the model file; goes with: a part that has none of its own; bend: how far each way of the joint two parts blend, along way.",
+ "wolf": {
+  "ramps": [
+   ["D0", "D8", "eyes"],
+   ["D9", "E3", "light"],
+   ["E4", "FA", "fur"],
+   ["FB", "FF", "black"]
+  ],
+  "eyes": 0.6,
+  "parents": {
+   "barrel": null,
+   "chest": "barrel",
+   "neck": "chest",
+   "head": "neck",
+   "rump": "barrel",
+   "fore1r": "chest",
+   "fore2r": "fore1r",
+   "fore3r": "fore2r",
+   "fore4r": "fore3r",
+   "fore1l": "chest",
+   "fore2l": "fore1l",
+   "fore3l": "fore2l",
+   "fore4l": "fore3l",
+   "hind1r": "rump",
+   "hind2r": "hind1r",
+   "hind3r": "hind2r",
+   "hind4r": "hind3r",
+   "hind1l": "rump",
+   "hind2l": "hind1l",
+   "hind3l": "hind2l",
+   "hind4l": "hind3l",
+   "tail1": "rump",
+   "tail2": "tail1",
+   "tail3": "tail2",
+   "mane1": "chest",
+   "mane2": "chest",
+   "mane3": "chest",
+   "mane4": "chest",
+   "mane5": "chest",
+   "mane6": "chest",
+   "mane7": "chest"
+  },
+  "joints": {
+   "chest": [71, 6.7, 0],
+   "neck": [43.6, 4, 0],
+   "head": [40.5, 36.1, 0],
+   "rump": [8.1, -1.4, 0],
+   "tail1": [-66.2, 9.8, 0],
+   "tail2": [-91.1, 0.3, 0],
+   "tail3": [-73.1, 0, 0],
+   "barrel": [0, 0, 0],
+   "fore1l": [28.8, 6.2, 30.6],
+   "fore2l": [-22.8, -76.6, 0],
+   "fore3l": [-2.4, -48.8, 0],
+   "fore4l": [8.8, -23.1, 0],
+   "hind1l": [-40.5, -3.5, -26.9],
+   "hind2l": [-1.1, -68.8, -1.1],
+   "hind3l": [-65.6, -19.4, -1.1],
+   "hind4l": [-0.8, -47.3, 0],
+   "fore1r": [28.8, 6.2, -30.6],
+   "fore2r": [-22.8, -76.6, 0],
+   "fore3r": [-2.4, -48.8, 0],
+   "fore4r": [8.8, -23.1, 0],
+   "hind1r": [-40.5, -3.5, 26.9],
+   "hind2r": [-1.1, -68.8, 1.1],
+   "hind3r": [-65.6, -19.4, 1.1],
+   "hind4r": [-0.8, -47.3, 0],
+   "mane1": [50.2, 40.9, 0],
+   "mane2": [46.1, 42.5, 0],
+   "mane3": [23.2, 49.5, 0],
+   "mane4": [-2.2, 44.2, 0],
+   "mane5": [72.5, -8.8, 0],
+   "mane6": [70.7, -14.7, 0],
+   "mane7": [66.2, -20.8, 0]
+  },
+  "slots": {
+   "barrel": 0,
+   "neck": 1,
+   "fore1l": 2,
+   "fore2l": 3,
+   "chest": 4,
+   "head": 5,
+   "fore1r": 6,
+   "fore2r": 7,
+   "rump": 8,
+   "hind1l": 9,
+   "hind2l": 10,
+   "hind3l": 11,
+   "hind1r": 12,
+   "hind2r": 13,
+   "hind3r": 14,
+   "fore3l": 15,
+   "fore3r": 16,
+   "hind4l": 17,
+   "hind4r": 18,
+   "tail1": 19,
+   "fore4l": 20,
+   "fore4r": 21,
+   "tail2": 22,
+   "tail3": 23,
+   "mane1": 24,
+   "mane3": 25,
+   "mane4": 26,
+   "mane5": 27,
+   "mane6": 28,
+   "mane7": 29
+  },
+  "goes with": {
+   "mane2": "mane1"
+  },
+  "way": {
+   "chest": [1, 0, 0],
+   "neck": [1, 0.35, 0],
+   "head": [1, 0.6, 0],
+   "rump": [-1, 0, 0],
+   "tail1": [-1, 0, 0],
+   "tail2": [-1, 0, 0],
+   "tail3": [-1, 0, 0],
+   "fore1l": [0, -1, 0],
+   "fore2l": [0, -1, 0],
+   "fore3l": [0, -1, 0],
+   "fore4l": [0, -1, 0],
+   "hind1l": [0, -1, 0],
+   "hind2l": [0, -1, 0],
+   "hind4l": [0, -1, 0],
+   "fore1r": [0, -1, 0],
+   "fore2r": [0, -1, 0],
+   "fore3r": [0, -1, 0],
+   "fore4r": [0, -1, 0],
+   "hind1r": [0, -1, 0],
+   "hind2r": [0, -1, 0],
+   "hind4r": [0, -1, 0],
+   "hind3l": [0, -1, 0],
+   "hind3r": [0, -1, 0]
+  },
+  "bend": {
+   "chest": 14,
+   "neck": 12,
+   "head": 8,
+   "rump": 14,
+   "tail1": 9,
+   "tail2": 9,
+   "tail3": 8,
+   "fore1l": 14,
+   "fore2l": 7,
+   "fore3l": 5,
+   "fore4l": 4,
+   "hind1l": 14,
+   "hind2l": 7,
+   "hind3l": 6,
+   "hind4l": 5,
+   "fore1r": 14,
+   "fore2r": 7,
+   "fore3r": 5,
+   "fore4r": 4,
+   "hind1r": 14,
+   "hind2r": 7,
+   "hind3r": 6,
+   "hind4r": 5
+  },
+  "round": {
+   "fore1l": 26,
+   "fore1r": 26,
+   "hind1l": 28,
+   "hind1r": 28
+  },
+  "shape": {
+   "all": {
+    "keep": 0.8,
+    "points": 220
+   },
+   "head": {
+    "points": 300,
+    "even": 6
+   },
+   "mane": {
+    "points": 340,
+    "keep": 1
+   },
+   "chest": {
+    "points": 250
+   },
+   "fore4l": {
+    "kind": "solid"
+   },
+   "fore4r": {
+    "kind": "solid"
+   },
+   "hind4l": {
+    "kind": "solid"
+   },
+   "hind4r": {
+    "kind": "solid"
+   }
+  },
+  "games": {
+   "sams64_2": {
+    "base": "19A1E1",
+    "parts": {
+     "barrel": [0],
+     "chest": [1, 42, 43, 44, 45, 46, 47, 48],
+     "neck": [2],
+     "head": [3, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41],
+     "fore1r": [4],
+     "fore2r": [5],
+     "fore3r": [6],
+     "fore4r": [7],
+     "fore1l": [8],
+     "fore2l": [9],
+     "fore3l": [10],
+     "fore4l": [11],
+     "rump": [19],
+     "hind1l": [20],
+     "hind2l": [21],
+     "hind3l": [22],
+     "hind4l": [23],
+     "hind1r": [24],
+     "hind2r": [25],
+     "hind3r": [26],
+     "hind4r": [27],
+     "tail1": [28],
+     "tail2": [29],
+     "tail3": [30],
+     "mane1": [12],
+     "mane2": [13],
+     "mane3": [14],
+     "mane4": [15],
+     "mane5": [16],
+     "mane6": [17],
+     "mane7": [18]
+    },
+    "both sides": ["head", "mane1", "mane2", "mane3", "mane4", "mane5", "mane6", "mane7"]
+   },
+   "sams64": {
+    "base": "25FB38",
+    "parts": {
+     "barrel": [0],
+     "chest": [1, 42, 43, 44, 45, 46, 47, 48, 49],
+     "neck": [2],
+     "head": [3, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41],
+     "fore1r": [4],
+     "fore2r": [5],
+     "fore3r": [6],
+     "fore4r": [7],
+     "fore1l": [15],
+     "fore2l": [16],
+     "fore3l": [17],
+     "fore4l": [18],
+     "rump": [19],
+     "hind1l": [20],
+     "hind2l": [21],
+     "hind3l": [22],
+     "hind4l": [23],
+     "hind1r": [27],
+     "hind2r": [28],
+     "hind3r": [29],
+     "hind4r": [30],
+     "tail1": [24],
+     "tail2": [25],
+     "tail3": [26]
+    },
+    "unlit": [17],
+    "both sides": ["head"]
+   }
+  },
+  "soft fur": 0.3,
+  "whole": ["head"]
+ },
+ "hawk": {
+  "ramps": [
+   ["D0", "D8", "eyes"],
+   ["D9", "E7", "light"],
+   ["E8", "F0", "bars"],
+   ["F1", "FF", "feathers"]
+  ],
+  "eyes": 0.6,
+  "parents": {
+   "body": null,
+   "neck": "body",
+   "head": "neck",
+   "crest": "head",
+   "wing1r": "body",
+   "wing2r": "wing1r",
+   "wing1l": "body",
+   "wing2l": "wing1l",
+   "legr": "body",
+   "legl": "body",
+   "tail": "body"
+  },
+  "joints": {
+   "body": [0, 0, 0],
+   "neck": [12.9, 26, 0.7],
+   "head": [16.1, 9.9, 0],
+   "crest": [-9.6, 9.8, 0],
+   "wing1l": [-10.4, 17.5, 12],
+   "wing2l": [21.3, 11.6, 47.8],
+   "wing1r": [-10.4, 17.5, -12],
+   "wing2r": [21.3, 11.5, -47.8],
+   "legl": [-10.3, -32.4, 14.9],
+   "legr": [-10.3, -32.4, -14.8],
+   "tail": [-23.7, -32.1, -0.5]
+  },
+  "slots": {
+   "body": 0,
+   "neck": 1,
+   "wing1l": 2,
+   "wing2l": 3,
+   "tail": 4,
+   "head": 5,
+   "wing1r": 6,
+   "wing2r": 7,
+   "legl": 9,
+   "legr": 12,
+   "crest": 20
+  },
+  "way": {
+   "neck": [0.5, 1, 0],
+   "head": [1, 0.6, 0],
+   "wing2l": [0, 0, 1],
+   "wing2r": [0, 0, -1]
+  },
+  "bend": {
+   "neck": 6,
+   "head": 5,
+   "wing2l": 10,
+   "wing2r": 10
+  },
+  "shape": {
+   "all": {
+    "keep": 0.8,
+    "points": 240
+   },
+   "wing": {
+    "kind": "flat"
+   },
+   "tail": {
+    "kind": "flat"
+   },
+   "crest": {
+    "kind": "flat"
+   },
+   "leg": {
+    "kind": "flat"
+   },
+   "head": {
+    "even": 6
+   },
+   "body": {
+    "kind": "solid"
+   }
+  },
+  "games": {
+   "sams64_2": {
+    "base": "19DD31",
+    "parts": {
+     "body": [0],
+     "neck": [1],
+     "head": [2],
+     "crest": [3],
+     "wing1r": [4],
+     "wing2r": [5],
+     "wing1l": [6],
+     "wing2l": [7],
+     "legr": [8],
+     "legl": [9],
+     "tail": [10]
+    },
+    "both sides": ["crest"]
+   },
+   "sams64": {
+    "base": "25FC9D",
+    "parts": {
+     "body": [0],
+     "neck": [1],
+     "head": [2],
+     "crest": [3],
+     "tail": [4],
+     "legr": [5],
+     "legl": [6],
+     "wing1r": [7],
+     "wing2r": [8],
+     "wing1l": [9],
+     "wing2l": [10]
+    },
+    "both sides": ["crest", "tail", "legl", "legr"]
+   }
+  },
+  "whole": ["head"]
+ }
+}
