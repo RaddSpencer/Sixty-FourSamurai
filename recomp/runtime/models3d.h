@@ -30,7 +30,7 @@ struct ModelVert {
 struct ModelSection { uint32_t first, count; int32_t tex; uint32_t flags; };    // flags: 1 = holes where alpha < 0.5; 16: hair that is the head's, though a part of its own; 32: a drawn model's, though painted; 64: one-sided; bits 8-15: only with
                                                                                  // hand n - 64 at his left wrist, n - 160 at his right, or (1-48)
                                                                                  // expression n - 1, or hips of shape n - 49 (49-63; 0 = always); 2 = drawn: flat colours,
-                                                                                 // alpha: how much lighter or darker than the light has it; bits 16-18: seen only from
+                                                                                 // alpha: how much lighter or darker than the light has it; bits 24-28: looks 49-63 are this bone's shapes (bone + 1; 0: the hips'); bits 16-18: seen only from
                                                                                  // ahead on his left (1) or right (3), from the side (2),
                                                                                  // from anywhere on his left (4) or right (5), from the side on his left (6) or right (7)
 enum { MODEL_AREAS = 16 };        // (12 in files before "HNM6")
@@ -87,6 +87,8 @@ struct Model {
     std::vector<std::array<float, 3>> skin;                             // the mean colour of the light half of the skin in its pictures
     std::vector<ModelColours> colours;               // (ModelPart::set - 1)
     std::vector<uint8_t> ramps;                      // 256 colours (RGB) for each of these, if the file has them ("RAMP" at its end)
+    uint32_t leather = 0, silk = 0;                  // and which are polished leather, which silk ("LEAT", "SILK")
+    uint32_t metal = 0;                              // which of the areas are metal (bits; "METL" at the end)
     std::vector<ClothPoint> cloth;                   // (none in files before "HNM5")
     std::vector<ClothEdge> cloth_edges;
     std::vector<uint16_t> cloth_tris;
@@ -113,9 +115,11 @@ struct ModelPose {
     float light_max;
     int who;
     int hips;                         // which of the hips' shapes (ModelPart)
+    uint8_t shape[MB_COUNT];          // and of every other part's (arms and feet that grow in some moves)
     int face, hand[2];                // his expression, and which hand is at the left and right wrist (ModelPart)
     float pal[3], pal_ref[3];         // the mean colour of his palette now, and as it usually is: burning, frozen, flashing...
     int set;                          // ModelPart
+    uint32_t tris, seen_through;      // how many of the game's triangles he came as, and how many of them half see-through (Yuga's spirit)
     float view[3][3], eye[3];         // from the world (Y up, game units) to the camera, and the camera's place in it
     bool world;                       // whether they are known
     const float* drift;               // where the cloth is by now: for each ClothPoint 4 floats, camera units; then as many for its normal's

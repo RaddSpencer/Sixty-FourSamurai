@@ -1,0 +1,140 @@
+{
+ "_": "remaster.py's settings for Yuga's first form in Warriors Rage: see shiki.json and kazuki.json.",
+ "remaster": {
+  "bodies": [],
+  "cloth": [],
+  "points": 200,
+  "keep": {
+   "hips": 1.0,
+   "thigh": 1.0,
+   "shin": 1.0,
+   "chest": 0.9,
+   "upperarm": 1.0,
+   "forearm": 1.0,
+   "foot": 0.9,
+   "head": 0.8
+  },
+  "straight": {
+   "hips": 0.6,
+   "thigh": 0.5,
+   "shin": 0.5
+  },
+  "hem": 0.85,
+  "eyes": 0.5,
+  "clear face": 0.1,
+  "face form": [
+   8,
+   0.9
+  ],
+  "soft": 0.5,
+  "leg tops": {},
+  "metal": {},
+  "strict": {},
+  "ramps": {
+   "sams64_2": [
+    [
+     "01",
+     "2F",
+     "skin"
+    ],
+    [
+     "30",
+     "3E",
+     "teal"
+    ],
+    [
+     "3F",
+     "4F",
+     "teal"
+    ],
+    [
+     "50",
+     "59",
+     "makeup"
+    ],
+    [
+     "5A",
+     "5E",
+     "eyes"
+    ],
+    [
+     "5F",
+     "6F",
+     "hair"
+    ],
+    [
+     "70",
+     "7F",
+     "collar"
+    ],
+    [
+     "80",
+     "8F",
+     "pale"
+    ],
+    [
+     "90",
+     "9F",
+     "indigo"
+    ],
+    [
+     "A0",
+     "AF",
+     "white"
+    ],
+    [
+     "B0",
+     "BF",
+     "dark"
+    ],
+    [
+     "C0",
+     "CF",
+     "purple"
+    ],
+    [
+     "D0",
+     "DF",
+     "dark"
+    ],
+    [
+     "E0",
+     "FF",
+     "aqua"
+    ]
+   ]
+  },
+  "one garment": [
+   "purple",
+   "aqua"
+  ],
+  "loose fingers": {
+   "sams64_2": [
+    8,
+    22,
+    24,
+    26,
+    33,
+    35,
+    37,
+    39,
+    41,
+    11,
+    23,
+    25,
+    27,
+    34,
+    36,
+    38,
+    40,
+    42
+   ]
+  },
+  "rims": {
+   "sams64_2": [
+    "forearm",
+    "upperarm"
+   ]
+  }
+ }
+}

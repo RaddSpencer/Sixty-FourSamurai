@@ -103,7 +103,8 @@ class Hakama:
         a = (np.arange(rows)[:, None] * (n + 1) + np.arange(n)[None]).ravel(); T = np.concatenate([np.stack([a, a + 1, a + n + 1], 1), np.stack([a + 1, a + n + 2, a + n + 1], 1)]); p = P.reshape(-1, 3)
         f = np.cross(p[T[:, 1]] - p[T[:, 0]], p[T[:, 2]] - p[T[:, 0]]); mid = p[T].mean(1); out = mid - np.stack([np.full(len(mid), ax), mid[:, 1], np.full(len(mid), z)], 1)
         if (f * out).sum() < 0: T = T[:, [0, 2, 1]]; f = -f
-        hid = np.zeros(len(T), bool); N = np.zeros_like(p); [np.add.at(N, T[~hid][:, k], f[~hid]) for k in range(3)]; N = N.reshape(rows + 1, n + 1, 3); N[:, 0] += N[:, -1]; N[:, -1] = N[:, 0]; g = N.reshape(-1, 3); g[(np.abs(g).sum(1) < 1e-9)] = [0, 0, -1]; g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
+        hid = np.zeros(len(T), bool); N = np.zeros_like(p); [np.add.at(N, T[~hid][:, k], f[~hid]) for k in range(3)]; N = N.reshape(rows + 1, n + 1, 3); N[:, 0] += N[:, -1]; N[:, -1] = N[:, 0];
+        g = N.reshape(-1, 3); g[(np.abs(g).sum(1) < 1e-9)] = [0, 0, -1]; g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
         uv = np.stack([PAD + th / (2 * np.pi) * x['around'], x['top'] - y], -1).reshape(-1, 2)
         # the lining: the lower part again, a little further in, facing in, and closed above
         keep = np.flatnonzero(y.max(1) < self.hem.max() + x['lining']); q = P[keep].copy(); c = np.array([ax, 0, z]); d = (q - c) * [1, 0, 1]; l = np.linalg.norm(d, axis=-1, keepdims=True); up_ = np.linspace(1, 0, len(keep))[:, None, None]; thin = np.clip(1.6 * np.minimum((1 - up_) * 8, 1), 0, None); q = q - d / l * thin; q = q.copy(); q[0] = q[0] * [0, 1, 0] + c * [1, 0, 1] + (q[0] - c) * [.02, 0, .02]

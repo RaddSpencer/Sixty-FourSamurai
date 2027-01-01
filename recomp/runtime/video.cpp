@@ -2138,12 +2138,13 @@ void glow_spread(GlowAt* p, GlowAt* tmp, int r) {                     // three r
 }
 // What each player's own effects are made of. The games give a player palettes for them (sprites 1 or 3, polygons from
 // 100 or 300; the sparks of a hit have others): Sogetsu's are water and Genjuro's opaque ones flower cards, which don't shine.
-enum { OWN_SHINES, OWN_WATER, OWN_CARDS };
+// Of Hanzo's, the fire does, but not the smoke he vanishes in; of Hanma's too, and the white flash of his cannon.
+enum { OWN_SHINES, OWN_WATER, OWN_CARDS, OWN_SMOKE };
 int own_effects(int player) {
     const int id = g_game.movelist_id ? g_game.movelist_id(player) : g_game.char_id_ram[player] ? hw_read8(g_game.char_id_ram[player]) : -1;
     if (id < 0) return OWN_SHINES;
     const int who = g_game.movelist_id ? (id < 0x16 ? id >> 1 : -1) : id < 0x1B ? id & 15 : -1;      // (either style)
-    return who == 7 ? OWN_WATER : who == 2 ? OWN_CARDS : OWN_SHINES;
+    return who == 7 ? OWN_WATER : who == 2 ? OWN_CARDS : who == 5 || who == 8 ? OWN_SMOKE : OWN_SHINES;
 }
 const float* glow_build() {
     static GlowAt src[HD_GLOW_W * HD_GLOW_H], tmp[HD_GLOW_W * HD_GLOW_H], wide[HD_GLOW_W * HD_GLOW_H], light[HD_GLOW_W * HD_GLOW_H], far_[HD_GLOW_W * HD_GLOW_H];
@@ -2163,30 +2164,6 @@ const float* glow_build() {
     memset(src, 0, sizeof src); memset(g_fire, 0, sizeof g_fire);
     const int n_cell = HD_GLOW_W * HD_GLOW_H;
     const int own[2] = {own_effects(0), own_effects(1)};
-    // Sprites: the backdrop's lie deeper than the fight's effects, the fight display and the menus' in front of them.
-    for (const SpriteJob& j : g_sprite_jobs) {
-        if (j.art || j.ext || j.fill || j.zval < 0x40 || j.zval >= 0x7c0 || j.dx <= 0 || j.dy <= 0) continue;
-        const float px = 65536.0f / j.dx, py = 65536.0f / j.dy;        // how big a pixel of it comes out
-        if (px > 16 || py > 16 || px < 0.05f || py < 0.05f) continue;
-        const int sx = px > 1.5f ? 1 : px > 0.75f ? 2 : 4, sy = py > 1.5f ? 1 : py > 0.75f ? 2 : 4;
-        const float x0 = (float)(s16)j.xpos + HD_WIDE_MARGIN, y0 = (float)(s16)j.ystart, w = (j.chainx + 1) * 16 * px, h = (j.chainy + 1) * 16 * py;
-        if (x0 + w < 0 || y0 + h < 0 || x0 >= HD_LAYER_MAX_W || y0 >= 448) continue;
-        const float area = px * sx * py * sy * (j.blend ? 0.7f : 1.0f);
-        for (int ty = 0; ty <= j.chainy; ty++) for (int tx = 0; tx <= j.chainx; tx++) {
-            u32 no; u16 pal; u8 region;
-            get_tile_details(j.chaini, (u16)j.currentsprite, (u8)tx, (u8)ty, (u8)j.chainx, (u8)j.chainy, j.xflip, j.yflip, no, pal, region);
-            const Gfx& g = g_gfx[region];
-            const u32 bank = g.granularity * (pal % g.colors);
-            if (bank >= 0x800) continue;                               // (writing, pictures, the menus' colours)
-            if ((pal == 1 || pal == 3) && (!g_game.movelist_id || no < 0x1C000)) {      // (SS64 has the flash of a hit there too)
-                const int o = own[pal >> 1]; if (o == OWN_WATER || (o == OWN_CARDS && !j.blend)) continue;
-            }
-            for (int y = sy / 2; y < 16; y += sy) for (int x = sx / 2; x < 16; x += sx) {
-                const u8 q = gfx_pixel(g, no % g.elements, j.xflip ? 15 - x : x, j.yflip ? 15 - y : y);
-                if (q) glow_add(src, x0 + (tx * 16 + x + 0.5f) * px, y0 + (ty * 16 + y + 0.5f) * py, pal_main[(bank + q) & 0xfff], area);
-            }
-        }
-    }
     // Polygons: with the fighters' palettes, but not lit as they are: the arcs of their swings, and Kazuki's fireballs (in Warriors
     // Rage of 256 colours).
     size_t rn; const u8* rom = video3d_texture_rom(&rn);
@@ -2197,6 +2174,7 @@ const float* glow_build() {
         const HdTri& t = tri[i];
         if (t.cel || t.flat || t.palOffset >= 0x400) continue;
         const HdVert* v = t.v;
+        if (!t.tex4bpp && !(t.palOffset & 0x1ff)) continue;             // the fighter's own colours: a body, though SS64 draws it unlit (Galford's dog)
         if ((t.palOffset & 0x180) == 0x100 && own[t.palOffset >> 9] == OWN_WATER) continue;
         if (!t.tex4bpp && t.palOffset == 0x100) {                      // Ukyo's apple: red and yellow, but no fire. Known by its place in the textures.
             const bool second = !strcmp(g_game.name, "sams64_2"); const float from = second ? 909.0f : 781.0f;
@@ -2229,6 +2207,51 @@ const float* glow_build() {
         }
         const bool fire = xb - xa < 200 && yb - ya < 200 && ((!t.tex4bpp && blue < red) || (blue < 0.45 * red && green > 0.2 * red && green < red));      // (not Shiki's great seal)
         for (size_t k = 0; k < col.size(); k++) glow_add(src, at_[k][0], at_[k][1], col[k], 3.5f * (t.blend ? 0.5f : 1.0f), fire);
+    }
+    // Sprites: the backdrop's lie deeper than the fight's effects, the fight display and the menus' in front of them.
+    // They come after the polygons and from the back to the front, as what a solid one covers sends out no light (Taizan's
+    // ink over the spark of his stroke, the black at the foot of Galford's lightning over the crater).
+    static std::vector<const SpriteJob*> deep; deep.clear();
+    for (const SpriteJob& j : g_sprite_jobs) if (!(j.art || j.ext || j.fill || j.zval < 0x40 || j.zval >= 0x7c0 || j.dx <= 0 || j.dy <= 0)) deep.push_back(&j);
+    std::stable_sort(deep.begin(), deep.end(), [](const SpriteJob* a, const SpriteJob* b) { return a->zval < b->zval; });
+    struct Lit { float x, y; u32 c; }; static std::vector<Lit> lit; static float cover[HD_GLOW_W * HD_GLOW_H];
+    for (const SpriteJob* job : deep) {
+        const SpriteJob& j = *job;
+        const float px = 65536.0f / j.dx, py = 65536.0f / j.dy;        // how big a pixel of it comes out
+        if (px > 16 || py > 16 || px < 0.05f || py < 0.05f) continue;
+        const int sx = px > 1.5f ? 1 : px > 0.75f ? 2 : 4, sy = py > 1.5f ? 1 : py > 0.75f ? 2 : 4;
+        const float x0 = (float)(s16)j.xpos + HD_WIDE_MARGIN, y0 = (float)(s16)j.ystart, w = (j.chainx + 1) * 16 * px, h = (j.chainy + 1) * 16 * py;
+        if (x0 + w < 0 || y0 + h < 0 || x0 >= HD_LAYER_MAX_W || y0 >= 448) continue;
+        const float area = px * sx * py * sy * (j.blend ? 0.7f : 1.0f);
+        lit.clear(); if (!j.blend) memset(cover, 0, sizeof cover);
+        for (int ty = 0; ty <= j.chainy; ty++) for (int tx = 0; tx <= j.chainx; tx++) {
+            u32 no; u16 pal; u8 region;
+            get_tile_details(j.chaini, (u16)j.currentsprite, (u8)tx, (u8)ty, (u8)j.chainx, (u8)j.chainy, j.xflip, j.yflip, no, pal, region);
+            const Gfx& g = g_gfx[region];
+            const u32 bank = g.granularity * (pal % g.colors);
+            if (bank >= 0x800) continue;                               // (writing, pictures, the menus' colours)
+            bool dull = false;                                         // (sends out no light, but covers)
+            if ((pal == 1 || pal == 3) && (!g_game.movelist_id || no < 0x1C000)) {      // (SS64 has the flash of a hit there too)
+                const int o = own[pal >> 1]; if (o == OWN_WATER || (o == OWN_CARDS && !j.blend)) dull = true;
+                if (o == OWN_SMOKE && !dull) {                                  // smoke: hardly any colour in the whole tile
+                    float c[3] = {}; int hits = 0;
+                    for (int y = 1; y < 16; y += 3) for (int x = 1; x < 16; x += 3) if (const u8 q = gfx_pixel(g, no % g.elements, x, y)) { hits++; const u32 v = pal_main[(bank + q) & 0xfff]; for (int k = 0; k < 3; k++) c[k] += (float)(v >> (16 - 8 * k) & 255); }
+                    if (std::min({c[0], c[1], c[2]}) > 0.7f * std::max({c[0], c[1], c[2]}) && std::min({c[0], c[1], c[2]}) < 238.0f * hits) dull = true;
+                }
+            }
+            for (int y = sy / 2; y < 16; y += sy) for (int x = sx / 2; x < 16; x += sx) {
+                const u8 q = gfx_pixel(g, no % g.elements, j.xflip ? 15 - x : x, j.yflip ? 15 - y : y);
+                if (!q) continue;
+                const float X = x0 + (tx * 16 + x + 0.5f) * px, Y = y0 + (ty * 16 + y + 0.5f) * py;
+                if (!dull) lit.push_back({X, Y, pal_main[(bank + q) & 0xfff]});
+                const int cx = (int)floorf(X / HD_GLOW_CELL), cy = (int)floorf(Y / HD_GLOW_CELL);
+                if (!j.blend && cx >= 0 && cy >= 0 && cx < HD_GLOW_W && cy < HD_GLOW_H) cover[cy * HD_GLOW_W + cx] += area / (HD_GLOW_CELL * HD_GLOW_CELL);
+            }
+        }
+        if (!j.blend) for (int i = 0; i < n_cell; i++) if (cover[i] > 0) {
+            const float k = std::max(1 - cover[i], 0.0f); GlowAt& t = src[i]; t.r *= k; t.g *= k; t.b *= k; t.a *= k; g_fire[i] *= k;
+        }
+        for (const Lit& l : lit) glow_add(src, l.x, l.y, l.c, area);
     }
     float most = 0;
     for (int i = 0; i < n_cell; i++) {                                 // (one over another: no brighter than one)

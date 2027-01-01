@@ -1,0 +1,330 @@
+{
+ "_": "remaster.py's settings for Hanzo: see galford.json and kazuki.json.",
+ "remaster": {
+  "ramps": {
+   "sams64_2": [
+    [
+     "01",
+     "17",
+     "skin"
+    ],
+    [
+     "18",
+     "1F",
+     "eyes"
+    ],
+    [
+     "20",
+     "3F",
+     "scarf"
+    ],
+    [
+     "40",
+     "5F",
+     "ribbon"
+    ],
+    [
+     "60",
+     "67",
+     "glove"
+    ],
+    [
+     "68",
+     "7F",
+     "cloth"
+    ],
+    [
+     "80",
+     "A7",
+     "armour"
+    ],
+    [
+     "A8",
+     "B3",
+     "gold"
+    ],
+    [
+     "B4",
+     "BF",
+     "hilt"
+    ],
+    [
+     "C0",
+     "CF",
+     "sash"
+    ],
+    [
+     "D0",
+     "DF",
+     "plate"
+    ],
+    [
+     "E0",
+     "EF",
+     "steel"
+    ],
+    [
+     "F0",
+     "FF",
+     "sole"
+    ]
+   ],
+   "sams64": [
+    [
+     "01",
+     "17",
+     "skin"
+    ],
+    [
+     "18",
+     "1F",
+     "eyes"
+    ],
+    [
+     "20",
+     "3F",
+     "scarf"
+    ],
+    [
+     "40",
+     "5F",
+     "ribbon"
+    ],
+    [
+     "60",
+     "67",
+     "glove"
+    ],
+    [
+     "68",
+     "7F",
+     "cloth"
+    ],
+    [
+     "80",
+     "A7",
+     "armour"
+    ],
+    [
+     "A8",
+     "B3",
+     "gold"
+    ],
+    [
+     "B4",
+     "BF",
+     "hilt"
+    ],
+    [
+     "C0",
+     "CF",
+     "sash"
+    ],
+    [
+     "D0",
+     "DF",
+     "plate"
+    ],
+    [
+     "E0",
+     "EF",
+     "steel"
+    ],
+    [
+     "F0",
+     "FF",
+     "sole"
+    ]
+   ],
+   "sams64_2:bust": [
+    [
+     "01",
+     "2F",
+     "skin"
+    ],
+    [
+     "30",
+     "3F",
+     "steel"
+    ],
+    [
+     "40",
+     "5F",
+     "armour"
+    ],
+    [
+     "60",
+     "6F",
+     "saya"
+    ],
+    [
+     "70",
+     "7F",
+     "sash"
+    ],
+    [
+     "80",
+     "8F",
+     "hilt"
+    ],
+    [
+     "90",
+     "9F",
+     "sole"
+    ],
+    [
+     "A0",
+     "AF",
+     "trim"
+    ],
+    [
+     "B0",
+     "CF",
+     "shirt"
+    ],
+    [
+     "D0",
+     "FF",
+     "cloth"
+    ]
+   ]
+  },
+  "bodies": [],
+  "cloth": [],
+  "points": 200,
+  "keep": {
+   "hips": 1.0,
+   "thigh": 1.0,
+   "shin": 1.0
+  },
+  "straight": {
+   "thigh": 0.7,
+   "hips": 0.6
+  },
+  "hem": 0.85,
+  "eyes": 0.45,
+  "tuck": 0.5,
+  "clear face": 0.2,
+  "face form": [
+   8,
+   0.9
+  ],
+  "soft": 0.5,
+  "spikes": 9,
+  "one with skin": [
+   "shirt"
+  ],
+  "one garment": [
+   "cloth"
+  ],
+  "leg tops": {
+   "sams64": [
+    -34,
+    -20,
+    1.5
+   ],
+   "sams64_2": [
+    -34,
+    -20,
+    1.5
+   ],
+   "sams64_2:bust": [
+    -34,
+    -20,
+    1.5
+   ]
+  },
+  "metal": {
+   "sams64_2": [
+    "armour",
+    "plate",
+    "gold",
+    "ribbon"
+   ],
+   "sams64_2:bust": [
+    "armour",
+    "saya"
+   ],
+   "sams64": [
+    "armour",
+    "plate",
+    "gold",
+    "ribbon"
+   ]
+  },
+  "hand plate": {
+   "sams64_2:bust": [
+    "armour"
+   ]
+  },
+  "rigid": {
+   "sams64": {
+    "forearm": [
+     "armour",
+     "ribbon",
+     "scarf",
+     "gold"
+    ],
+    "upperarm": [
+     "armour",
+     "ribbon",
+     "scarf",
+     "gold"
+    ]
+   },
+   "sams64_2": {
+    "forearm": [
+     "armour",
+     "ribbon",
+     "scarf",
+     "gold"
+    ],
+    "upperarm": [
+     "armour",
+     "ribbon",
+     "scarf",
+     "gold"
+    ]
+   },
+   "sams64_2:bust": {
+    "upperarm": [
+     "cloth"
+    ],
+    "forearm": [
+     "cloth"
+    ]
+   }
+  },
+  "things": {
+   "chest": [
+    "sash"
+   ]
+  },
+  "under": {
+   "sams64_2:bust": {
+    "chest": [
+     [
+      "sash"
+     ],
+     6,
+     10,
+     5
+    ]
+   }
+  },
+  "crisp": {
+   "sash": 330,
+   "scarf": 330
+  },
+  "crisp whole": 1,
+  "rims": {
+   "sams64": [
+    "upperarm"
+   ],
+   "sams64_2": [
+    "upperarm"
+   ]
+  },
+  "strict": {}
+ }
+}

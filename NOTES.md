@@ -2904,11 +2904,41 @@ User request, with the clothing's physics kept or baked. Verdict: feasible as a 
   spearhead the "scabbard" (carried only by the hands that have it), the bristles belong to the hand's look (`tips`, `pieces` in characters.json).
   New settings: `turned` (a shaft made round without moving what is painted on it), `sleeve` (a wide sleeve over a bare arm: cloth with a hem),
   `things` (a case at the belt keeps its edges), hakama `knee` and `edge` (the line between thigh and shin goes round a sign painted there).
-  Not seen on screen: his super moves.
+  His super moves were checked on 2027-01-01 (see "Supers checked" under Asura).
 - **Shading steps in other colours (2026-12-31).** The cel shader's steps are now made in the model's own colours, before it is recoloured (`base()` in
   `hd3d.cpp`): afterwards, a darker skin could fall into one step and lose its muscles (Bust Taizan).
 - **Ukyo's seat (2026-12-31).** Hakama setting `drop`: from the hips the cloth falls straight on to the legs, behind and ahead, in place of a round seat with
   a dent under it.
+
+### Kuroko, Gandara, Yuga, Deku and Dekuina (2027-01-01)
+
+- Settings: `tools/models/{kuroko,gandara,yuga}.json`. The models hold SNK data: never commit or ship the .hnm files.
+- **Kuroko** has a second body, `sams64:guide` (parts 24AF4E, step 7): the one with flags in the attract-mode
+  tutorial. Smaller, with joints of its own; the flags are `held own` and `forged`.
+- **Gandara** is sewn from corpses: `stitch` threads and `sculpt`ed seams follow the stitch lines SNK painted,
+  the iron is `forged`, each fist has separate fingers.
+- **Yuga**: one-piece hakama legs (bones 28/29 are then knees, so `slot()` sends a ninth hidden piece to 17), rest turns
+  for the train's four pieces, `lining` pushes the coat lining in.
+- Unlit fighter parts (packet flag 0010) are accepted for replacement (video3d.cpp).
+- `forged()` had its normals inside out until today (the games wind triangles the other way); fixed.
+- Checked: normals, throws and specials beside the originals, mirror matches (Gandara and Yuga have no second
+  colour set), full speed at 1920x1080, fingerprints AEA96BFD898AFBC4 / 168F515C436099C3 unchanged.
+- **Warriors Rage** has Gandara (the same mesh as SS64's) and Yuga in three forms, all fought by the computer only. To see one as
+  player 1: poke 802FC863 with 0B, 1B or 1C (Yuga) or 0C (Gandara). Files: `yuga_wr.json` (first form), `yuga_spirit.json` (second and third).
+  Left as the game draws them: the in-between shapes of the first transformation (parts 49-89) and arms that turn into blades. Parts 34/35 look like those but are
+  plain forearms: without them in `bones`, the hand on one was put on the other wrist.
+- **Half see-through fighters** (Yuga's second form): `ModelPose` counts blended triangles (`tris`, `seen_through`); when more than half are
+  blended, `hd3d.cpp` draws the model twice, depth first and then colour at half strength, with a softer outline.
+- `tame`: no point moves further than this share of its shortest edge (Yuga's horn tips swelled without it).
+- **Deku and Dekuina** (SS64 only; `deku.json`, `dekuina.json`): weapons are `held own` + `forged`; the sewn rings on their upper arms are real
+  `stitch` threads; `things: apart` keeps pieces not sewn on to a part (spikes, thigh bands, cuffs) sharp; `rigid` inks keep the elbow orbs on
+  their part. `hakama` `own light`: legs under a front flap are not lit as one with it (`join()` gave them a dark patch in the flap's
+  shape). Not remastered: weapons thrown or dropped (Deku 43, 44, 46; Dekuina 34, 42) and Dekuina's fan-like pieces 43-48.
+- `arm form` (Dekuina's bare arm): rows of height, half depth, half width and middle that the girth is led to. Smoothed as it was, the blocky
+  original became a ball at the shoulder, pinched below it, and a kite-shaped forearm. Only part of it near the shoulder on the body's side,
+  where it meets the chest. Length, joints and hand are untouched.
+- Checked for these: normals, specials, throws beside the originals, each puppet on the second side, full speed, fingerprints. Not seen:
+  Yuga's first-to-second change in Warriors Rage, the puppets' supers.
 
 ## Finer 2D layers and glowing effects (2026-12-30): Enhanced graphics
 
@@ -2924,3 +2954,60 @@ User request, with the clothing's physics kept or baked. Verdict: feasible as a 
   down over a few frames. `tinge()` in `hd3d.cpp` puts the light on the fighters, on the side where most of it is, on top of their own light;
   hard-edged with cel shading. White cloth takes on its colour. What burns all the time (Rimururu's crystal) tinges at about a third. About 1 ms. `SAMS_GLOW=x` changes the strength, `SAMS_GLOWLOG=N` lists sprites
   and polygons every N frames. Stages get the glow but no light. WR's fireworks and moon belong to the backdrop and don't glow.
+  Polygons are gathered first, then the sprites from the back to the front: a solid sprite takes away the light of what it covers (2027-01-01; before,
+  a spark behind Taizan's ink and the crater behind the black foot of Galford's SS64 lightning shone through).
+- **Galford and Poppy** (`tools/models/galford.json`, `poppy` in `beasts.json`; three models: WR Slash, WR Bust, SS64 both styles). Hanzo has the same
+  build, hand poses and sword on the back, but not the same meshes in the ROM: settings carry over, shapes don't. His sword hangs on his back as
+  part of the chest mesh (`off` in characters.json: which pieces are left out there) and moves to the hand when drawn. The strap round his
+  hips is a strict cloth, so it stays outside the thighs (the original's cuts into them). "one garment": trousers without a line at the hip joint. "leg tops": a leg
+  that slopes in under a belt keeps that slope (rounded, it was a dome that pushed the strap out of place, worst in SS64).
+- **Metal** (`"metal"` in a model's settings: inks; written as `METL` at the end of the .hnm): `sheen()` in `hd3d.cpp` gives those areas a hard
+  streak where they mirror the light, a dark band beside it and a gleam at the far edge. Galford's greaves, ankle guards and hand plates;
+  Hanzo's guards and visor. Not where the texture is nearly black: guards are lined with that, and a lining that gleamed looked like its inside
+  had been turned out.
+- **Hanzo** (`tools/models/hanzo.json`, three models: WR Slash, WR Bust, SS64 both styles). New settings in `remaster.py`:
+  - `rims`: a guard in one mesh with the arm (his shoulder guards) is divided like cloth, so that the rim, where the shell folds back into its lining,
+    stays an edge. Rounded, its gold edging rolled round to the inside.
+  - `rigid`: these inks turn with their own part only (elbow guards bent into crescents, Bust's sleeves ballooned). `under`: the back of a strap let in under
+    the clothes (Bust's sash by the scabbard).
+  - `both sides`: triangles the ROM has twice, face to face, are kept once: their normals cancelled out and the cloth went dark. Flat pieces
+    hung one on another (his scarf) overlap by 0.8, or a hairline showed between them.
+  - Masked faces: without a nose to find, the face's light is laid from its frontmost point.
+  - His smoke doesn't glow (`OWN_SMOKE` in `video.cpp`: tiles of his with hardly any colour); his fire does.
+- **Asura** (`tools/models/asura.json`, WR only: Slash and Bust). New in `remaster.py`:
+  - `tools/models/straps.py`, `hardware`: straps, buckles, chains, studs and harness that the games only paint are geometry. Each part's rounded
+    surface is rolled out flat (angle round an axis, height) and everything is traced in those measures (`strap`, `buckle`, `plate`, `link`, `chain`,
+    `rod`, `rivet`, `seam`; `mirror` / `like` for the other side). A strap wears SNK's own painting of it, laid straight; metal and seams take a patch of
+    palette inks (`hardware inks`), all on a page of palette numbers (0x270E), so other colours follow. `erase`: the painted ones are painted over.
+    `work/cel/unroll.py` draws a part rolled out with a ruler (needs `REMASTER_DUMP=folder` on a build). Traced in `work/cel/ahard.py`.
+  - `clothe`: leather from his other side carried on over skin up to a line, and the front flattened. SNK's Slash is bare from just beside the front panel,
+    which showed in the arrow move; now only the outer hip is cut out. This departs from the original on purpose.
+  - `leather`, `silk`: areas with a sheen of their own (`LEAT`, `SILK` after `METL` in the .hnm; `cloths()` in `hd3d.cpp`). `even`: areas with hardly
+    any steps of tone (stepped leather looked mottled).
+  - `held own`: weapons that are part of a hand (sword growing, scythe, axe, lance, bow) stay with it; rounded across only, nothing slides along them.
+    `one side`, `sleeve below`, `sleeve points`; `rigid` also by full bone name (his sleeve's shreds bent with the elbow); `keep` may be per game.
+  - `let in`: a layer that came through the one over it (Bust's trousers through the apron). A strap may be wider and narrower along its length
+    (`wide` a list) and of several ramps (`of` a list): the striped band of Bust's cape.
+  - The leather's edge runs straight across the hip joint (constant z): a leg that swings then leaves no step in it.
+  - **Supers in tests (WR)**: they need rage. Player 1's state is at 0x802116E0 in a fight, so `BURIKI_POKE=
+    "2670-9000:80211708=00000001;2670-9000:802116EC=000001C0"` (`CEL_POKE` for shot.ps1) keeps rage on; `work/cel/mvas.py`, 41236+BC. Both supers checked.
+    Two colours per style (A, B). Never seen: Bust's flight (421+D gives the power-up each time), and part 64, a horned beast's head (not remastered,
+    so SNK's own would be drawn).
+  - **Supers in tests (SS64)**: `3060-9000:8003DDF4=00010000;3060-9000:8003DDFC=00000001;3060-9000:8003DE04=00000167`. `work/cel/sup.sh 0|d FRAMES KEYS`
+    runs either game with rage held on (0 original models, d new), scripts from `work/cel/mvsup.py`.
+  - **Supers checked against the originals (2027-01-01):** Genjuro, Hanzo, Galford, Slash and Bust, in both games, and Taizan (WR): models all right.
+    SS64 Bust Hanzo's is the throw 623+AB at close range.
+- **Hanma** (2027-01-01; `tools/models/hanma.json`: WR Slash, WR Bust (the puppet), SS64 both styles). `work/cel/ycfg.py` writes the settings, `ya.sh` builds,
+  `mvy.py` / `mvys.py` are the moves. Hand gear, guards and plates are metal. New:
+  - `shapes` in characters.json also for arms and feet (they grow or open into guns in some moves), each on its own: bits 24-28 of a section's flags say
+    whose shape it is, `ModelPose::shape`. Hands on cords and giant fists are hands of their own.
+  - `split`: inks that are a limb though sewn to cloth (ankle wraps to the trouser hem). `floor`: SNK's shoulder balls have a hole underneath; they get a whole
+    underside. `things` with `small`: not the body of the part itself. `rigid` must name every ink of a machine: one left out (the highlight on the
+    red knob) bent with the elbow and was drawn out to a spike.
+  - Rocket smoke doesn't glow (`OWN_SMOKE` for him too); a tile that is almost white is a flash and does, for Hanzo as well.
+  - Checked against the originals: normals, specials, throws, supers (WR 41236+BC, 236+BC; SS64 236+AB), rage, second colours, speed (64 s). Never seen in
+    play: the puppet's stretching grin, hands on cords and big feet (looked at outside the game only); SS64 Bust's super. Not remastered: the small cubes
+    with his face (WR Slash 34/35, Bust 54/55) and two big parts of unknown use (WR Slash 36, Bust 57).
+- **Animals**: `cards` in beasts.json are inks that are cloth tied round one (Poppy's bandana, in one mesh with her chest): kept flat, laid on the
+  rounded body. SS64 draws Poppy unlit; the glow took her for an effect and lit her up. Now 256-colour polygons in a fighter's own colours (palette
+  offset a multiple of 0x200) never glow, and `beast` models replace unlit parts too. Her fire trail in Rush Dog still glows.

@@ -1,0 +1,152 @@
+{
+ "_": "remaster.py's settings for Yuga: see shiki.json and kazuki.json.",
+ "remaster": {
+  "ramps": {
+   "sams64": [
+    [
+     "01",
+     "1F",
+     "skin"
+    ],
+    [
+     "20",
+     "36",
+     "purple"
+    ],
+    [
+     "37",
+     "3F",
+     "eyes"
+    ],
+    [
+     "40",
+     "4F",
+     "light"
+    ],
+    [
+     "50",
+     "5F",
+     "purple"
+    ],
+    [
+     "60",
+     "6F",
+     "hair"
+    ],
+    [
+     "70",
+     "74",
+     "gold"
+    ],
+    [
+     "75",
+     "8F",
+     "red"
+    ],
+    [
+     "90",
+     "9F",
+     "dark"
+    ],
+    [
+     "A0",
+     "BF",
+     "blue"
+    ],
+    [
+     "C0",
+     "E7",
+     "comb"
+    ],
+    [
+     "E8",
+     "EF",
+     "nails"
+    ],
+    [
+     "F0",
+     "FF",
+     "sign"
+    ]
+   ]
+  },
+  "bodies": [],
+  "cloth": [],
+  "points": 200,
+  "hakama": {
+   "of": [
+    "purple"
+   ],
+   "seat": 0,
+   "top": 9,
+   "ax": 0,
+   "az": 16
+  },
+  "keep": {
+   "hips": 1.0,
+   "thigh": 1.0,
+   "shin": 1.0,
+   "chest": 0.9,
+   "upperarm": 1.0,
+   "forearm": 1.0,
+   "foot": 0.9,
+   "head": 0.8
+  },
+  "straight": {
+   "hips": 0.6,
+   "thigh": 0.5,
+   "shin": 0.5
+  },
+  "hem": 0.85,
+  "eyes": 0.5,
+  "clear face": 0.1,
+  "face form": [
+   8,
+   0.9
+  ],
+  "soft": 0.5,
+  "one garment": [
+   "purple"
+  ],
+  "leg tops": {},
+  "metal": {},
+  "loose fingers": {
+   "sams64": [
+    4,
+    25,
+    27,
+    29,
+    36,
+    38,
+    40,
+    42,
+    44,
+    7,
+    26,
+    28,
+    30,
+    37,
+    39,
+    41,
+    43,
+    45
+   ]
+  },
+  "strict": {},
+  "rims": {
+   "sams64": [
+    "forearm",
+    "upperarm"
+   ]
+  },
+  "lining": {
+   "sams64": {
+    "1": [
+     75,
+     79,
+     1.6
+    ]
+   }
+  }
+ }
+}

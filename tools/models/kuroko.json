@@ -1,0 +1,99 @@
+{
+ "_": "remaster.py's settings for Kuroko: see galford.json and kazuki.json.",
+ "remaster": {
+  "ramps": {
+   "sams64": [
+    [
+     "01",
+     "2F",
+     "cloth"
+    ],
+    [
+     "30",
+     "3F",
+     "skin"
+    ]
+   ],
+   "sams64:guide": [
+    [
+     "01",
+     "18",
+     "cloth"
+    ],
+    [
+     "19",
+     "27",
+     "flag"
+    ],
+    [
+     "28",
+     "2F",
+     "red"
+    ],
+    [
+     "30",
+     "3F",
+     "skin"
+    ]
+   ]
+  },
+  "bodies": [],
+  "cloth": [],
+  "points": 200,
+  "hakama": {
+   "of": [
+    "cloth"
+   ],
+   "seat": 0,
+   "top": 9,
+   "ax": 0,
+   "az": 16
+  },
+  "keep": {
+   "hips": 1.0,
+   "thigh": 1.0,
+   "shin": 1.0,
+   "foot": 0.8
+  },
+  "straight": {
+   "hips": 0.6,
+   "thigh": 0.6,
+   "shin": 0.65,
+   "foot": 0.75
+  },
+  "hem": 0.85,
+  "eyes": 0.45,
+  "clear face": 0.1,
+  "face form": [
+   8,
+   0.9
+  ],
+  "soft": 0.5,
+  "one garment": [
+   "cloth"
+  ],
+  "forged": {
+   "sams64:guide": [
+    "held"
+   ]
+  },
+  "leg tops": {},
+  "metal": {},
+  "loose fingers": {
+   "sams64": [
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    26,
+    27,
+    28,
+    29,
+    30
+   ]
+  },
+  "strict": {}
+ }
+}

@@ -818,6 +818,7 @@ void model_part(const Model* m, const ModelPart& part, int who, const float* mv,
     int b = part.bone;
     static const char* const face = getenv("SAMS_FACE");             // (diagnostics: always this expression)
     if ((b == MB_HIPS || b == MB_CHEST) && part.face) p.hips = part.face;      // (the chest: a body in two sizes)
+    if (b < MB_COUNT) p.shape[b] = part.face;
     if (b == MB_HEAD) p.face = face ? atoi(face) : part.face;
     if (part.kind == 1 || part.kind == 4) {                       // which hand: the wrist it is at
         float best = 1e9f;
@@ -941,9 +942,9 @@ void recoverPolygonBlock(const u16* packet, int& numPolys) {
                 mask_kind = part->kind;
             }
     }
-    else if (const int want = models3d_any() ? fe_setting_models() : 0) {      // (a paw of SS64's wolf)
+    else if (const int want = models3d_any() ? fe_setting_models() : 0) {      // (a paw of SS64's wolf, all of Galford's dog there, Kuroko's legs)
         const ModelPart* part = nullptr;
-        if (const Model* m = models3d_find(threeDOffset, &part, want == 1, who); m && part->kind == 5) {
+        if (const Model* m = models3d_find(threeDOffset, &part, want == 1, who); m && (part->kind == 5 || m->beast || (packet[1] & 0x0010))) {
             float mv[16];
             setIdentity(mv);
             if ((m_dl_upload >> 10) & 1) matmul4(mv, mv, m_cameraMatrix);
@@ -1031,6 +1032,7 @@ void recoverPolygonBlock(const u16* packet, int& numPolys) {
             currentPoly.hdn = 0;
             if (replaced && !ntri && !currentPoly.flatShade && !currentPoly.tex4bpp && !g_hd_models.empty() && g_hd_models.back().who == who && !(g_hd_models.back().pal_ref[0] > 0))
                 palette_tint(g_hd_models.back(), currentPoly.palOffset);
+            if (replaced && !currentPoly.flatShade && !g_hd_models.empty() && g_hd_models.back().who == who) { g_hd_models.back().tris++; g_hd_models.back().seen_through += currentPoly.blend; }
             currentPoly.replaced = replaced && !(mask && mask->ready && ntri < mask->keep.size() && mask->keep[ntri]);
             if (mask && !mask->ready)
                 for (int m = 0; m < 3; m++) mask->tris.insert(mask->tris.end(), currentPoly.vert[m].worldCoords, currentPoly.vert[m].worldCoords + 3);

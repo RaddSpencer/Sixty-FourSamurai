@@ -119,9 +119,14 @@ bool read_model(const std::filesystem::path& file, const char* game, Model& m) {
         char tag[4]{}; r.take(tag, 4);
         if (r.ok && !memcmp(tag, "RAMP", 4)) r.list(m.ramps, m.colours.size() * 768);
         if (!r.ok) m.ramps.clear();
-        memset(tag, 0, 4); if (r.ok) r.take(tag, 4);
-        if (r.ok && !memcmp(tag, "BETW", 4)) { static_assert(sizeof(Model::Between) == 8); const uint32_t n = r.u32(); if (n <= 10) r.list(m.between, n); }
-        if (!r.ok) m.between.clear();
+        while (r.ok) {
+            memset(tag, 0, 4); r.take(tag, 4); if (!r.ok) break;
+            if (!memcmp(tag, "BETW", 4)) { static_assert(sizeof(Model::Between) == 8); const uint32_t n = r.u32(); if (n <= 10) r.list(m.between, n); if (!r.ok) m.between.clear(); }
+            else if (!memcmp(tag, "METL", 4)) { m.metal = r.u32(); if (!r.ok) m.metal = 0; }
+            else if (!memcmp(tag, "LEAT", 4)) { m.leather = r.u32(); if (!r.ok) m.leather = 0; }
+            else if (!memcmp(tag, "SILK", 4)) { m.silk = r.u32(); if (!r.ok) m.silk = 0; }
+            else break;
+        }
         for (auto& b : m.between) if (b.bone < MB_HAIR_1 || b.bone >= MB_COUNT || b.a >= MB_BODY || b.b >= MB_BODY) return false;
         r.ok = true;
     }

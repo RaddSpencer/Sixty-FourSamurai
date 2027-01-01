@@ -1,0 +1,343 @@
+{
+ "_": "remaster.py's settings for Galford: see shiki.json and kazuki.json.",
+ "remaster": {
+  "ramps": {
+   "sams64_2": [
+    [
+     "01",
+     "0F",
+     "strap"
+    ],
+    [
+     "10",
+     "1F",
+     "gold"
+    ],
+    [
+     "20",
+     "27",
+     "saya"
+    ],
+    [
+     "28",
+     "2F",
+     "eyes"
+    ],
+    [
+     "30",
+     "3F",
+     "hair"
+    ],
+    [
+     "40",
+     "5F",
+     "skin"
+    ],
+    [
+     "60",
+     "6F",
+     "shirt"
+    ],
+    [
+     "70",
+     "7F",
+     "sash"
+    ],
+    [
+     "80",
+     "8F",
+     "fur"
+    ],
+    [
+     "90",
+     "98",
+     "hilt"
+    ],
+    [
+     "99",
+     "9F",
+     "glove"
+    ],
+    [
+     "A0",
+     "AA",
+     "steel"
+    ],
+    [
+     "AB",
+     "C5",
+     "cloth"
+    ],
+    [
+     "C6",
+     "CF",
+     "emblem"
+    ]
+   ],
+   "sams64_2:bust": [
+    [
+     "01",
+     "0F",
+     "strap"
+    ],
+    [
+     "10",
+     "1F",
+     "armour"
+    ],
+    [
+     "20",
+     "27",
+     "saya"
+    ],
+    [
+     "28",
+     "2F",
+     "eyes"
+    ],
+    [
+     "30",
+     "3F",
+     "hair"
+    ],
+    [
+     "40",
+     "5F",
+     "skin"
+    ],
+    [
+     "60",
+     "6F",
+     "shirt"
+    ],
+    [
+     "70",
+     "7F",
+     "sash"
+    ],
+    [
+     "80",
+     "8F",
+     "fur"
+    ],
+    [
+     "90",
+     "98",
+     "hilt"
+    ],
+    [
+     "99",
+     "9F",
+     "glove"
+    ],
+    [
+     "A0",
+     "AA",
+     "steel"
+    ],
+    [
+     "AB",
+     "CF",
+     "cloth"
+    ],
+    [
+     "D0",
+     "DF",
+     "gold"
+    ],
+    [
+     "E0",
+     "FF",
+     "scarf"
+    ]
+   ],
+   "sams64": [
+    [
+     "01",
+     "0F",
+     "strap"
+    ],
+    [
+     "10",
+     "1F",
+     "gold"
+    ],
+    [
+     "20",
+     "29",
+     "saya"
+    ],
+    [
+     "2A",
+     "2F",
+     "eyes"
+    ],
+    [
+     "30",
+     "3F",
+     "hair"
+    ],
+    [
+     "40",
+     "5F",
+     "skin"
+    ],
+    [
+     "60",
+     "6F",
+     "shirt"
+    ],
+    [
+     "70",
+     "7F",
+     "sash"
+    ],
+    [
+     "80",
+     "8F",
+     "fur"
+    ],
+    [
+     "90",
+     "98",
+     "hilt"
+    ],
+    [
+     "99",
+     "9F",
+     "glove"
+    ],
+    [
+     "A0",
+     "AA",
+     "steel"
+    ],
+    [
+     "AB",
+     "C5",
+     "cloth"
+    ],
+    [
+     "C6",
+     "CF",
+     "emblem"
+    ],
+    [
+     "D0",
+     "FF",
+     "white"
+    ]
+   ]
+  },
+  "bodies": [],
+  "cloth": [],
+  "points": 200,
+  "keep": {
+   "hips": 1.0,
+   "thigh": 1.0,
+   "shin": 1.0
+  },
+  "hem": 0.85,
+  "eyes": 0.45,
+  "tuck": 0.5,
+  "clear face": 0.2,
+  "face form": [
+   8,
+   0.9
+  ],
+  "soft": 0.5,
+  "spikes": 9,
+  "one with skin": [
+   "shirt"
+  ],
+  "one garment": [
+   "cloth"
+  ],
+  "leg tops": {
+   "sams64": [
+    -34,
+    -20,
+    1.5
+   ],
+   "sams64_2": [
+    -34,
+    -20,
+    1.5
+   ]
+  },
+  "metal": {
+   "sams64_2": [
+    "gold"
+   ],
+   "sams64_2:bust": [
+    "armour"
+   ],
+   "sams64": [
+    "gold"
+   ]
+  },
+  "hand plate": {
+   "sams64_2:bust": [
+    "armour"
+   ]
+  },
+  "strict": {
+   "sams64_2": [
+    {
+     "strict": 1,
+     "gap": 4,
+     "clear": 1.5,
+     "inner": 1000000000.0,
+     "stiff": 500,
+     "drag": 4,
+     "lining": 2,
+     "name": "strap",
+     "with": "strap",
+     "axis": "body",
+     "limit": [
+      [
+       -40,
+       14
+      ],
+      [
+       20,
+       14
+      ]
+     ],
+     "hits": 3,
+     "layer": 2,
+     "yield": 0,
+     "at most": 6
+    }
+   ],
+   "sams64": [
+    {
+     "strict": 1,
+     "gap": 4,
+     "clear": 1.5,
+     "inner": 1000000000.0,
+     "stiff": 500,
+     "drag": 4,
+     "lining": 2,
+     "name": "strap",
+     "with": "strap",
+     "axis": "body",
+     "limit": [
+      [
+       -40,
+       14
+      ],
+      [
+       20,
+       14
+      ]
+     ],
+     "hits": 3,
+     "layer": 2,
+     "yield": 0,
+     "at most": 6
+    }
+   ]
+  }
+ }
+}

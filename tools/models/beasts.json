@@ -122,17 +122,17 @@
    "fore3l": [0, -1, 0],
    "fore4l": [0, -1, 0],
    "hind1l": [0, -1, 0],
-   "hind2l": [0, -1, 0],
+   "hind2l": [-0.6, -0.8, 0],
    "hind4l": [0, -1, 0],
    "fore1r": [0, -1, 0],
    "fore2r": [0, -1, 0],
    "fore3r": [0, -1, 0],
    "fore4r": [0, -1, 0],
    "hind1r": [0, -1, 0],
-   "hind2r": [0, -1, 0],
+   "hind2r": [-0.6, -0.8, 0],
    "hind4r": [0, -1, 0],
-   "hind3l": [0, -1, 0],
-   "hind3r": [0, -1, 0]
+   "hind3l": [-0.6, -0.8, 0],
+   "hind3r": [-0.6, -0.8, 0]
   },
   "bend": {
    "chest": 14,
@@ -387,5 +387,6 @@
    }
   },
   "whole": ["head"]
- }
+ },
+ "poppy": {"_": "Galford's dog. cards: inks that are cloth tied round her, not part of her body.", "ramps": [["01", "0F", "scarf"], ["D0", "D4", "eyes"], ["D5", "D9", "mouth"], ["DA", "E6", "light"], ["E7", "FF", "fur"]], "cards": ["scarf"], "eyes": 0.6, "parents": {"barrel": null, "chest": "barrel", "neck": "chest", "head": "neck", "rump": "barrel", "fore1r": "chest", "fore2r": "fore1r", "fore3r": "fore2r", "fore4r": "fore3r", "fore1l": "chest", "fore2l": "fore1l", "fore3l": "fore2l", "fore4l": "fore3l", "hind1r": "rump", "hind2r": "hind1r", "hind3r": "hind2r", "hind4r": "hind3r", "hind1l": "rump", "hind2l": "hind1l", "hind3l": "hind2l", "hind4l": "hind3l", "tail1": "rump", "tail2": "tail1", "tail3": "tail2", "bow1": "chest", "bow2": "chest"}, "joints": {"barrel": [0, 0, 0], "chest": [56.6, 5.4, 0], "neck": [34.7, 3.3, 0], "head": [32.3, 29, 0], "rump": [6.4, -1.9, 0], "tail1": [-45, 6.8, 0], "tail2": [-55.2, 0, 0], "tail3": [-44.4, 0, 0], "bow1": [22.9, 28, 1], "bow2": [22.9, 28, 1], "fore1l": [23, 5.1, 24.3], "fore2l": [-18.1, -61.2, 0], "fore3l": [-1.9, -38.8, 0], "fore4l": [7, -18.4, 0], "hind1l": [-32.4, -1.9, 21.3], "hind2l": [-0.9, -54.8, -0.9], "hind3l": [-52.3, -15.4, 1.1], "hind4l": [-0.7, -37.6, 0], "fore1r": [23, 5.1, -24.3], "fore2r": [-18.1, -61.2, 0], "fore3r": [-1.9, -38.8, 0], "fore4r": [7, -18.4, 0], "hind1r": [-32.4, -1.9, -21.3], "hind2r": [-0.9, -54.8, 0.9], "hind3r": [-52.3, -15.4, -1.1], "hind4r": [-0.7, -37.6, 0]}, "slots": {"barrel": 0, "neck": 1, "fore1l": 2, "fore2l": 3, "chest": 4, "head": 5, "fore1r": 6, "fore2r": 7, "rump": 8, "hind1l": 9, "hind2l": 10, "hind3l": 11, "hind1r": 12, "hind2r": 13, "hind3r": 14, "fore3l": 15, "fore3r": 16, "hind4l": 17, "hind4r": 18, "tail1": 19, "fore4l": 20, "fore4r": 21, "tail2": 22, "tail3": 23, "bow1": 24}, "goes with": {"bow2": "bow1"}, "way": {"chest": [1, 0, 0], "neck": [1, 0.35, 0], "head": [1, 0.6, 0], "rump": [-1, 0, 0], "tail1": [-1, 0, 0], "tail2": [-1, 0, 0], "tail3": [-1, 0, 0], "fore1l": [0, -1, 0], "fore2l": [0, -1, 0], "fore3l": [0, -1, 0], "fore4l": [0, -1, 0], "hind1l": [0, -1, 0], "hind2l": [-0.6, -0.8, 0], "hind4l": [0, -1, 0], "fore1r": [0, -1, 0], "fore2r": [0, -1, 0], "fore3r": [0, -1, 0], "fore4r": [0, -1, 0], "hind1r": [0, -1, 0], "hind2r": [-0.6, -0.8, 0], "hind4r": [0, -1, 0], "hind3l": [-0.6, -0.8, 0], "hind3r": [-0.6, -0.8, 0]}, "bend": {"chest": 11.9, "neck": 10.2, "head": 6.8, "rump": 11.9, "tail1": 7.6, "tail2": 7.6, "tail3": 6.8, "fore1l": 11.9, "fore2l": 6.0, "fore3l": 4.2, "fore4l": 3.4, "hind1l": 11.9, "hind2l": 10, "hind3l": 6, "hind4l": 4.2, "fore1r": 11.9, "fore2r": 6.0, "fore3r": 4.2, "fore4r": 3.4, "hind1r": 11.9, "hind2r": 10, "hind3r": 6, "hind4r": 4.2}, "round": {"fore1l": 22, "fore1r": 22, "hind1l": 24, "hind1r": 24}, "shape": {"all": {"keep": 0.8, "points": 220}, "head": {"points": 300, "even": 6}, "chest": {"points": 250}, "fore4l": {"kind": "solid"}, "fore4r": {"kind": "solid"}, "hind4l": {"kind": "solid"}, "hind4r": {"kind": "solid"}, "bow1": {"kind": "flat"}, "bow2": {"kind": "flat"}, "hind2l": {"kind": "solid"}, "hind2r": {"kind": "solid"}, "hind3l": {"keep": 1, "points": 200}, "hind3r": {"keep": 1, "points": 200}, "fore2l": {"keep": 1, "points": 200}, "fore2r": {"keep": 1, "points": 200}, "fore3l": {"keep": 1, "points": 200}, "fore3r": {"keep": 1, "points": 200}, "hind1l": {"kind": "solid"}, "hind1r": {"kind": "solid"}}, "games": {"sams64_2": {"base": "196DEE", "parts": {"barrel": [0], "neck": [2], "head": [3, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36], "bow1": [12], "bow2": [13], "rump": [14], "fore1r": [4], "fore2r": [5], "fore3r": [6], "fore4r": [7], "fore1l": [8], "fore2l": [9], "fore3l": [10], "fore4l": [11], "chest": [1, 37, 38, 39, 40, 41, 42, 43, 44], "hind1r": [15], "hind2r": [16], "hind3r": [17], "hind4r": [18], "hind1l": [19], "hind2l": [20], "hind3l": [21], "hind4l": [22], "tail1": [23], "tail2": [24], "tail3": [25]}, "both sides": ["head", "bow1", "bow2"]}, "sams64": {"base": "25F9FD", "parts": {"barrel": [0], "neck": [2], "head": [3, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36], "bow1": [12], "bow2": [13], "rump": [14], "fore1r": [4], "fore2r": [5], "fore3r": [6], "fore4r": [7], "fore1l": [8], "fore2l": [9], "fore3l": [10], "fore4l": [11], "chest": [1, 37, 38, 39, 40, 41, 42, 43, 44], "hind1r": [18], "hind2r": [19], "hind3r": [20], "hind4r": [21], "hind1l": [22], "hind2l": [23], "hind3l": [24], "hind4l": [25], "tail1": [15], "tail2": [16], "tail3": [17]}, "both sides": ["head", "bow1", "bow2"]}}, "soft fur": 0.3, "whole": ["head", "fore4l", "fore4r", "hind4l", "hind4r"]}
 }

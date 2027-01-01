@@ -68,6 +68,8 @@ ID3D11DepthStencilState* g_dss_3d = nullptr;  ID3D11DepthStencilState* g_dss_off
 ID3D11DepthStencilState* g_dss_3d_blend = nullptr;   // translucent triangles (now the same as g_dss_3d unless SAMS_BLEND_NODEPTH)
 float g_hd_wide = 1.0f;   // the last frame's widescreen factor (hd3d_wide_factor)
 ID3D11BlendState* g_bs_off = nullptr;
+ID3D11BlendState* g_bs_none = nullptr, *g_bs_half = nullptr;     // a figure that is half see-through: first only how far he is, then half of him over the 3D there
+ID3D11DepthStencilState* g_dss_same = nullptr;                   // (only what lies just there: his near side, nothing inside him)
 ID3D11BlendState* g_bs_3dblend = nullptr;   // translucent triangles: "over" (half of the 3D there; alpha 0.5 over empty)
 bool mame_blend() { static const bool on = getenv("BURIKI_MAME_BLEND_DEPTH") != nullptr; return on; }
 ID3D11SamplerState* g_samp_point = nullptr;  ID3D11SamplerState* g_samp_linear = nullptr;
@@ -346,7 +348,7 @@ cbuffer M : register(b1) {
     float4 palnow, palref;                   // his palette's mean colour now, and usually (models3d.h); palnow.w: 1 = they differ
     float4 add3d;                         // the fade; w: 1 = holes where alpha < 0.5; 2 = drawn, a chart of flat colours
                                           // (alpha: how much lighter or darker it is drawn), 3 = a picture so made, 4 = ink strokes (alpha: where there is any)
-    float4 keep[16], hue[16], lift[16];              // areas that follow the game's palette; keep[0].w: 1 = there are any; hue[0-2].w: the skin's mean colour; keep[1].w: 1 = a head
+    float4 keep[16], hue[16], lift[16];              // areas that follow the game's palette; keep[0].w: 1 = there are any; hue[0-2].w: the skin's mean colour; keep[1].w: 1 = a head; keep[2].w: which are metal (bits)
 };
 Texture2D<float4> skin : register(t2);
 Texture2D<float4> area0 : register(t3);
@@ -376,7 +378,31 @@ MO vsmodel(MI i) {
     o.l = (to.xyz + 0.35 * (centre.xyz - e)) * 100.0;
     return o;
 }
+static float leather = 0, silk = 0;              // (and how much is either of these)
+static float metal = 0;                        // how much of what base() gave is metal (not where it is painted black, as inside a guard)
+// Metal, drawn as ink and paint have it: a hard bright streak where it mirrors the light, a dark one beside it, where it mirrors
+// the ground, and a thinner gleam towards its far edge. They move over it as it turns.
+float3 sheen(float3 c, float3 N, float3 L) {
+    const float3 H = normalize((L + float3(0, 0, 1.2)) * float3(1, 0.45, 1));      // (a long streak down a shin)
+    const float s = dot(N, H), aa = clamp(fwidth(s), 0.004, 0.06);
+    #define BAND(a, b) (smoothstep((a) - aa, (a) + aa, s) * (1 - smoothstep((b) - aa, (b) + aa, s)))
+    float3 q = c * lerp(1.0, 0.50, BAND(0.52, 0.74));
+    q = lerp(q, saturate(c * 1.25 + 0.06), BAND(0.18, 0.30) * 0.8);
+    q = lerp(q, saturate(c * 1.45 + 0.20), smoothstep(0.945 - aa, 0.945 + aa, s));
+    return lerp(c, q, metal);
+}
+// Black leather, softly polished: a mild cool gleam with a soft edge where it mirrors the light, and a faint one along its rim.
+// Silk: no edges at all, a broad glow of its own colour that runs over the folds, and paler where it turns away.
+float3 cloths(float3 c, float3 N, float3 L) {
+    const float s = dot(N, normalize((L + float3(0, 0, 1.2)) * float3(1, 0.6, 1))), lit = smoothstep(-0.25, 0.35, dot(N, L)), away = 1 - abs(N.z);
+    const float3 cool = float3(0.90, 0.95, 1.08), own = c / max(max(c.r, max(c.g, c.b)), 0.02);
+    c += leather * lit * cool * (0.085 * smoothstep(0.70, 0.92, s) + 0.15 * smoothstep(0.935, 0.975, s) + 0.07 * smoothstep(0.55, 0.85, away));
+    const float glow = pow(saturate(s), 7);
+    c += silk * (lit * glow * (0.30 * c + 0.13 * lerp(own, 1, 0.35)) + (0.25 + 0.75 * lit) * 0.13 * pow(away, 2.5) * lerp(own, 1, 0.5));
+    return saturate(c);
+}
 float3 base(MO i, bool banded = false) {
+    metal = leather = silk = 0;
     const float k = add3d.w > 1.5 && add3d.w < 2.5 ? 0 : 1;        // (a chart of colours: no blending)
     const float2 gx = ddx(i.uv) * k, gy = ddy(i.uv) * k;
     float4 t = skin.SampleGrad(samp, i.uv, gx, gy);
@@ -387,7 +413,8 @@ float3 base(MO i, bool banded = false) {
         float4 a[4] = {area0.SampleGrad(samp, i.uv, gx, gy), area1.SampleGrad(samp, i.uv, gx, gy), area2.SampleGrad(samp, i.uv, gx, gy), area3.SampleGrad(samp, i.uv, gx, gy)};
         if (dot(i.n, i.n) < 0.7) t.rgb = lerp(t.rgb, float3(hue[0].w, hue[1].w, hue[2].w), a[0].r * smoothstep(0.62, 0.32, length(i.n)));      // (a seam in his skin)
         float top = max(t.r, max(t.g, t.b));
-        [unroll] for (int k = 0; k < 16; k++) { float m = a[k / 4][k % 4]; own += m * saturate(t.rgb * keep[k].rgb + top * hue[k].rgb + lift[k].rgb); rest -= m; }
+        const uint shiny = (uint)(keep[2].w + 0.5), hide = (uint)(keep[3].w + 0.5), fine = (uint)(keep[4].w + 0.5);
+        [unroll] for (int k = 0; k < 16; k++) { float m = a[k / 4][k % 4]; if (shiny >> k & 1u) metal += m * smoothstep(0.09, 0.20, top); if (hide >> k & 1u) leather += m; if (fine >> k & 1u) silk += m; own += m * saturate(t.rgb * keep[k].rgb + top * hue[k].rgb + lift[k].rgb); rest -= m; }
         rest = saturate(rest);
     }
     if (palnow.w > 0.5) {                    // recoloured: as much brighter or darker; another hue replaces the model's own
@@ -417,7 +444,7 @@ PO drawn(MO i, float3 c) {
     q = lerp(q, mid, smoothstep(-0.38 - aa, -0.38 + aa, d));
     q = lerp(q, c, smoothstep(0.12 - aa, 0.12 + aa, d));
     o.c = float4(tinge(saturate(q), N, i.pos.xy, 1), 1);
-    o.g = float4(N.xy, i.iw, (dot(i.n, i.n) < 0.69 ? 2.75 : keep[1].w > 0.5 ? 2.6 : 2.5) + mwho);     // (short normals: skin that goes on into the next part)
+    o.g = float4(N.xy, i.iw, (dot(i.n, i.n) < 0.69 ? 2.75 : keep[1].w > 0.5 ? 2.6 : 2.5) + mwho + keep[5].w);     // (short normals: skin that goes on into the next part)
     return o;
 }
 PO psmodelcel(MO i) {
@@ -430,8 +457,10 @@ PO psmodelcel(MO i) {
     float d = dot(N, L), aa = clamp(fwidth(d), 0.01, 0.15);
     float on = smoothstep(0.12 - aa, 0.12 + aa, d), hi = smoothstep(0.80 - aa, 0.80 + aa, d), top = 0.2353 * centre.w;
     c = saturate(lerp(c * float3(0.64, 0.63, 0.72) + top * 0.05, c + top * 0.45, on) + top * 0.45 * hi);
+    const float3 shiny = sheen(c, N, L); if (metal > 0.01) c = shiny;
+    const float3 soft = cloths(c, N, L); if (leather + silk > 0.01) c = soft;
     o.c = float4(tinge(c, N, i.pos.xy, 1), 1);
-    o.g = float4(N.xy, i.iw, (keep[1].w > 0.5 && dot(i.n, i.n) > 0.69 ? 2.125 : 2.0) + mwho);     // (a head, but for its throat)
+    o.g = float4(N.xy, i.iw, (keep[1].w > 0.5 && dot(i.n, i.n) > 0.69 ? 2.125 : 2.0) + mwho + keep[5].w);     // (a head, but for its throat)
     return o;
 }
 )";
@@ -485,7 +514,7 @@ float4 psink(float4 pos : SV_Position) : SV_Target {
                     float2 nd = max(abs(a.xy - c.xy), abs(b.xy - c.xy));
                     if (!one) v = max(v, 0.6 * smoothstep(0.75, 1.0, max(nd.x, nd.y)));   // a sharp fold
                 }
-                e = max(e, v);
+                e = max(e, m.w > 7.5 ? v * 0.55 : v);             // (half see-through: so are his lines)
             }
         }
         ink += thin ? 0 : e;
@@ -692,6 +721,7 @@ void release_all() {
     for (auto& l : g_up_rtv) for (auto& t : l) release(t);
     for (auto& l : g_up_srv) for (auto& t : l) release(t);
     release(g_vb); g_vb_cap = 0; release(g_cb); release(g_rs); release(g_rs_side[0]); release(g_rs_side[1]); release(g_dss_3d); release(g_dss_off); release(g_dss_3d_blend);
+    release(g_bs_none); release(g_bs_half); release(g_dss_same);
     release(g_bs_off); release(g_bs_3dblend); release(g_samp_point); release(g_samp_linear); release(g_samp_linear_clamp);
     g_dev = nullptr; g_ctx = nullptr;
 }
@@ -771,6 +801,20 @@ bool init_once() {
     bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE; bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
     bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
     if (FAILED(g_dev->CreateBlendState(&bd, &g_bs_3dblend))) return false;
+    {
+        D3D11_BLEND_DESC h = bd;
+        h.IndependentBlendEnable = TRUE;
+        h.RenderTarget[0].SrcBlend = h.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_BLEND_FACTOR;
+        h.RenderTarget[0].DestBlend = h.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_BLEND_FACTOR;
+        h.RenderTarget[1] = h.RenderTarget[0]; h.RenderTarget[1].BlendEnable = FALSE;
+        if (FAILED(g_dev->CreateBlendState(&h, &g_bs_half))) return false;
+        h.RenderTarget[0].BlendEnable = FALSE;
+        h.RenderTarget[0].RenderTargetWriteMask = h.RenderTarget[1].RenderTargetWriteMask = 0;
+        if (FAILED(g_dev->CreateBlendState(&h, &g_bs_none))) return false;
+        D3D11_DEPTH_STENCIL_DESC s = {};
+        s.DepthEnable = TRUE; s.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO; s.DepthFunc = D3D11_COMPARISON_EQUAL;
+        if (FAILED(g_dev->CreateDepthStencilState(&s, &g_dss_same))) return false;
+    }
     D3D11_SAMPLER_DESC sd = {};
     sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -1196,6 +1240,9 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
                 if (std::abs(p.pal[c] - p.pal_ref[c]) > 0.01f) mc.pal[3] = 1;
             }
             for (int a = 0; a < MODEL_AREAS; a++) for (int c = 0; c < 3; c++) { mc.keep[a][c] = p.keep[a][c]; mc.hue[a][c] = p.hue[a][c]; mc.lift[a][c] = p.lift[a][c]; }
+            mc.keep[2][3] = (float)(p.model->metal & 0xffff); mc.keep[3][3] = (float)(p.model->leather & 0xffff); mc.keep[4][3] = (float)(p.model->silk & 0xffff);
+            const bool ghost = p.seen_through * 2 > p.tris;
+            mc.keep[5][3] = ghost ? 8.0f : 0.0f;
             ID3D11ShaderResourceView* const none = nullptr;
             const bool cloth = p.drift && g->drift && SUCCEEDED(g_ctx->Map(g->drift, 0, D3D11_MAP_WRITE_DISCARD, 0, &m));
             if (cloth) { memcpy(m.pData, p.drift, p.model->cloth.size() * 32); g_ctx->Unmap(g->drift, 0); }
@@ -1230,11 +1277,17 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
             const float (*bm)[3] = p.bone[MB_HIPS];
             const float turn = (bm[0][0] * (bm[1][1] * bm[2][2] - bm[1][2] * bm[2][1]) - bm[0][1] * (bm[1][0] * bm[2][2] - bm[1][2] * bm[2][0]) + bm[0][2] * (bm[1][0] * bm[2][1] - bm[1][1] * bm[2][0])) * p.proj[0] * p.proj[5];
             const size_t look_no = std::min<size_t>(std::max(p.set, 1) - 1, p.model->looks - 1), look = p.model->tex.size() / p.model->looks * look_no;
+            for (int pass = ghost ? 0 : 1; pass < 2; pass++) {
+            if (ghost) {
+                const float half[4] = {0.5f, 0.5f, 0.5f, 0.5f};
+                g_ctx->OMSetDepthStencilState(pass ? g_dss_same : g_dss_3d, 0);
+                g_ctx->OMSetBlendState(pass ? g_bs_half : g_bs_none, half, 0xffffffff);
+            }
             for (const ModelSection& sec : p.model->sections) {
                 g_ctx->RSSetState(sec.flags & 64 ? g_rs_side[turn < 0] : g_rs);
                 if (const uint32_t seen = sec.flags >> 16 & 7; seen && seen != (aside ? 2u : lefty ? 1u : 3u) && seen != (lefty ? 4u : 5u) && seen != (aside ? lefty ? 6u : 7u : 0u)) continue;
                 const int face = (int)(sec.flags >> 8 & 0xff);
-                if (face && (face < 49 ? face - 1 != p.face : face < 64 ? face - 49 != p.hips : face < 160 ? face - 64 != p.hand[0] : face - 160 != p.hand[1])) continue;
+                if (face && (face < 49 ? face - 1 != p.face : face < 64 ? face - 49 != (sec.flags >> 24 & 31 ? p.shape[std::min<uint32_t>((sec.flags >> 24 & 31) - 1, MB_COUNT - 1)] : p.hips) : face < 160 ? face - 64 != p.hand[0] : face - 160 != p.hand[1])) continue;
                 mc.add3d[3] = (sec.flags & 2) ? ((sec.flags & 1) ? 4.0f : (sec.flags & 4) ? 3.0f : 2.0f) : (sec.flags & 1) ? 1.0f : 0.0f;
                 const bool areas = p.set && sec.tex >= 0 && g->area[sec.tex * 4];
                 mc.keep[0][3] = areas ? 1.0f : 0.0f;
@@ -1245,6 +1298,7 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
                 for (int a = 0; a < 4 && areas; a++) t[a < 3 ? a + 1 : 5] = g->area[sec.tex * 4 + a];      // (t6 is the clothes' drift)
                 g_ctx->PSSetShaderResources(2, 6, t);
                 g_ctx->DrawIndexed(sec.count, sec.first, 0);
+            }
             }
             ID3D11ShaderResourceView* no[6] = {};
             g_ctx->PSSetShaderResources(2, 6, no);

@@ -1,0 +1,402 @@
+{
+ "_": "remaster.py's settings for Hanma: see galford.json and kazuki.json.",
+ "remaster": {
+  "ramps": {
+   "sams64_2": [
+    [
+     "01",
+     "17",
+     "skin"
+    ],
+    [
+     "18",
+     "2F",
+     "coat"
+    ],
+    [
+     "30",
+     "4F",
+     "trousers"
+    ],
+    [
+     "50",
+     "54",
+     "crest"
+    ],
+    [
+     "55",
+     "5F",
+     "mark"
+    ],
+    [
+     "60",
+     "6F",
+     "sleeve"
+    ],
+    [
+     "70",
+     "7F",
+     "belt"
+    ],
+    [
+     "80",
+     "8F",
+     "wraps"
+    ],
+    [
+     "90",
+     "9F",
+     "wood"
+    ],
+    [
+     "A0",
+     "AF",
+     "hair"
+    ],
+    [
+     "B0",
+     "BF",
+     "glove"
+    ],
+    [
+     "C0",
+     "CF",
+     "gold"
+    ],
+    [
+     "D0",
+     "DF",
+     "steel"
+    ],
+    [
+     "E0",
+     "EF",
+     "cord"
+    ],
+    [
+     "F0",
+     "FA",
+     "eyes"
+    ],
+    [
+     "FB",
+     "FF",
+     "red"
+    ]
+   ],
+   "sams64": "sams64_2",
+   "sams64_2:bust": [
+    [
+     "01",
+     "17",
+     "skin"
+    ],
+    [
+     "18",
+     "1F",
+     "trim"
+    ],
+    [
+     "20",
+     "2F",
+     "purple"
+    ],
+    [
+     "30",
+     "4F",
+     "trousers"
+    ],
+    [
+     "50",
+     "6F",
+     "steel"
+    ],
+    [
+     "70",
+     "8F",
+     "iron"
+    ],
+    [
+     "90",
+     "AF",
+     "gold"
+    ],
+    [
+     "B0",
+     "B7",
+     "red"
+    ],
+    [
+     "B8",
+     "BF",
+     "blue"
+    ],
+    [
+     "C0",
+     "CF",
+     "crest"
+    ],
+    [
+     "D0",
+     "FF",
+     "wood"
+    ]
+   ]
+  },
+  "bodies": [],
+  "cloth": [],
+  "points": 200,
+  "keep": {
+   "hips": 1.0,
+   "thigh": 1.0,
+   "shin": 1.0,
+   "sams64_2:bust": {
+    "hips": 1.0,
+    "thigh": 1.0,
+    "shin": 1.0,
+    "chest": 1.0,
+    "forearm": 1.0,
+    "foot": 1.0,
+    "upperarm": 1.0,
+    "head": 0.6
+   }
+  },
+  "straight": {
+   "thigh": 0.7,
+   "hips": 0.6
+  },
+  "hem": 0.85,
+  "eyes": 0.45,
+  "clear face": 0.1,
+  "face form": [
+   8,
+   0.9
+  ],
+  "soft": 0.5,
+  "one garment": [
+   "trousers"
+  ],
+  "leg tops": {},
+  "metal": {
+   "sams64_2": [
+    "gold",
+    "steel"
+   ],
+   "sams64": [
+    "gold",
+    "steel"
+   ],
+   "sams64_2:bust": [
+    "steel",
+    "iron",
+    "gold",
+    "trim"
+   ]
+  },
+  "loose fingers": {
+   "sams64_2": [
+    5,
+    17,
+    19,
+    21,
+    31
+   ],
+   "sams64": [
+    16,
+    17,
+    19,
+    21,
+    31
+   ],
+   "sams64_2:bust": [
+    5,
+    8,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    29,
+    48,
+    41,
+    42,
+    43,
+    44,
+    45,
+    46
+   ]
+  },
+  "hand plate": {
+   "sams64_2": [
+    "gold",
+    "steel"
+   ],
+   "sams64": [
+    "gold",
+    "steel"
+   ]
+  },
+  "things": {
+   "forearm_r": [
+    "wood",
+    "steel",
+    "gold",
+    "red"
+   ],
+   "chest": [
+    "wood",
+    "steel",
+    "iron",
+    "small"
+   ]
+  },
+  "rigid": {
+   "sams64_2": {
+    "forearm_r": [
+     "skin",
+     "coat",
+     "trousers",
+     "crest",
+     "mark",
+     "sleeve",
+     "belt",
+     "wraps",
+     "wood",
+     "hair",
+     "glove",
+     "gold",
+     "steel",
+     "cord",
+     "eyes",
+     "red"
+    ],
+    "forearm": [
+     "gold",
+     "steel"
+    ]
+   },
+   "sams64": {
+    "forearm_r": [
+     "skin",
+     "coat",
+     "trousers",
+     "crest",
+     "mark",
+     "sleeve",
+     "belt",
+     "wraps",
+     "wood",
+     "hair",
+     "glove",
+     "gold",
+     "steel",
+     "cord",
+     "eyes",
+     "red"
+    ],
+    "forearm": [
+     "gold",
+     "steel"
+    ]
+   },
+   "sams64_2:bust": {
+    "forearm": [
+     "skin",
+     "trim",
+     "purple",
+     "trousers",
+     "steel",
+     "iron",
+     "gold",
+     "red",
+     "blue",
+     "crest",
+     "wood"
+    ],
+    "foot": [
+     "skin",
+     "trim",
+     "purple",
+     "trousers",
+     "steel",
+     "iron",
+     "gold",
+     "red",
+     "blue",
+     "crest",
+     "wood"
+    ],
+    "hand": [
+     "skin",
+     "trim",
+     "purple",
+     "trousers",
+     "steel",
+     "iron",
+     "gold",
+     "red",
+     "blue",
+     "crest",
+     "wood"
+    ],
+    "head": [
+     "skin",
+     "trim",
+     "purple",
+     "trousers",
+     "steel",
+     "iron",
+     "gold",
+     "red",
+     "blue",
+     "crest",
+     "wood"
+    ],
+    "chest": [
+     "skin",
+     "trim",
+     "purple",
+     "trousers",
+     "steel",
+     "iron",
+     "gold",
+     "red",
+     "blue",
+     "crest",
+     "wood"
+    ],
+    "upperarm": [
+     "skin",
+     "trim",
+     "purple",
+     "trousers",
+     "steel",
+     "iron",
+     "gold",
+     "red",
+     "blue",
+     "crest",
+     "wood"
+    ]
+   }
+  },
+  "floor": {
+   "sams64_2:bust": {
+    "upperarm": -20
+   }
+  },
+  "split": {
+   "shin": [
+    "wraps"
+   ]
+  },
+  "crisp": {
+   "wood": 330,
+   "steel": 330,
+   "belt": 330
+  },
+  "crisp whole": 1,
+  "strict": {}
+ }
+}

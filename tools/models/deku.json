@@ -1,0 +1,287 @@
+{
+ "_": "remaster.py's settings for deku: see gandara.json.",
+ "remaster": {
+  "bodies": [],
+  "cloth": [],
+  "points": 200,
+  "keep": {
+   "hips": 1.0,
+   "thigh": 1.0,
+   "shin": 1.0,
+   "chest": 1.0,
+   "upperarm": 1.0,
+   "forearm_r": 0.5,
+   "forearm": 1.0,
+   "foot": 0.9,
+   "head": 0.8
+  },
+  "straight": {
+   "hips": 0.6
+  },
+  "hem": 0.85,
+  "eyes": 0.5,
+  "clear face": 0.1,
+  "face form": [
+   8,
+   0.9
+  ],
+  "soft": 0.5,
+  "leg tops": {},
+  "metal": {
+   "sams64": [
+    "iron"
+   ]
+  },
+  "strict": {},
+  "ramps": {
+   "sams64": [
+    [
+     "01",
+     "1E",
+     "blade"
+    ],
+    [
+     "1F",
+     "3F",
+     "blade"
+    ],
+    [
+     "40",
+     "4F",
+     "blade"
+    ],
+    [
+     "50",
+     "5F",
+     "blade"
+    ],
+    [
+     "60",
+     "6F",
+     "thread"
+    ],
+    [
+     "70",
+     "7F",
+     "eyes"
+    ],
+    [
+     "80",
+     "8F",
+     "orb"
+    ],
+    [
+     "90",
+     "BF",
+     "skin"
+    ],
+    [
+     "C0",
+     "EF",
+     "cloth"
+    ],
+    [
+     "F0",
+     "FF",
+     "iron"
+    ]
+   ]
+  },
+  "crisp": {
+   "iron": 330
+  },
+  "forged": {
+   "sams64": [
+    "held",
+    "forearm",
+    "shin"
+   ]
+  },
+  "one garment": [
+   "cloth"
+  ],
+  "things": {
+   "hips": [
+    "iron"
+   ],
+   "shin": [
+    "apart"
+   ],
+   "forearm_r": [
+    "apart"
+   ],
+   "upperarm_r": [
+    "apart"
+   ]
+  },
+  "sculpt": {
+   "sams64": {
+    "3": [
+     {
+      "axis": "y",
+      "mid": [
+       0,
+       0
+      ],
+      "seams": [
+       {
+        "at": [
+         [
+          0,
+          -33.3
+         ],
+         [
+          30,
+          -33
+         ],
+         [
+          60,
+          -31
+         ],
+         [
+          80,
+          -30.5
+         ],
+         [
+          100,
+          -31.5
+         ],
+         [
+          130,
+          -33
+         ],
+         [
+          150,
+          -33.7
+         ],
+         [
+          200,
+          -33.3
+         ],
+         [
+          250,
+          -33.3
+         ],
+         [
+          300,
+          -33.3
+         ],
+         [
+          360,
+          -33.3
+         ]
+        ],
+        "deep": 1.6,
+        "wide": 2.6
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "hardware": {
+   "sams64": {
+    "3": [
+     {
+      "axis": "y",
+      "mid": [
+       0,
+       0
+      ],
+      "things": [
+       {
+        "kind": "stitch",
+        "at": [
+         [
+          0,
+          -33.3
+         ],
+         [
+          30,
+          -33
+         ],
+         [
+          60,
+          -31
+         ],
+         [
+          80,
+          -30.5
+         ],
+         [
+          100,
+          -31.5
+         ],
+         [
+          130,
+          -33
+         ],
+         [
+          150,
+          -33.7
+         ],
+         [
+          200,
+          -33.3
+         ],
+         [
+          250,
+          -33.3
+         ],
+         [
+          300,
+          -33.3
+         ],
+         [
+          360,
+          -33.3
+         ]
+        ],
+        "wide": 7,
+        "every": 10,
+        "r": 0.7
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "hardware inks": {
+   "sams64": {
+    "thread": [
+     106,
+     111
+    ],
+    "trim": [
+     240,
+     255
+    ]
+   }
+  },
+  "hakama": {
+   "of": [
+    "cloth"
+   ],
+   "not": [
+    "iron"
+   ],
+   "seat": 0,
+   "top": 9,
+   "ax": 0,
+   "az": 21,
+   "even": [
+    2.2,
+    2.5
+   ],
+   "own light": 1
+  },
+  "rigid": {
+   "sams64": {
+    "upperarm": [
+     "orb",
+     "eyes"
+    ]
+   }
+  }
+ }
+}

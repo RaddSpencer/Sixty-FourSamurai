@@ -48,16 +48,35 @@ def main():
         if len(looks) > 1: print(f'  {n}: {len(looks)} different'); assert n in ('head', 'chest')
         if len(looks) == 1: todo[-1] = (*todo[-1][:5], -1)
     made = []
+    def cloth_of(u, page):                                                # the triangles of a part that are cloth tied round it (inks in "cards"): flat, whatever it is
+        e = np.zeros(len(u), int)
+        for g in np.unique(page): P = np.asarray(Image.open(glob.glob(f'{o.parts}/tex_{g:X}_pal*_8.png')[0])); s = page == g; q = np.round(u[s].mean(1)).astype(int) % 1024; e[s] = P[q[:, 1], q[:, 0]]
+        return np.any([(e >= x) & (e <= y) for x, y, m in R.RAMPS if m in B.get('cards', [])] or [np.zeros(len(u), bool)], 0)
+    split = []
     for n, i, c, u, page, k in todo:
+        q = cloth_of(u, page)
+        for s, card in ((~q, False), (q, True)):
+            if s.any(): split.append((n, i, c[s], u[s], page[s], k, card))
+    for n, i, c, u, page, k, card in split:
         x = {**B['shape'].get('all', {}), **B['shape'].get(n.rstrip('0123456789lr') if n not in B['shape'] else n, {})}
+        if card: x = {**x, 'kind': 'flat'}
         p, nn, t, uv, of, _ = flat(c, u, o.steps, x['kind'] == 'solid') if x.get('kind') in ('flat', 'solid') else R.rounded(c, u, o.steps, x.get('keep', .8), .6 if x.get('kind') != 'thing' else .15, x.get('kind', ''), points=x.get('points', 220))
-        nn = nn if x.get('kind') in ('thing', 'flat', 'solid') else R.broad(nn, t, x.get('even', 12)); made.append([p + at[n], nn, t, uv, page[of], n, k])
+        nn = nn if x.get('kind') in ('thing', 'flat', 'solid') else R.broad(nn, t, x.get('even', 12)); made.append([p + at[n], nn, t, uv, page[of], n, k, card])
+    # cloth lies on the rounded body, not in it
+    for m in made:
+        if not m[7]: continue
+        near_ = [q for q in made if not q[7] and q[6] <= 0 and q[5] in {m[5], *[x for x in parent if parent[x] == m[5]]}]; p0 = m[0].copy(); e = np.concatenate([m[2][:, [0, 1]], m[2][:, [1, 2]], m[2][:, [2, 0]]]); many = np.bincount(e.ravel(), minlength=len(p0))[:, None]
+        for turn in range(8):
+            for q in near_:
+                out = q[1] * np.sign(((q[0] - q[0].mean(0)) * q[1]).sum()); d, k = R.nearest(m[0], q[0], 30); deep = ((m[0] - q[0][k]) * out[k]).sum(1); push = np.clip(2.5 - deep, 0, 12) * (d < 29); m[0] += out[k] * push[:, None]
+            if turn < 6: far_ = m[0] - p0; a_ = np.zeros_like(p0); np.add.at(a_, e[:, 0], far_[e[:, 1]]); np.add.at(a_, e[:, 1], far_[e[:, 0]]); m[0] = p0 + .5 * far_ + .5 * a_ / many
+        m[1] = norm(m[1])
     # where a part goes on into the next: no line between them, and lit alike
     near_of = lambda n: {parent[n], *[m for m in parent if parent[m] == n]} - {None}; marks = []; N = [m[1].copy() for m in made]
     for i, m in enumerate(made):
         mark = np.zeros(len(m[0]))
         for j, q in enumerate(made):
-            if q[5] not in near_of(m[5]) or q[6] > 0: continue
+            if q[5] not in near_of(m[5]) or q[6] > 0 or q[7] or m[7]: continue
             d, k = R.nearest(m[0], q[0], 14); mark = np.maximum(mark, .5 - .5 * step(d, 6, 12)); same = (m[1] * q[1][k]).sum(1); f = .5 * (1 - step(d, 0, 9)) * step(same, 0, .5); N[i] = norm(N[i] * (1 - f)[:, None] + q[1][k] * f[:, None])
         marks.append(mark)
     def weights(p, n):
@@ -77,12 +96,14 @@ def main():
         for r, (_, _, name) in enumerate(R.RAMPS): A[..., AREAS.index(name)] = np.maximum(A[..., AREAS.index(name)], (m[..., r] * 255 + .5).astype('u1'))
         pics.append((T, A)); print(f'  page {g:X}: {T.shape[1]} x {T.shape[0]}')
     VT = np.dtype([('p', '<f4', 3), ('n', '<f4', 3), ('uv', '<f4', 2), ('b', 'u1', 4), ('w', 'u1', 4)]); V, I, secs = [], [], []; nv = ni = 0
-    for (p, _, t, u, page, n, k), nn, one in zip(made, N, marks):
-        W = weights(p, n); look = 0 if k < 0 else k + (1 if n == 'head' else 64)
+    for (p, _, t, u, page, n, k, card), nn, one in zip(made, N, marks):
+        W = weights(p, n)
+        if card and n not in B.get('goes with', {}): W[:] = 0; W[:, slot[n]] = 1      # (hangs from it, and doesn't bend with its neighbours)
+        look = 0 if k < 0 else k + (1 if n == 'head' else 64)
         for g in np.unique(page):
             s = page == g; (lo, hi), tt, uu = boxes[g], t[s], u[s]; key = np.c_[tt.ravel(), np.round(uu.reshape(-1, 2) * 64)].astype(int); _, first, back = np.unique(key, axis=0, return_index=True, return_inverse=True); v = tt.ravel()[first]
             q = np.zeros(len(v), VT); q['p'] = p[v] / UNIT; q['n'] = norm(nn[v]) * (1 - .7 * one[v, None]); q['uv'] = (uu.reshape(-1, 2)[first] - lo) / (hi - lo); o4 = np.argsort(-W[v], 1)[:, :4]; w4 = np.take_along_axis(W[v], o4, 1); w4 = np.floor(255 * w4 / w4.sum(1, keepdims=True)).astype(int); w4[:, 0] += 255 - w4.sum(1); q['b'], q['w'] = o4, w4
-            V.append(q); I.append(back.reshape(-1) + nv); secs.append((page_no.index(g), (161 if n in G.get('both sides', []) else 225) | look << 8, ni, tt.size)); nv += len(q); ni += tt.size
+            V.append(q); I.append(back.reshape(-1) + nv); secs.append((page_no.index(g), (161 if card or n in G.get('both sides', []) else 225) | look << 8, ni, tt.size)); nv += len(q); ni += tt.size
     V, I = np.concatenate(V), np.concatenate(I).astype('<u4'); lohi = [next(((x, y) for x, y, m in R.RAMPS if m == n), (1, 0)) if n else (1, 0) for n in AREAS]; J = np.zeros((30, 3))
     for n, s in slot.items(): J[s] = at[n]
     game = o.game.encode()

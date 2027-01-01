@@ -53,6 +53,7 @@ class Net:
 
 
 SPIKES = [0]                                                             # how far down a spike of hair its own length is given back ("spikes")
+TAME = [0]                                                               # no point moves further than this part of its shortest edge ("tame"; 0: as it comes)
 HEM = [.55]                                                              # how flat a trouser hem may turn under and still be an edge (a fighter's own: "hem")
 def edges_of(p, t, kind):
     """The edges that stay edges. kind: '' none; 'cloth' the rims of what hangs, where it folds back into its lining or has a flat lid; 'thing' every clear one; 'face' the strongest, at first only (nose, jaw)"""
@@ -115,10 +116,21 @@ def rounded(c, uv, steps=3, keep=.8, grid=.6, kind='', relief=None, square=None,
     q = p.copy()
     for _ in range(12): q += .7 * (p - fine(q)[:len(p)])
     q = p + keep * (q - p); r = fine(q)
+    if kind == 'thing' and LONG[0]:                                       # (a pole or a blade that is part of a hand: round across, but nothing on it slides along it)
+        g = connected(tt)
+        for z in np.unique(g):
+            v = np.unique(tt[g == z]); a_ = np.linalg.svd(first_[v] - first_[v].mean(0), full_matrices=False)[2][0]
+            if np.ptp(first_[v] @ a_) > 40: r[v] -= ((r[v] - first_[v]) @ a_)[:, None] * a_
     if kind in ('face', 'skin'):                                          # only outwards and inwards: what is painted on it stays where it was painted
         flat = p
         for f in nets: flat = np.concatenate([flat, flat[f.e].mean(1)])
         out = broad(normals(r, tt), tt, 6 if kind == 'face' else 2); r = flat + ((r - flat) * out).sum(1, keepdims=True) * out
+        if TAME[0]:                                                       # (no point further than a part of its shortest edge: a tiny blunt end on long faces would balloon)
+            e_ = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]); far = np.full(len(p), np.inf); w__ = np.linalg.norm(p[e_[:, 0]] - p[e_[:, 1]], axis=1)
+            for k_ in (0, 1): np.minimum.at(far, e_[:, k_], w__)
+            far = np.where(np.isfinite(far), far, 0)[:, None]
+            for f in nets: far = np.concatenate([far, far[f.e].min(1)])
+            d = r - flat; r = flat + d * np.minimum(1, TAME[0] * far / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9))
         if kind == 'face':                                                # (what little is left of the folds)
             e = nets[-1].e; e = np.concatenate([np.c_[nets[-1].e[:, 0], len(flat) - len(e) + np.arange(len(e))], np.c_[nets[-1].e[:, 1], len(flat) - len(e) + np.arange(len(e))]]); k = np.maximum(np.bincount(e.ravel(), minlength=len(r)), 1)[:, None]
             for _ in range(2): z = np.zeros_like(r); np.add.at(z, e[:, 0], r[e[:, 1]]); np.add.at(z, e[:, 1], r[e[:, 0]]); d = z / k - r; r = r + .5 * (d * out).sum(1, keepdims=True) * out
@@ -280,6 +292,10 @@ CALM = [0, None]                                                               #
 EYES = [.46]                                                             # how soft the edges in an eye are, in texels (a fighter's own: "eyes")
 
 
+LONG = [0]                                                               # whether what is being rounded is a weapon that is part of a hand
+EVEN = {}                                                                # areas with hardly any steps of tone: how much (a fighter's own: "even")
+
+
 def redraw(idx, pal, k, tones=7, soft=None, crisp=.75):
     """Indexed picture -> colours k times as large, how much each ramp has there, and where there is anything"""
     fine = EYES[0]; soft = soft or SOFT[0]; there = idx > 0; solid = step(up(there[..., None].astype(np.float32), k, soft)[..., 0], .5 - .055, .5 + .055); idx, _ = fill(np.where(there, idx, 1), there, 12) if there.any() else (idx, 0)
@@ -292,8 +308,11 @@ def redraw(idx, pal, k, tones=7, soft=None, crisp=.75):
     for r, (a, b, _) in enumerate(RAMPS):
         on = one[..., r] > 0
         if not on.any(): continue
-        seg = pal[a:b + 1].astype(np.float32); y = seg @ np.float32([.3, .59, .11]); v, _ = fill(np.where(on, idx.astype(np.float32) - a, 0), on, 6); v = up(v[..., None], k, fine if RAMPS[r][2] == 'eyes' or RAMPS[r][2] in FINE else soft)[..., 0]
-        n = tones if b - a > 20 else max(3, tones - 2); span = (b - a + 1) / n; q = v / span; i = np.floor(q); q = (i + step(q - i, .5 - .16, .5 + .16) * 1. ) * span; v = v + crisp * (q - v); v = np.clip(v, 0, b - a)      # steps of tone with soft edges
+        seg = pal[a:b + 1].astype(np.float32); y = seg @ np.float32([.3, .59, .11]); v, _ = fill(np.where(on, idx.astype(np.float32) - a, 0), on, 6); even = EVEN.get(RAMPS[r][2])
+        if even is not None:                                              # (smooth stuff: its light and shade run into each other, no steps)
+            for ax in (0, 1, 0, 1): v = (np.roll(v, 1, ax) + 2 * v + np.roll(v, -1, ax)) / 4
+        v = up(v[..., None], k, fine if RAMPS[r][2] == 'eyes' or RAMPS[r][2] in FINE else soft)[..., 0]
+        n = tones if b - a > 20 else max(3, tones - 2); span = (b - a + 1) / n; q = v / span; i = np.floor(q); q = (i + step(q - i, .5 - .16, .5 + .16) * 1. ) * span; v = v + (crisp if even is None else even) * (q - v); v = np.clip(v, 0, b - a)      # steps of tone with soft edges
         c = np.stack([np.interp(v, np.arange(b - a + 1), seg[:, z]) for z in range(3)], -1)
         if RAMPS[r][2] == 'hair' and a == b: c[:] = 128.                             # (one colour, near black: grey here, and the game's palette gives it its own)
         C += c * m[..., r:r + 1]
@@ -363,26 +382,28 @@ def nearest(a, b, far):
     return d, k
 
 
+GARMENT = [[], []]                                                         # inks that go on from part to part as skin does (a shirt: "one with skin"), and trousers that do from the hips to the legs ("one garment")
 BIG = {}                                                                  # looks of the hands that go with a part's second shape
 
 
 def join(made, pagefile, knee=False, skinny=False):
     """Where skin goes on from one part to the next (throat, shoulder, elbow, wrist) it is one skin: lit as one, and no line is
     drawn between them (at the elbow and the wrist, painted for each part alone, they come to one tone too). -> the parts' normals, and for each point how far it is of such a place, and how near its neighbour is"""
-    lo, hi = next((a, b) for a, b, x in RAMPS if x == 'skin'); names = [m[5] if isinstance(m[5], str) else '' for m in made]; bare, N, mark, by = [], [m[1].copy() for m in made], [np.zeros(len(m[0])) for m in made], [np.full(len(m[0]), 99.) for m in made]
+    lo, hi = next((a, b) for a, b, x in RAMPS if x == 'skin'); names = [m[5] if isinstance(m[5], str) else '' for m in made]; bare, worn, N, mark, by = [], [], [m[1].copy() for m in made], [np.zeros(len(m[0])) for m in made], [np.full(len(m[0]), 99.) for m in made]
     for p, n, t, u, page, *_ in made:
-        q = u.mean(1); s = np.zeros(len(t))
-        for g in np.unique(page): pic = pagefile(g); m = page == g; x = pic[np.clip(q[m, 1].astype(int), 0, pic.shape[0] - 1), np.clip(q[m, 0].astype(int), 0, pic.shape[1] - 1)]; s[m] = (x >= lo) & (x <= hi)
-        bare.append(np.bincount(t.ravel(), np.repeat(s, 3), len(p)) / np.maximum(np.bincount(t.ravel(), minlength=len(p)), 1))
+        q = u.mean(1); s = np.zeros(len(t)); w_ = np.zeros(len(t))
+        for g in np.unique(page): pic = pagefile(g); m = page == g; x = pic[np.clip(q[m, 1].astype(int), 0, pic.shape[0] - 1), np.clip(q[m, 0].astype(int), 0, pic.shape[1] - 1)]; s[m] = np.any([(x >= a_) & (x <= b_) for a_, b_ in [(lo, hi), *GARMENT[0]]], 0); w_[m] = np.any([(x >= a_) & (x <= b_) for a_, b_ in GARMENT[1]], 0) if GARMENT[1] else 0
+        for x, to in ((s, bare), (w_, worn)): to.append(np.bincount(t.ravel(), np.repeat(x, 3), len(p)) / np.maximum(np.bincount(t.ravel(), minlength=len(p)), 1))
     shape_of = lambda m: BIG.get(m[6], m[6] - 49 if 49 <= m[6] < 64 else 0)      # (a body in two sizes: each joined to its own)
     for i, a in enumerate(names):
-        kind, side = a.rsplit('_', 1) if a[-2:] in ('_l', '_r') else (a, ''); after = {**NEXT, 'shin': 'thigh', 'thigh': 'hips'} if skinny else {**NEXT, 'shin': 'thigh'} if knee else NEXT
+        kind, side = a.rsplit('_', 1) if a[-2:] in ('_l', '_r') else (a, ''); after = {**NEXT, 'shin': 'thigh', 'thigh': 'hips'} if skinny else {**NEXT, **({'thigh': 'hips'} if GARMENT[1] else {'shin': 'thigh'})} if knee else NEXT
         if kind not in after: continue
         b = after[kind]; b = b if b in ('chest', 'hips') else f'{b}_{side}'
         for j in [j for j, x in enumerate(names) if x == b and (b == 'hips' or shape_of(made[i]) == shape_of(made[j]))]:
             for x, y in ((i, j), (j, i)):
                 if x == j and i != next(k for k, y in enumerate(names) if y == a and shape_of(made[k]) == shape_of(made[i])): continue
                 if kind in (('forearm',) if skinny else ('shin', 'hand')): bare[x], bare[y] = np.ones(len(bare[x])), np.ones(len(bare[y]))      # (cloth, all of it; or the wraps, which go on over the wrist)
+                if kind == 'thigh' and GARMENT[1]: bare[x], bare[y] = worn[x], worn[y]
                 there = np.flatnonzero(bare[y] > .5)
                 if not len(there): continue
                 d, k = nearest(made[x][0], made[y][0][there], 14); w = .5 * (1 - step(d, 0, 9)) * bare[x]; mark[x] = np.maximum(mark[x], (.5 - .5 * step(d, 7, 11) + .5 - .5 * (step(d, 0, 6) if b not in ('chest', 'hips') and kind != 'shin' and not (skinny and kind == 'forearm') else 1)) * bare[x]); N[x] = norm(N[x] * (1 - w)[:, None] + made[y][1][there][k] * w[:, None])
@@ -397,7 +418,7 @@ def main():
     a = argparse.ArgumentParser(description=__doc__.split('\n')[0]); a.add_argument('--character', default='haohmaru'); a.add_argument('--game', required=True); a.add_argument('--parts', required=True, help='folder with mesh_*.obj and tex_*.png'); a.add_argument('--palette', required=True, help='palette dump (.pal); two with a comma between them for a fighter whose versions share a model')
     a.add_argument('--out', required=True); a.add_argument('--scale', type=int, default=6); a.add_argument('--steps', type=int, default=3); a.add_argument('--keep', type=float, default=.8); o = a.parse_args()
     here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, here); import make_haohmaru as mh, cloth as nets; from import_model import AREAS, CARRIED
-    ch = json.load(open(os.path.join(here, 'characters.json'), encoding='utf-8'))[o.character]; own = json.load(open(os.path.join(here, o.character + '.json'), encoding='utf-8')); G = ch['parts'][o.game]; base, B, J = int(G['base'], 16), mh.B, np.array(G.get('joints', ch['joints']), float)
+    ch = json.load(open(os.path.join(here, 'characters.json'), encoding='utf-8'))[o.character]; own = json.load(open(os.path.join(here, o.character + '.json'), encoding='utf-8')); G = ch['parts'][o.game]; base, B, J = int(G['base'], 16), {**mh.B, 'held_l': mh.B['hand_l'], 'held_r': mh.B['hand_r']}, np.array(G.get('joints', ch['joints']), float)
     pals = []
     for x in o.palette.split(','): w = np.frombuffer(open(x, 'rb').read()[:1024], '>u4'); pals.append(np.stack([(w >> 16) & 255, (w >> 8) & 255, w & 255], 1).astype(np.float32))
     pal = pals[0]; second = {base + G['step'] * i for i in G.get('second look', [])} if len(pals) > 1 else set()      # (heads of another version of the fighter, who shares the rest of the body and has a palette of its own)
@@ -406,7 +427,7 @@ def main():
     several = {int(b): x for b, x in G.get('shapes', {}).items()}            # a part the game changes with the pose: [[parts alike], ...], the usual one first
     if 0 in several:                                                      # (each with its own cloth)
         strict_ = own['remaster']['strict']; strict_[o.game] = [y for x in strict_[o.game] for y in ([x] if 'parts' in x else [{**x, 'name': x['name'] + f' {k + 1}' * (k > 0), 'hip': ids[0], 'shape': k + 1} for k, ids in enumerate(several[0])])]
-    HEM[0] = own['remaster'].get('hem', HEM[0]); SPIKES[0] = own['remaster'].get('spikes', 0); EYES[0] = own['remaster'].get('eyes', EYES[0]); SOFT[0] = own['remaster'].get('soft', SOFT[0]); CALM[0] = own['remaster'].get('calm jaw', 0); FINE[:] = own['remaster'].get('fine', [])
+    TAME[0] = own['remaster'].get('tame', 0); HEM[0] = own['remaster'].get('hem', HEM[0]); SPIKES[0] = own['remaster'].get('spikes', 0); EYES[0] = own['remaster'].get('eyes', EYES[0]); SOFT[0] = own['remaster'].get('soft', SOFT[0]); CALM[0] = own['remaster'].get('calm jaw', 0); FINE[:] = own['remaster'].get('fine', []); EVEN.clear(); EVEN.update(own['remaster'].get('even', {}))
     skinny = G.get('skin legs', False); own_ramps = own['remaster'].get('ramps', {}); own_ramps = own_ramps.get(own_ramps.get(o.game) if isinstance(own_ramps.get(o.game), str) else o.game)
     if own_ramps: RAMPS[:] = [(int(a_, 16), int(b_, 16), x) for a_, b_, x in own_ramps]
     AREAS = ['skin'] + [x for x in dict.fromkeys(r[2] for r in RAMPS) if x not in ('skin', '')] if own_ramps else AREAS[:10] + ['hair', 'eyes']; AREAS += [''] * (16 - len(AREAS))
@@ -425,12 +446,13 @@ def main():
     def hand(i): c, uv, page = read(i); g = connected(weld(c)[1]); ok = g == g[np.argmin(np.linalg.norm(c, axis=2).min(1))] if i not in own['remaster'].get('loose fingers', {}).get(o.game, []) else np.ones(len(c), bool); ok = ok | np.isin(inks(c, uv, page), own['remaster'].get('hand plate', {}).get(o.game, [])); return c[ok], uv[ok], page[ok]          # (loose fingers: hands whose fingers aren't sewn on)
     alike = []; tips = {int(i): k for i, k in G.get('tips', {}).items()}     # (many parts are one hand holding different things; tips: which shape the end of what it holds has, where that changes)
     for i in G['hands']:
-        c, uv, _ = hand(i); n = next((n for n, (c_, uv_, tip_) in enumerate(alike) if tip_ == tips.get(i) and c.shape == c_.shape and np.abs(c - c_).max() < .3 and np.abs(uv - uv_).max() < 1.5), len(alike))
-        if n == len(alike): alike.append((c, uv, tips.get(i))); todo += [(i, 'hand_l', 64 + n), (i, 'hand_r', 160 + n)] + [(i, 'sword', x + n) for x in (64, 160) if i in tips]
+        c, uv, _ = hand(i); n = next((n for n, (c_, uv_, tip_) in enumerate(alike) if tip_ == tips.get(i) and i not in G.get('held own', []) and c.shape == c_.shape and np.abs(c - c_).max() < .3 and np.abs(uv - uv_).max() < 1.5), len(alike))
+        if n == len(alike): alike.append((c, uv, tips.get(i) if i not in G.get('held own', []) else i)); sides_ = G.get('one side', {}).get(str(i), 'lr'); todo += [(i, f'{x}_{z}', k + n) for k, z in ((64, 'l'), (160, 'r')) if z in sides_ for x in ('hand', *['held'] * (i in G.get('held own', [])))] + [(i, 'sword', x + n) for x in (64, 160) if i in tips]
         if i in G.get('big', []): BIG[64 + n] = BIG[160 + n] = 1
         parts.append((game, at(i), 4, 1 if i in G.get('holds more', []) else 4, n))      # (1: what it holds stays the game's own)
     print(f"  {len(G['hands'])} hands, {len(alike)} different"); reliefs = {}; sheets = {}
-    for k, i in enumerate(G['hidden'][:10]): todo.append((i, 20 + k, 0)); parts.append((game, at(i), 5, 2, 0)); props.append((game, at(i), 20 + k, np.concatenate([np.array((G.get('moved turn', []) + [0] * 10)[k] or np.eye(3)).T, np.zeros((1, 3))])))      # his hair: the game moves its three parts
+    slot = lambda k: 17 if k == 8 and own['remaster'].get('hakama') else 20 + k          # (the knees of trousers in one piece have 28 and 29: a ninth piece goes where a charm would)
+    for k, i in enumerate(G['hidden'][:10]): todo.append((i, slot(k), 0)); parts.append((game, at(i), 5, 2, 0)); props.append((game, at(i), slot(k), np.concatenate([np.array((G.get('moved turn', []) + [0] * 10)[k] or np.eye(3)).T, np.zeros((1, 3))])))      # his hair: the game moves its three parts
     for k in CARRIED:
         ids = G['carried'].get(k, {}); first = min(map(int, ids), default=0)
         if k == 'charm' and ids: todo.append((first, 'charm', 0)); size = lambda x: np.linalg.norm(x[1])
@@ -445,16 +467,29 @@ def main():
         g = connected(weld(c)[1]); return g, [q for q in np.unique(g) if near(c[g == q].reshape(-1, 3))]
     held = lambda q: np.percentile(np.linalg.norm(q[:, 1:], axis=1), 80) < own['remaster'].get('held', 13) and np.ptp(q[:, 0]) > 2
     # the shapes
-    made, uvs, plain, back_, of_shin = [], {}, {}, [], {}; pieces_of = {}; own_cloth = [y for x in own['remaster'].get('strict', {}).get(o.game, []) for y in ([{**x, 'part': q} for q in x['parts']] if 'parts' in x else [x])]; moved_at = {20 + k: np.array(x, float) for k, x in enumerate(G.get('moved at', []))}
+    import straps; hard = own['remaster'].get('hardware', {}).get(o.game, {}); gear, erase = [], {}; gear_page = straps.Page({n: (a_, b_) for a_, b_, n in RAMPS if n}, own['remaster'].get('hardware inks', {}).get(o.game, {})) if hard else None
+    made, uvs, plain, back_, of_shin = [], {}, {}, [], {}; pieces_of = {}; own_cloth = [y for x in own['remaster'].get('strict', {}).get(o.game, []) for y in ([{**x, 'part': q} for q in x['parts']] if 'parts' in x else [x])]; moved_at = {slot(k): np.array(x, float) for k, x in enumerate(G.get('moved at', []))}
     for i, bone, look in todo:
         c, uv, page = read(i)
+        if i in G.get('both sides', []):                                  # (a flat thing the game has twice, face to face, for its two sides: once, drawn from both sides)
+            same = {}; n_ = np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0])[:, 0]
+            for k in np.argsort(-n_): same.setdefault(tuple(sorted(map(tuple, np.round(c[k], 1)))), k)
+            ok = np.sort(list(same.values())); c, uv, page = c[ok], uv[ok], page[ok]
         if i in G.get('apart', []) and bone in ('chest', 'charm'):        # (a chest with the scabbard on its back in one part: the body is one thing, what isn't sewn to it another)
             whole = connected(weld(c)[1]); body_ = whole == np.bincount(whole).argmax(); body_ = body_ if bone == 'chest' else ~body_; c, uv, page = c[body_], uv[body_], page[body_]
+        if str(i) in G.get('off', {}) and bone in ('chest', 'hips'): whole = connected(weld(c)[1]); keep_ = np.array([(whole == q).sum() not in G['off'][str(i)] for q in whole]); c, uv, page = c[keep_], uv[keep_], page[keep_]      # (what he carries on his back, by its number of triangles: a sword that is drawn from there is one with the one in his hand)
         if str(bone)[:4] == 'shin' and own['remaster'].get('plain top'):  # (the top of a trouser leg, inside the one above it: rounder now, it shows at the knee, and must not show a pattern)
             of_, over = own['remaster']['plain top']; y_ = c[..., 1]; top_ = (y_.min(1) > -3) & (y_.mean(1) > over); k = inks(c, uv, page) == of_; k = k & ~top_
             if k.any() and top_.any(): a_, b_ = uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]; size = np.abs(a_[:, 0] * b_[:, 1] - a_[:, 1] * b_[:, 0]) * k * np.exp(-((y_.mean(1) + 30) / 20) ** 2); j = size.argmax(); uv[top_] = uv[j].mean(0) + (uv[j] - uv[j].mean(0)) * .08; page[top_] = page[j]
-        name = bone if isinstance(bone, str) else 'hair'; kind = 'thing' if name in ('sword', 'scabbard') or name == 'charm' and own['remaster'].get('charm') == 'thing' else 'cloth' if name[:4] in ('thig', 'shin') and not skinny or i in worn else 'face' if name == 'head' else 'skin' if name == 'chest' or name[:4] in ('uppe', 'fore', 'hand', 'foot', 'thig', 'shin') else ''
+        name = bone if isinstance(bone, str) else 'hair'; kind = 'thing' if name in ('sword', 'scabbard') or name[:4] == 'held' or name == 'charm' and own['remaster'].get('charm') == 'thing' else 'cloth' if name[:4] in ('thig', 'shin') and not skinny or i in worn else 'face' if name == 'head' else 'skin' if name == 'chest' or name[:4] in ('uppe', 'fore', 'hand', 'foot', 'thig', 'shin') else ''
+        floor_ = own['remaster'].get('floor', {}).get(o.game, {}).get(name.rsplit('_', 1)[0])
+        if floor_ is not None:                                            # (a hollow piece of armour whose underside has a hole in the games' own mesh, which shows more once it is round: a whole one instead)
+            whole = connected(weld(c)[1]); big_ = whole == whole[c.reshape(-1, 3)[:, 1].argmax() // 3]; rim_ = np.unique(np.round(c[big_].reshape(-1, 3), 1), axis=0); rim_ = rim_[rim_[:, 1] < floor_]; mid = (rim_.max(0) + rim_.min(0)) / 2; rim_ = rim_[np.argsort(np.arctan2(rim_[:, 2] - mid[2], rim_[:, 0] - mid[0]))]; rim_ = np.array([c[big_].reshape(-1, 3)[np.linalg.norm(c[big_].reshape(-1, 3) - q, axis=1).argmin()] for q in rim_])
+            mid = rim_.mean(0); new_ = np.stack([np.repeat(mid[None], len(rim_), 0), rim_, np.roll(rim_, -1, 0)], 1); n_ = np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0]); under_ = np.flatnonzero(big_ & (c[..., 1].mean(1) < floor_)); k = under_[0]; out_ = np.sign((n_[big_] * (c[big_].mean(1) - c[big_].mean((0, 1)))).sum()); way_ = np.sign(np.cross(new_[0, 1] - new_[0, 0], new_[0, 2] - new_[0, 0])[1]); new_ = new_ if way_ == -out_ else new_[:, ::-1]; print(f'  {name}: a floor of {len(new_)} at {mid[1]:.0f}, was facing {way_ * out_:.0f}')
+            old_ = big_ & (c[..., 1].max(1) < floor_); print(f'  {name}: {old_.sum()} of its own away'); uk_, pk_ = uv[k], page[k]; c, uv, page = c[~old_], uv[~old_], page[~old_]; c, uv, page = np.concatenate([c, new_]), np.concatenate([uv, np.repeat((uk_.mean(0) + (uk_ - uk_.mean(0)) * .08)[None], len(new_), 0)]), np.concatenate([page, np.repeat(pk_, len(new_))])
         relief = None
+        if name[:4] == 'held':                                            # (a weapon that is another one from picture to picture: each hand has its own)
+            mine = connected(weld(c)[1]); ok = mine != mine[np.argmin(np.linalg.norm(c, axis=2).min(1))]; c, uv, page = c[ok], uv[ok], page[ok]
         if name[:4] == 'hand':
             c, uv, page = hand(i); g = int(np.bincount(page).argmax()); lo = np.maximum(uv.reshape(-1, 2).min(0).astype(int) - 6, 0); hi = uv.reshape(-1, 2).max(0).astype(int) + 8; key = (g, *lo, *hi)
             if key not in reliefs: reliefs[key] = fingers(np.asarray(Image.open(glob.glob(f'{o.parts}/tex_{g:X}_pal*_8.png')[0]))[lo[1]:hi[1], lo[0]:hi[0]], pal)
@@ -465,13 +500,16 @@ def main():
             if name == 'sword' and len(mine) > 1: pass
             few_ = G.get('pieces', {}).get('tip' if look else name)          # (by the triangles in each piece, where the game's own has several)
             if few_: mine = [q for q in np.unique(g) if (g == q).sum() in few_]
+            armour_ = np.isin(inks(c, uv, page), own['remaster'].get('hand plate', {}).get(o.game, [])); mine = [q for q in mine if armour_[g == q].mean() < .5 or i not in G['hands']]
             if look: kind = ''
             ok = np.isin(g, mine); c, uv, page = c[ok], uv[ok], page[ok]; print(f'  {name}: {ok.sum()} triangles of part {i}, x {c[..., 0].min():.0f} to {c[..., 0].max():.0f}')
-        shape = lambda c, uv, points, kind=kind: rounded(c, uv, o.steps + (relief is not None), own['remaster'].get('keep', {}).get(name.rsplit('_', 1)[0], 1. if kind == 'thing' else .35 if kind == 'face' else o.keep), .15 if kind == 'thing' or name == 'charm' else .6, kind, relief, None if skinny else (-40, -18) if name[:4] == 'shin' else (-55, -72) if (knee or name[:5] in own['remaster'].get('straight', {})) and name[:5] == 'thigh' else None, points, own['remaster'].get('straight', {}).get(name.rsplit('_', 1)[0], 0) if kind in ('cloth', '') else 0)
-        plate = np.isin(inks(c, uv, page), own['remaster'].get('hand plate', {}).get(o.game, [])) if name[:4] == 'hand' else np.zeros(1, bool); few = own['remaster'].get('hair points', own['remaster'].get('points', 0)) if name == 'head' else own['remaster'].get('points', 0) if name in ('hips', 'sword', 'scabbard', 'hair') else 0; ribbon = own['remaster'].get('crisp', {}) if name == 'hair' else {}; ink = inks(c, uv, page) if ribbon or name == 'head' else None; whole = connected(weld(c)[1]) if ribbon else None
+        LONG[0] = name[:4] == 'held'; shape = lambda c, uv, points, kind=kind: rounded(c, uv, o.steps + (relief is not None), (lambda k_: k_.get(o.game, k_))(own['remaster'].get('keep', {})).get(name, own['remaster'].get('keep', {}).get(name.rsplit('_', 1)[0], 1. if kind == 'thing' else .35 if kind == 'face' else o.keep)), .15 if kind == 'thing' or name == 'charm' else .6, kind, relief, None if skinny else (-40, -18) if name[:4] == 'shin' else (-55, -72) if (knee or name[:5] in own['remaster'].get('straight', {})) and name[:5] == 'thigh' else None, points, own['remaster'].get('straight', {}).get(name.rsplit('_', 1)[0], 0) if kind in ('cloth', '') else 0)
+        plate = np.isin(inks(c, uv, page), own['remaster'].get('hand plate', {}).get(o.game, [])) if name[:4] == 'hand' else np.zeros(1, bool); few = own['remaster'].get('hair points', own['remaster'].get('points', 0)) if name == 'head' else own['remaster'].get('points', 0) if name in ('hips', 'sword', 'scabbard', 'hair') or name[:4] == 'held' else 0; ribbon = own['remaster'].get('crisp', {}) if name == 'hair' else {}; ink = inks(c, uv, page) if ribbon or name == 'head' else None; whole = connected(weld(c)[1]) if ribbon else None
         sleeve = np.isin(inks(c, uv, page), own['remaster'].get('sleeve', [])) if name[:5] == 'upper' else np.zeros(1, bool)
+        if sleeve.any() and 'sleeve below' in own['remaster']: sleeve = sleeve & (c[..., 1].min(1) < own['remaster']['sleeve below'])          # (only its torn end)
         stiff_ = own['remaster'].get('things', {}).get(name, [])
-        if stiff_: g_ = connected(weld(c)[1]); k_ = np.isin(inks(c, uv, page), stiff_); thing_ = np.array([k_[g_ == q].mean() > .5 for q in g_])
+        if stiff_: g_ = connected(weld(c)[1]); k_ = np.isin(inks(c, uv, page), stiff_); thing_ = np.array([k_[g_ == q].mean() > .5 for q in g_]) & ~(('small' in stiff_) & (g_ == np.bincount(g_).argmax())) | (('apart' in stiff_) & (g_ != np.bincount(g_).argmax()))          # ("small": not the body of the part itself; "apart": whatever is not sewn on to it)
+        split_ = np.isin(inks(c, uv, page), own['remaster'].get('split', {}).get(name.rsplit('_', 1)[0], []))
         crisp = np.isin(whole, whole[np.isin(ink, list(ribbon))]) if ribbon else np.zeros(len(c), bool)
         if crisp.any() and not crisp.all():                               # (a ribbon in the hair keeps its corners)
             A_, B_ = (shape(c[m], uv[m], *q) for m, q in ((~crisp, (few,)), (crisp, (max(ribbon.values()), 'thing')))); k = len(A_[0]); p, n, t, u, of, moved = (np.concatenate(q) for q in ((A_[0], B_[0]), (A_[1], B_[1]), (A_[2], B_[2] + k), (A_[3], B_[3]), (np.flatnonzero(~crisp)[A_[4]], np.flatnonzero(crisp)[B_[4]]), (A_[5], B_[5])))
@@ -483,12 +521,18 @@ def main():
         elif name == 'head' and own['remaster'].get('fringe'):            # (a fringe's strands end where they did: rounded over, but not along their edges, which would open and close the gaps between them)
             all_ = connected(weld(c)[1]); main_ = np.bincount(all_[np.isin(ink, ['skin', 'lips', 'eyes'])]).argmax(); m = (all_ != main_) & np.array([(np.isin(ink[all_ == q], ['hair'])).mean() > .8 and c[all_ == q][..., 0].max() > 12 for q in all_])
             CALM[1] = np.isin(ink, ['skin', 'lips', 'eyes'])[~m]; A_, B_ = shape(c[~m], uv[~m], few), shape(c[m], uv[m], 400); CALM[1] = None; k = len(A_[0]); p, n, t, u, of, moved = (np.concatenate(q) for q in ((A_[0], B_[0]), (A_[1], B_[1]), (A_[2], B_[2] + k), (A_[3], B_[3]), (np.flatnonzero(~m)[A_[4]], np.flatnonzero(m)[B_[4]]), (A_[5], B_[5])))
+        elif name.rsplit('_', 1)[0] in own['remaster'].get('forged', {}).get(o.game, []) and (name == 'hair' or name[:4] == 'held'): import straps; p, n, t, u, of, moved = straps.forged(c, uv, weld)
+        elif name.rsplit('_', 1)[0] in own['remaster'].get('forged', {}).get(o.game, []) and stiff_ and thing_.any():      # (iron driven through him keeps its edges)
+            A_, B_ = shape(c[~thing_], uv[~thing_], few), straps.forged(c[thing_], uv[thing_], weld); k = len(A_[0]); p, n, t, u, of, moved = (np.concatenate(q) for q in ((A_[0], B_[0]), (A_[1], B_[1]), (A_[2], B_[2] + k), (A_[3], B_[3]), (np.flatnonzero(~thing_)[A_[4]], np.flatnonzero(thing_)[B_[4]]), (A_[5], B_[5])))
         elif name in own['remaster'].get('turned', []) and not look: p, n, t, u, of, moved = turned(c, uv, o.steps + 1)
         elif stiff_ and thing_.any():                                     # (a case or a box at his belt: a thing, not cloth)
             A_, B_ = shape(c[~thing_], uv[~thing_], few), rounded(c[thing_], uv[thing_], o.steps, 1., .15, 'thing', points=200); k = len(A_[0]); p, n, t, u, of, moved = (np.concatenate(q) for q in ((A_[0], B_[0]), (A_[1], B_[1]), (A_[2], B_[2] + k), (A_[3], B_[3]), (np.flatnonzero(~thing_)[A_[4]], np.flatnonzero(thing_)[B_[4]]), (A_[5], B_[5])))
+        elif split_.any() and not split_.all():                           # (the wraps round an ankle, sewn to the hem of the trouser leg over them: a limb, not part of the cloth)
+            A_, B_ = shape(c[~split_], uv[~split_], few), shape(c[split_], uv[split_], few, 'skin'); k = len(A_[0]); p, n, t, u, of, moved = (np.concatenate(q) for q in ((A_[0], B_[0]), (A_[1], B_[1]), (A_[2], B_[2] + k), (A_[3], B_[3]), (np.flatnonzero(~split_)[A_[4]], np.flatnonzero(split_)[B_[4]]), (A_[5], B_[5])))
         elif sleeve.any() and not sleeve.all():                           # (a wide sleeve over a bare arm: cloth with a hem, the arm a body)
-            A_, B_ = shape(c[~sleeve], uv[~sleeve], few), rounded(c[sleeve], uv[sleeve], o.steps, .9, .6, 'cloth'); k = len(A_[0]); p, n, t, u, of, moved = (np.concatenate(q) for q in ((A_[0], B_[0]), (A_[1], B_[1]), (A_[2], B_[2] + k), (A_[3], B_[3]), (np.flatnonzero(~sleeve)[A_[4]], np.flatnonzero(sleeve)[B_[4]]), (A_[5], B_[5])))
+            A_, B_ = shape(c[~sleeve], uv[~sleeve], few), rounded(c[sleeve], uv[sleeve], o.steps, .9, .6, 'cloth', points=own['remaster'].get('sleeve points', 0)); k = len(A_[0]); p, n, t, u, of, moved = (np.concatenate(q) for q in ((A_[0], B_[0]), (A_[1], B_[1]), (A_[2], B_[2] + k), (A_[3], B_[3]), (np.flatnonzero(~sleeve)[A_[4]], np.flatnonzero(sleeve)[B_[4]]), (A_[5], B_[5])))
         elif crisp.any() and own['remaster'].get('crisp whole'): p, n, t, u, of, moved = shape(c, uv, max(ribbon.values()), 'thing')
+        elif name.rsplit('_', 1)[0] in own['remaster'].get('rims', {}).get(o.game, []): p, n, t, u, of, moved = shape(c, uv, few, 'cloth')      # (a guard over the arm, in one piece with it: its rim, where it folds back into its lining, stays an edge)
         else: p, n, t, u, of, moved = shape(c, uv, few)
         if name in own['remaster'].get('true pattern', []):               # (a patterned hem: rounded outwards and inwards only, or its pattern would run in waves)
             b_ = broad(n, t, 4); p = p + moved - b_ * (moved * b_).sum(1, keepdims=True); moved = b_ * (moved * b_).sum(1, keepdims=True)
@@ -499,6 +543,9 @@ def main():
             if q.any(): u[q] = u[h_[len(h_) // 2]].mean(0)
         if name == 'head' and own['remaster'].get('ears'):                # (ears that lie under his hair, and stay there)
             lo_, hi_, x_, z_, f = own['remaster']['ears']; skin = np.zeros(len(p)); np.maximum.at(skin, t.ravel(), np.repeat(np.isin(ink, ['skin'])[of], 3).astype(float)); q = skin * step(p[:, 1], lo_ - 4, lo_) * (1 - step(p[:, 1], hi_, hi_ + 4)) * (1 - step(p[:, 0], x_ - 4, x_)); out_ = np.maximum(np.abs(p[:, 2]) - z_, 0); p[:, 2] -= np.sign(p[:, 2]) * out_ * (1 - f) * q
+        under_ = own['remaster'].get('under', {}).get(o.game, {}).get(name)
+        if under_:                                                        # (a strap that the games run inside the clothes behind: it stays there. Its ink, from where back it goes in, over how much, by how much)
+            on = np.zeros(len(p)); np.maximum.at(on, t.ravel(), np.repeat(np.isin(inks(c, uv, page), under_[0])[of], 3).astype(float)); p[:, 0] += on * step(-p[:, 0], under_[1], under_[1] + under_[2]) * under_[3]
         slack = own['remaster'].get('no fuller', {}).get(name.rsplit('_', 1)[0])
         if slack:                                                         # (what is worn under something else: rounded inwards only, not to come through it)
             v = np.zeros(len(p)); np.maximum.at(v, t.ravel(), np.repeat(np.isin(inks(c, uv, page), slack)[of], 3).astype(float)); b_ = broad(n, t, 4); b_ = b_ if ((b_ * (p - p.mean(0))).sum(1) > 0).mean() > .5 else -b_
@@ -515,6 +562,11 @@ def main():
         if wide: p[:, 2] += wide * p[:, 2] * step(p[:, 1], -40, -18) * (p[:, 2] * J[B[bone]][2] > 0)      # (a trouser top behind a tear)
         for y, tall, x_, z_, *way in own['remaster'].get('drawn in', {}).get(o.game, {}).get(name.rsplit('_', 1)[0], []):      # (at this height, upright, over so much: drawn in, or out, by so much ahead and across; 1 or -1 after that: only its front or its back)
             y = y - J[B[bone]][1]; q = np.exp(-((p[:, 1] - y) / tall) ** 2); near = p[np.abs(p[:, 1] - y) < 6]; mid = (near.min(0) + near.max(0)) / 2 if name[:4] in ('thig', 'shin') else np.zeros(3); q = q * (step(way[0] * (p[:, 0] - mid[0]), -4, 12) if way else 1); p[:, 0] += x_ * q * (p[:, 0] - mid[0]); p[:, 2] += z_ * q * (p[:, 2] - mid[2])
+        if (form_ := own['remaster'].get('arm form', {}).get(o.game, {}).get(name)):      # (a bare arm of even, natural girth: rows of height, half its depth, half its width, where its middle is; the side to the body mostly stays near the shoulder, it meets the chest there)
+            rows_ = np.array(sorted(form_['rows']), float); y_ = p[:, 1]; cx_, cz_ = (np.interp(y_, rows_[:, 0], rows_[:, k]) for k in (3, 4)); side_ = np.sign(J[B[bone]][2]); dx, dz = p[:, 0] - cx_, (p[:, 2] - cz_) * side_; r_ = np.maximum(np.hypot(dx, dz), 1e-6); ax_, az_ = (np.interp(y_, rows_[:, 0], rows_[:, k]) for k in (1, 2))
+            want = 1 / np.maximum(np.hypot(dx / r_ / np.maximum(ax_, .1), dz / r_ / np.maximum(az_, .1)), 1e-6); w_ = (form_['body'] + (form_['much'] - form_['body']) * np.maximum(step(dz / r_, -.6, .2), step(-y_, 18, 32))) * step(y_, form_['ends'] - 8, form_['ends'] + 8); push = (want - r_) * w_
+            for _ in range(6): push = fine_mean(push, t)
+            p = p.copy(); p[:, 0] += dx / r_ * push; p[:, 2] += dz / r_ * push * side_; n2 = normals(p, t); n = n2 * np.sign((n2 * n).sum(1, keepdims=True) + 1e-9); print(f'  {name}: girth changed by {push.min():.1f} to {push.max():.1f}')
         if name == 'head' and own['remaster'].get('tuck'):                # where the fringe goes in under the hair of the crown it goes in further: rounder now, it would show an open edge
             cp, ct = weld(c, .6); e, k = np.unique(np.sort(np.concatenate([ct[:, [0, 1]], ct[:, [1, 2]], ct[:, [2, 0]]]), 1), axis=0, return_counts=True); e = e[(k == 1) & (cp[e][:, :, 1].min(1) > 12.5) & (~bool(own['remaster'].get('fringe')) | (cp[e][:, :, 0].min(1) < 11) | (cp[e][:, :, 1].max(1) > 25))]; flat = p + moved; d = np.full(len(p), 99.); under = ~np.isin(ct[of], np.unique(e)).any(1)
             for a_, b_ in cp[e]: x = np.clip(((flat - a_) @ (b_ - a_)) / max((b_ - a_) @ (b_ - a_), 1e-6), 0, 1); d = np.minimum(d, np.linalg.norm(flat - a_ - x[:, None] * (b_ - a_), axis=1))
@@ -527,10 +579,16 @@ def main():
             times_, much_ = own['remaster']['face form']; skin = np.zeros(len(p)); np.maximum.at(skin, t.ravel(), np.repeat(np.isin(ink, ['skin', 'lips', 'eyes'])[of], 3).astype(float)); w_ = (much_ * skin * step(p[:, 0], 0, 5))[:, None]; n = norm(n * (1 - w_) + broad(raw_, t, times_) * w_)
         if name == 'head' and own['remaster'].get('clear face'):          # a face is lit as it is drawn: no shadow across it, but for one under the nose and one under the jaw
             skin = np.zeros(len(p)); np.maximum.at(skin, t.ravel(), np.repeat(np.isin(ink, ['skin', 'lips', 'eyes'])[of], 3).astype(float)); front = skin * step(p[:, 0], 0, 5) * step(p[:, 1], CHIN[0], CHIN[1]) * step(real[:, 1], *((-.97, -.8) if CALM[0] else (-.8, -.45)))
-            tip = np.flatnonzero((skin > 0) & (np.abs(p[:, 2]) < 2.5) & (p[:, 1] > 1) & (p[:, 1] < 10)); tip = p[tip[p[tip, 0].argmax()]]; print(f'  part {i}: nose at {tip.round(1)}') if look == 1 else None
+            tip = (np.abs(p[:, 2]) < 2.5) & (p[:, 1] > 1) & (p[:, 1] < 10); tip = np.flatnonzero(tip & (skin > 0) if (tip & (skin > 0)).any() else tip); tip = p[tip[p[tip, 0].argmax()]]; print(f'  part {i}: nose at {tip.round(1)}') if look == 1 else None
             clean = norm(np.stack([np.maximum(n[:, 0], .2) + .5, np.full(len(n), .32), n[:, 2] * .8], 1)); w_ = (front * own['remaster']['clear face'])[:, None]; n = norm(n * (1 - w_) + clean * w_)
             w_ = (.8 * np.exp(-(((p - tip + [1, .7, 0]) / [3, .8, .8]) ** 2).sum(1)) * skin)[:, None]; n = norm(n * (1 - w_) + np.array([.3, -.9, 0]) * w_)
         if name == 'hips' and not skinny and not own['remaster'].get('hakama', {'seat': 0}).get('seat', 1): q = ramp(-p[:, 1], 2, 24) * (np.abs(p[:, 2]) > 0) * ((p[:, 0] < 22) | knee & (np.abs(p[:, 2]) > 18)) * (.6 if knee else 1); p[:, 0] *= 1 - .09 * q; p[:, 2] *= 1 - .09 * q          # (under the tops of the legs, not over them)
+        if name[:5] == 'thigh' and (top_ := own['remaster'].get('leg tops', {}).get(o.game)):      # (a leg that slopes in under a belt: no dome over it. From how far below the hip joint, and how much inside the original)
+            g_ = np.stack(np.meshgrid(np.arange(13), np.arange(13)), -1).reshape(-1, 2) / 12; g_ = g_[g_.sum(1) <= 1]; dots = (c[:, None, 0] + g_[None, :, :1] * (c[:, None, 1] - c[:, None, 0]) + g_[None, :, 1:] * (c[:, None, 2] - c[:, None, 0])).reshape(-1, 3)
+            f0 = norm(np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0])); f0 = np.repeat(f0 * np.sign(((c.mean(1) - c.reshape(-1, 3).mean(0)) * f0).sum(1, keepdims=True) + 1e-9), len(g_), 0); d, k = nearest(p, dots, 30); out_ = ((p - dots[k]) * f0[k]).sum(1) + top_[2]
+            w_ = np.where(d < 29, step(p[:, 1], top_[0], top_[1]), 0); push = (f0[k] * (np.maximum(out_, 0) * w_)[:, None])
+            for _ in range(4): push = np.stack([fine_mean(push[:, x], t) for x in range(3)], 1)
+            p = p - push; n2 = normals(p, t); n2 = n2 * np.sign((n2 * n).sum(1, keepdims=True) + 1e-9); w_ = np.clip(np.linalg.norm(push, axis=1) / 2, 0, 1)[:, None]; n = norm(n * (1 - w_) + n2 * w_); print(f'  {name}: its top let in by up to {np.linalg.norm(push, axis=1).max():.1f}')
         if kind == 'cloth' and i not in worn and name.rsplit('_', 1)[0] not in own['remaster'].get('whole', {}).get(o.game, []):      # where it is torn its lining lies further in, not to look out past the tear
             f0 = norm(np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0])); tuck = np.zeros(len(p)); mid = p[t]
             for g in np.unique(page):
@@ -543,8 +601,25 @@ def main():
                     xi = np.clip(x[..., 0].astype(int), 0, sheets[g].shape[1] - 1); yi = np.clip(x[..., 1].astype(int), 0, sheets[g].shape[0] - 1); tuck[t[(inside & (sheets[g][yi, xi] == 0)).any(1) & (f0[of] @ f0[k] < -.3)]] = 1
             for _ in range(2): tuck = np.maximum(tuck, fine_mean(tuck, t))
             p = p + n * (3.5 * tuck)[:, None]
+        if str(i) in own['remaster'].get('let in', {}).get(o.game, {}):  # a layer that came through the one over it: of these inks, between these angles and heights, by how much
+            x = own['remaster']['let in'][o.game][str(i)]; mine = np.isin(inks(None, u, page[of]), x['of']); w_ = np.zeros(len(p)); w_[np.unique(t[mine])] = 1; a_ = np.degrees(np.arctan2(p[:, 2], p[:, 0])); q = x['angles']; h_ = x['heights']
+            w_ *= step(a_, q[0], q[1]) * (1 - step(a_, q[2], q[3])) * step(p[:, 1], h_[0], h_[1]) * (1 - step(p[:, 1], h_[2], h_[3])); p = p * (1 - np.array([1, 0, 1]) * (w_ * x['by'])[:, None]); print(f'  {name}: {int((w_ > .5).sum())} points let in')
+        if str(i) in own['remaster'].get('lining', {}).get(o.game, {}):  # a coat's lining, of these numbers of the palette: further in, not to come through the coat
+            lo_, hi_, by_ = own['remaster']['lining'][o.game][str(i)]; mid_ = u.mean(1).astype(int); k_ = np.zeros(len(t), int)
+            for g in np.unique(page): S_ = np.asarray(Image.open(glob.glob(f'{o.parts}/tex_{g:X}_pal*_8.png')[0])); m = page[of] == g; k_[m] = S_[mid_[m, 1].clip(0, S_.shape[0] - 1), mid_[m, 0].clip(0, S_.shape[1] - 1)]
+            m = (k_ >= lo_) & (k_ <= hi_); w_ = np.zeros(len(p)); c_ = np.zeros(len(p)); np.add.at(w_, t.ravel(), np.repeat(m, 3).astype(float)); np.add.at(c_, t.ravel(), 1.); w_ /= np.maximum(c_, 1); w_ = np.where(w_ > .99, 1, 0.); p = p + n * (by_ * w_)[:, None]; print(f'  {name}: {int(w_.sum())} points of lining further in')
+        if str(i) in own['remaster'].get('clothe', {}).get(o.game, {}):  # more of a garment than the games painted (straps.py)
+            x = own['remaster']['clothe'][o.game][str(i)]; c_, uv_, page_ = read(x['from']); p, n, u, page_of = straps.clothed(x, p, n, t, u, page[of], np.isin(inks(None, u, page[of]), ['skin']), (c_, uv_, page_), J[B[bone]]); page = np.concatenate([page, page_of]); of = len(page) - len(page_of) + np.arange(len(page_of)); uv = np.concatenate([uv, u])
+        if str(i) in own['remaster'].get('sculpt', {}).get(o.game, {}):  # seams and fingers pressed into it (straps.py)
+            x = own['remaster']['sculpt'][o.game]; p, n, t, u, of = straps.sculpt([{**(x[q['like']][0] if 'like' in q else {}), **q} for q in x[str(i)]], p, n, t, u, page, of, None, name)
+        if os.environ.get('REMASTER_DUMP'): np.savez(f"{os.environ['REMASTER_DUMP']}/{o.game.replace(':', '_')}_{i}_{name}.npz", p=p, n=n, t=t, u=u, page=page[of])      # (to trace straps on: straps.py)
         for g in np.unique(page): uvs.setdefault(int(g), []).append(uv[page == g])
-        if not isinstance(bone, str) and (G.get('moved turn', []) + [0] * 10)[bone - 20]: A_ = np.array(G['moved turn'][bone - 20]); p, n = p @ A_, n @ A_          # (as it hangs when they stand)
+        if str(i) in hard:                                                # straps, buckles and chains as things of their own (straps.py)
+            g_ = [{**(hard[x['like']][0] if 'like' in x else {}), **x} for x in hard[str(i)]]; q = straps.build(g_, p, n, t, u, page[of], gear_page, lambda g: np.asarray(Image.open(glob.glob(f'{o.parts}/tex_{g:X}_pal*_8.png')[0])), name)
+            if q: gear.append((q[0] + (J[B[bone]] if B.get(bone, 99) < 15 else moved_at.get(bone, 0)), *q[1:], bone, look))
+            bare = [x for x in g_ if x.get('erase')]
+            for g in np.unique(page) if bare else []: erase.setdefault(int(g), []).append((uv[page == g], bare[0]['erase']))
+        if not isinstance(bone, str) and (G.get('moved turn', []) + [0] * 10)[8 if bone == 17 else bone - 20]: A_ = np.array(G['moved turn'][8 if bone == 17 else bone - 20]); p, n = p @ A_, n @ A_          # (as it hangs when they stand)
         p = p + (J[B[bone]] if B.get(bone, 99) < 15 else moved_at.get(bone, 0))
         if name in ('hips', 'hair') and own_cloth:                        # which of its cloths each triangle is
             mid, ink = uv.mean(1).astype(int), np.zeros(len(uv), int)
@@ -563,6 +638,7 @@ def main():
         if name == 'hips': of_hips = of
         if name[:4] == 'shin': of_shin[name[-1]] = of
         back_.append(moved); made.append((p, n, t, u, page[of], bone, look, i in G.get('both sides', [])))
+    if gear: GEAR = 0x270E; Image.fromarray(gear_page.P).save(f'{o.parts}/tex_{GEAR:X}_pal000_8.png'); uvs[GEAR] = [x[3] for x in gear] + [np.array([[[x - 3, y], [x + 3, y], [x + 3, y + h]], [[x - 3, y], [x + 3, y + h], [x - 3, y + h]]], float) for x, y, h in gear_page.patches.values()]
     tubes, whole_leg, hk = {}, None, own['remaster'].get('hakama')
     if hk:                                                                # hips, thighs and shins that are one garment: made one (hakama.py)
         import hakama
@@ -600,15 +676,16 @@ def main():
     for g in pages:
         if whole_leg and g == PAGE:
             T, A = whole_leg.picture({q: x[0] for q, x in zip(pages, pics)}, {q: x[1] for q, x in zip(pages, pics)}, boxes, o.scale); boxes[g] = (np.zeros(2), np.array([T.shape[1], T.shape[0]]) / o.scale); pics.append((T, A)); print(f'  hakama: {T.shape[1]} x {T.shape[0]}'); continue
-        img = np.asarray(Image.open(glob.glob(f'{o.parts}/tex_{g:X}_pal*_8.png')[0])); C, M, solid, box = atlas(img, pal, uvs[g], o.scale); boxes[g] = box; T = np.concatenate([C, solid[..., None] * 255], -1).clip(0, 255).astype('u1')
+        img = np.asarray(Image.open(glob.glob(f'{o.parts}/tex_{g:X}_pal*_8.png')[0])); C, M, solid, box = atlas(img if g not in erase else straps.erased(img, [(cover(img.shape, a_), [r[:2] for r in RAMPS if r[2] in b_]) for a_, b_ in erase[g]]), pal, uvs[g], o.scale); boxes[g] = box; T = np.concatenate([C, solid[..., None] * 255], -1).clip(0, 255).astype('u1')
         m = M[:M.shape[0] // 2 * 2, :M.shape[1] // 2 * 2]; m = (m[::2, ::2] + m[1::2, ::2] + m[::2, 1::2] + m[1::2, 1::2]) / 4; A = np.zeros(m.shape[:2] + (16,), 'u1')
         for r, (_, _, name) in enumerate(RAMPS):
             if name: A[..., AREAS.index(name)] = (m[..., r] * 255 + .5).astype('u1') if not own_ramps else np.maximum(A[..., AREAS.index(name)], (m[..., r] * 255 + .5).astype('u1'))
         pics.append((T, A)); print(f'  page {g}: {T.shape[1]} x {T.shape[0]}')
     for x in pals[1:]: pics += [(np.concatenate([(lambda q: np.concatenate([q[0], q[2][..., None] * 255], -1))(atlas(np.asarray(Image.open(glob.glob(f'{o.parts}/tex_{g:X}_pal*_8.png')[0])), x, uvs[g], o.scale))]).clip(0, 255).astype('u1'), None) for g in pages]
     VT = np.dtype([('p', '<f4', 3), ('n', '<f4', 3), ('uv', '<f4', 2), ('b', 'u1', 4), ('w', 'u1', 4)]); V, I, secs, loose = [], [], [], []; nv = ni = 0; recipes = {x['name']: x for x in own['remaster'].get('strict', {}).get(o.game, []) + own['remaster']['cloth'] + own['remaster'].get('only', {}).get(o.game, [])}
-    def put(p, n, uv, W, t, tex, flags, cloth=None, one=0.):
+    def put(p, n, uv, W, t, tex, flags, cloth=None, one=0., bone=None):
         nonlocal nv, ni
+        if 49 <= (flags >> 8 & 255) < 64 and bone not in (None, 'hips', 'chest'): flags |= B[bone] + 1 << 24          # (an arm or a foot that grows: shapes of its own)
         v = np.zeros(len(p), VT); v['p'] = p / UNIT; v['n'] = norm(n) * (1 - .7 * np.reshape(one, (-1, 1))); v['uv'] = uv; k = np.argsort(-W, 1)[:, :4]; w = np.take_along_axis(W, k, 1); w = np.floor(255 * w / w.sum(1, keepdims=True)).astype(int); w[:, 0] += 255 - w.sum(1); v['b'], v['w'] = k, w
         if cloth in recipes: loose.append((recipes[cloth], ni, t.size))
         V.append(v); I.append(t.ravel() + nv); secs.append((tex, flags, ni, t.size)); nv += len(p); ni += t.size
@@ -631,8 +708,11 @@ def main():
             push = np.minimum(push, x.get('at most', 99)); want = push.copy()
             for _ in range(10): push = np.maximum(want, fine_mean(push, made[i][2]) * .97)
             print(f"  {x['name']}: let out by up to {push[on].max():.1f}"); at_ = np.zeros(len(p), bool); at_[on] = True; p[at_] += (out * (push * step(-p[:, 1], -6, 6))[:, None])[at_]
+    GARMENT[:] = [[(a_, b_) for a_, b_, n in RAMPS if n in own['remaster'].get(x, [])] for x in ('one with skin', 'one garment')]
     N, mark, by = join(made, lambda g: np.asarray(Image.open(glob.glob(f'{o.parts}/tex_{g:X}_pal*_8.png')[0])), knee, skinny)
     for i, x in plain.items(): mark[i] = np.maximum(mark[i], x)
+    if hk and hk.get('own light'):                                        # (trouser legs under a flap: lit by themselves; lit as one with the flap's underside they had a dark patch in its shape)
+        for i in tubes: N[i] = norm(made[i][1])
     for i, m in enumerate(made):                                          # a jaw is not the throat behind it: its line shows (from under the chin up to the ear; a head without a throat: all of it)
         if m[5] != 'head': continue
         if not own['remaster'].get('throat', 1): mark[i] = mark[i] * 0; continue
@@ -646,8 +726,11 @@ def main():
             if m[5] in ('hips', 'thigh_l', 'thigh_r', 'chest'): near = nearest(m[0], case, 24)[0]; m[0][:] += back_[i] * (1 - step(near, 9, 18))[:, None] - m[1] * (press * (1 - step(near, 8, 24)) * (m[5] != 'chest'))[:, None]
     for at_i, ((p, _, t, u, page, bone, look, both), n, one, d) in enumerate(zip(made, N, mark, by)):
         W = weights(p, bone, J, B, knee, skinny) if at_i not in tubes else tubes[at_i]
+        stays = own['remaster'].get('rigid', {}).get(o.game, {}); stays = stays.get(str(bone), stays.get(str(bone).rsplit('_', 1)[0]))
+        if stays: on = np.zeros(len(p), bool); on[t[np.isin(inks(None, u, page), stays)]] = True; W = W.copy(); W[on] = 0; W[on, B[bone]] = 1          # (a guard of metal, a wide sleeve: it turns with its own part, whatever the joint under it does)
         for a_, b_ in G.get('chains', []):                                # hair in several pieces bends where they meet
-            if bone in (20 + a_, 20 + b_): f = ramp((p - moved_at[20 + b_]) @ norm(moved_at[20 + b_] - moved_at[20 + a_]), -7, 7); f = f if bone == 20 + b_ else f * (f > 0); W = W * (1 - f)[:, None] if bone == 20 + a_ else W * f[:, None]; W[:, 20 + (b_ if bone == 20 + a_ else a_)] += f if bone == 20 + a_ else 1 - f
+            if bone == slot(b_) and both: q_ = norm(moved_at[slot(b_)] - moved_at[slot(a_)]); p -= q_ * (.8 * (np.abs((p - moved_at[slot(b_)]) @ q_) < 2.5))[:, None]      # (and flat ones overlap a little: no crack between them)
+            if bone in (slot(a_), slot(b_)): f = ramp((p - moved_at[slot(b_)]) @ norm(moved_at[slot(b_)] - moved_at[slot(a_)]), -7, 7); f = f if bone == slot(b_) else f * (f > 0); W = W * (1 - f)[:, None] if bone == slot(a_) else W * f[:, None]; W[:, slot(b_ if bone == slot(a_) else a_)] += f if bone == slot(a_) else 1 - f
         for x in own_cloth if at_i in pieces_of else []:                  # a short skirt goes some of the way with the thigh under it, the more the lower: over the lap when she kneels
             if 'follow' not in x or not (pieces_of[at_i] == x['name']).any(): continue
             on = np.zeros(len(p), bool); on[t[pieces_of[at_i] == x['name']]] = True; ahead, behind, top, low = x['follow']; f = on * step(-p[:, 1], -top, -low) * (behind + (ahead - behind) * step(p[:, 0], 4, 20)); left = step(p[:, 2], -14, 14); W = W * (1 - f)[:, None]; W[:, B['thigh_l']] += f * left; W[:, B['thigh_r']] += f * (1 - left)
@@ -667,7 +750,12 @@ def main():
         if tubes and str(bone)[:4] == 'shin': leg[:] = True
         for g, bare_ in [(g, x) for g in np.unique(page) for x in np.unique(leg[page == g])]:      # (a point has one place in the texture: as many points as it has places)
             s = (page == g) & (leg == bare_); (lo, hi), tt, uu = boxes[g], t[s], u[s]; key = np.c_[tt.ravel(), np.round(uu.reshape(-1, 2) * 64)].astype(int); _, first, back = np.unique(key, axis=0, return_index=True, return_inverse=True); v = tt.ravel()[first]
-            put(p[v], n[v], (uu.reshape(-1, 2)[first] - lo) / (hi - lo), W[v], back.reshape(-1, 3), pages.index(g), (33 if both else 97) | 16 * (not isinstance(bone, str) and bone - 20 in own['remaster'].get('head hair', [])) | look << 8, 'sash' if bone == 'hips' else f'hair {bone - 19}' if not isinstance(bone, str) else 'top' if bone == 'chest' and both else None if bare_ else cloth, one[v])
+            put(p[v], n[v], (uu.reshape(-1, 2)[first] - lo) / (hi - lo), W[v], back.reshape(-1, 3), pages.index(g), (33 if both else 97) | 16 * (not isinstance(bone, str) and bone - 20 in own['remaster'].get('head hair', [])) | look << 8, 'sash' if bone == 'hips' else f'hair {bone - 19}' if not isinstance(bone, str) else 'top' if bone == 'chest' and both else None if bare_ else cloth, one[v], bone)
+    for p, n, t, u, bone, look in gear:                                   # (they go with what they are on)
+        W = weights(p, bone, J, B, knee, skinny); (lo, hi) = boxes[GEAR]
+        for a_, b_ in G.get('chains', []):
+            if bone in (slot(a_), slot(b_)): f = ramp((p - moved_at[slot(b_)]) @ norm(moved_at[slot(b_)] - moved_at[slot(a_)]), -7, 7); W = W * (1 - f)[:, None] if bone == slot(a_) else W * f[:, None]; W[:, slot(b_ if bone == slot(a_) else a_)] += f if bone == slot(a_) else 1 - f
+        key = np.c_[t.ravel(), np.round(u.reshape(-1, 2) * 64)].astype(int); _, first, back = np.unique(key, axis=0, return_index=True, return_inverse=True); v = t.ravel()[first]; put(p[v], n[v], (u.reshape(-1, 2)[first] - lo) / (hi - lo), W[v], back.reshape(-1, 3), pages.index(GEAR), 97 | look << 8, bone=bone)
     V, I = np.concatenate(V), np.concatenate(I).astype('<u4'); net = nets.make(V, I, loose, UNIT)
     shapes = []                                                           # the body the strict cloths keep out of
     if own_cloth:
@@ -699,6 +787,11 @@ def main():
         ms = [(i, m) for i, (_, m) in enumerate(pics) if m is not None]; f.write(struct.pack('<I', len(ms)) + b''.join(struct.pack('<3I', i, m.shape[1], m.shape[0]) + b''.join(m[..., c:c + 4].tobytes() for c in (0, 4, 8, 12)) for i, m in ms)); nets.write(f, net, own['remaster']['bodies'], mh.BONES, UNIT, shapes)
         f.write(b'RAMP' + b''.join(np.clip(x[:256], 0, 255).astype('u1').tobytes() for x in pals))      # (the colours it was made with, one by one: for other choices of colours)
         if tubes: f.write(b'BETW' + struct.pack('<I', 2) + b''.join(struct.pack('<4Bf', *x, 0, .5) for x in ((28, 9, 10), (29, 12, 13))))      # (half way at the knees)
+        metal = own['remaster'].get('metal', []); metal = metal.get(o.game, metal.get(o.game.split(':')[0], [])) if isinstance(metal, dict) else metal
+        if metal: f.write(b'METL' + struct.pack('<I', sum(1 << AREAS.index(x) for x in metal)))      # (inks that shine as metal does)
+        for tag, x in ((b'LEAT', 'leather'), (b'SILK', 'silk')):          # (and as polished leather, as silk)
+            x = own['remaster'].get(x, {}).get(o.game, [])
+            if x: f.write(tag + struct.pack('<I', sum(1 << AREAS.index(y) for y in x)))
     print(f'{os.path.normpath(o.out)}: {len(V)} vertices, {len(I) // 3} triangles, {os.path.getsize(o.out) / 1e6:.1f} MB')
 
 
